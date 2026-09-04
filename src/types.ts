@@ -1,0 +1,151 @@
+export type ProductCategory =
+  | 'eletrodomesticos'
+  | 'utensilios-cozinha'
+  | 'pequenos-eletronicos'
+  | 'malas-acessorios'
+  | 'variedades-utilidades'
+  | 'material-escolar'
+  | 'material-escritorio'
+  | 'plasticos';
+
+export type ProductStatus = 'ATIVO' | 'INATIVO' | 'ESGOTADO' | 'RASCUNHO';
+
+export interface TroubleshootingTip {
+  problem: string;
+  solution: string;
+}
+
+export interface CategoryInfo {
+  id: ProductCategory;
+  name: string;
+  description: string;
+  iconName: string;
+  itemCount: number;
+}
+
+export interface Product {
+  id: string;
+  sku: string;
+  name: string;
+  slug: string;
+  description: string;
+  category: ProductCategory;
+  originalPrice: number; // Preço normal em Kwanzas (Kz)
+  currentPrice: number;  // Preço promocional ou atual em Kz
+  discountPercentage?: number; // Calculado ou explícito
+  stock: number;
+  status: ProductStatus;
+  mainImage: string;
+  gallery: string[];
+  features: string[];
+  usageGuide?: string[];                      // Modo de utilização passo a passo
+  troubleshootingTips?: TroubleshootingTip[]; // Resolução de problemas comuns
+  careInstructions?: string[];                // Cuidados de conservação e durabilidade
+  videoUrl?: string;                          // Vídeo demonstrativo (YouTube, Vimeo, MP4 ou TikTok)
+  isFeatured?: boolean;
+  isPromo?: boolean;
+  isPopular?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CartItem {
+  product: Product;
+  quantity: number;
+}
+
+export interface DeliveryZone {
+  id: string;
+  name: string;
+  fee: number; // Em Kwanzas (Kz)
+  estimatedTime: string;
+  status: 'ATIVO' | 'INATIVO';
+}
+
+export interface CustomerInfo {
+  name: string;
+  phone: string;
+  zoneId: string;
+  zoneName: string;
+  address: string;
+  reference: string;
+  notes?: string;
+}
+
+export type OrderStatus = 'PENDENTE' | 'EM_PREPARACAO' | 'A_CAMINHO' | 'ENTREGUE' | 'CANCELADO';
+
+export interface OrderItem {
+  productId: string;
+  name: string;
+  sku: string;
+  quantity: number;
+  unitPrice: number;
+  subtotal: number;
+}
+
+export interface Order {
+  id: string;
+  orderNumber: string; // Ex: #LS-000123
+  customer: CustomerInfo;
+  items: OrderItem[];
+  subtotal: number;
+  deliveryFee: number;
+  total: number;
+  status: OrderStatus;
+  createdAt: string;
+  whatsappSentAt?: string;
+}
+
+export interface StoreConfig {
+  legalName: string;
+  brandName: string;
+  brandSubname: string;
+  nif: string;
+  addressMain: string;
+  addressReference: string;
+  addressBranch: string;
+  phonePrimary: string;
+  phoneSecondary: string;
+  tiktok: string;
+  tiktokUrl: string;
+  instagram: string;
+  instagramUrl: string;
+  youtubeUrl: string;
+  facebookUrl: string;
+  currencySymbol: string;
+  androidPackageId: string;
+}
+
+export interface AdBanner {
+  id: string;
+  title: string;
+  subtitle: string;
+  badgeText?: string;
+  buttonText?: string;
+  imageUrl?: string;
+  linkUrl?: string;
+  categoryTarget?: ProductCategory;
+  bgGradient?: string; // Tailwind gradient classes or hex
+  isActive: boolean;
+  order: number;
+  createdAt: string;
+}
+
+export interface PromoVideo {
+  id: string;
+  title: string;
+  description?: string;
+  videoUrl: string; // YouTube, MP4, Vimeo, TikTok
+  thumbnailUrl?: string;
+  category?: ProductCategory;
+  productId?: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface AdminUser {
+  email: string;
+  name: string;
+  role: 'ADMINISTRADOR_CHEFE';
+  loginAt: string;
+}

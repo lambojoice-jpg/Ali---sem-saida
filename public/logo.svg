@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="1000" height="1000">
+  <defs>
+    <path id="bannerCurve" d="M 175 775 Q 500 955 825 775" fill="none" />
+  </defs>
+
+  <rect width="1000" height="1000" fill="#FFFFFF" rx="80" />
+
+  <!-- Letter A -->
+  <g id="monogram-A">
+    <path d="M 325 95 L 435 95 L 380 435 L 320 435 L 295 330 L 225 330 L 175 605 L 110 605 Z" fill="#E4007F" />
+    <polygon points="295 165, 255 285, 335 285" fill="#FFFFFF" />
+  </g>
+
+  <!-- Letter S -->
+  <g id="monogram-S">
+    <path d="M 645 130 C 785 130 875 190 875 270 C 875 340 815 390 715 420 C 805 450 875 510 875 590 C 875 680 775 730 635 720 L 615 650 C 725 660 795 620 795 575 C 795 520 735 485 645 460 C 535 430 465 370 465 280 C 465 180 545 130 645 130 Z" fill="#E4007F" />
+  </g>
+
+  <!-- White halo -->
+  <path d="M 500 135 C 330 135 315 270 315 440 C 315 540 365 650 500 665 C 635 650 685 540 685 440 C 685 270 670 135 500 135 Z" fill="#FFFFFF" />
+
+  <!-- Neck -->
+  <path d="M 400 520 L 400 675 Q 500 715 600 675 L 600 520 Z" fill="#E4007F" />
+
+  <!-- T-Shirt Collar -->
+  <path d="M 320 655 Q 500 735 680 655 L 710 745 Q 500 815 290 745 Z" fill="#000000" />
+
+  <!-- Face -->
+  <path d="M 360 370 C 350 480 380 575 500 575 C 620 575 650 480 640 370 C 640 270 610 230 500 230 C 390 230 360 270 360 370 Z" fill="#E4007F" />
+
+  <!-- Ears -->
+  <path d="M 365 390 C 340 390 345 460 370 470 Z" fill="#E4007F" />
+  <path d="M 363 410 C 355 420 357 445 366 455" stroke="#000000" stroke-width="6" fill="none" stroke-linecap="round" />
+  <path d="M 635 390 C 660 390 655 460 630 470 Z" fill="#E4007F" />
+  <path d="M 637 410 C 645 420 643 445 634 455" stroke="#000000" stroke-width="6" fill="none" stroke-linecap="round" />
+
+  <!-- Hair -->
+  <path d="M 355 370 C 345 310 370 210 430 170 C 470 145 520 150 560 175 C 600 200 645 235 645 320 C 645 355 640 385 635 405 C 625 365 615 330 595 315 C 570 300 550 315 540 325 C 510 320 480 320 455 335 C 440 345 420 365 410 385 C 385 385 365 385 355 370 Z" fill="#000000" />
+  <path d="M 430 170 C 410 190 380 230 365 290 C 350 350 355 390 355 400 L 375 395 C 375 330 400 270 440 250 C 470 235 510 245 530 255 C 560 270 600 275 620 320 L 635 340 C 640 290 625 220 575 180 C 530 145 470 150 430 170 Z" fill="#000000" />
+
+  <!-- Hair Highlights -->
+  <path d="M 445 205 C 438 215 442 225 455 225 C 465 225 470 215 460 205 C 455 200 448 200 445 205 Z" fill="#E4007F" />
+  <path d="M 470 205 C 465 218 472 230 485 230 C 495 230 500 218 490 205 C 485 200 475 200 470 205 Z" fill="#E4007F" />
+  <path d="M 495 205 C 490 218 497 232 508 232 C 518 232 522 218 512 205 C 508 200 500 200 495 205 Z" fill="#E4007F" />
+
+  <!-- Eyebrows -->
+  <path d="M 408 360 C 435 338 475 342 490 365 C 475 358 435 352 408 360 Z" fill="#000000" />
+  <path d="M 592 360 C 565 338 525 342 510 365 C 525 358 565 352 592 360 Z" fill="#000000" />
+
+  <!-- Eyes -->
+  <path d="M 416 382 C 435 370 465 370 480 384 C 465 392 435 392 416 382 Z" fill="#000000" />
+  <circle cx="450" cy="382" r="7.5" fill="#000000" />
+  <path d="M 584 382 C 565 370 535 370 520 384 C 535 392 565 392 584 382 Z" fill="#000000" />
+  <circle cx="550" cy="382" r="7.5" fill="#000000" />
+
+  <!-- Nose -->
+  <path d="M 500 375 L 493 430 Q 482 445 470 440" stroke="#000000" stroke-width="5.5" fill="none" stroke-linecap="round" />
+  <path d="M 493 430 Q 500 445 515 440" stroke="#000000" stroke-width="5.5" fill="none" stroke-linecap="round" />
+  <ellipse cx="482" cy="442" rx="4.5" ry="2.8" fill="#000000" />
+  <ellipse cx="518" cy="442" rx="4.5" ry="2.8" fill="#000000" />
+
+  <!-- Mustache -->
+  <path d="M 500 455 C 485 450 455 458 433 494 C 465 500 490 478 500 488 C 510 478 535 500 567 494 C 545 458 515 450 500 455 Z" fill="#000000" />
+
+  <!-- Lower Lip & Chin -->
+  <path d="M 480 514 Q 500 524 520 514" stroke="#000000" stroke-width="5" fill="none" stroke-linecap="round" />
+  <path d="M 487 536 Q 500 544 513 536" stroke="#000000" stroke-width="4.5" fill="none" stroke-linecap="round" />
+
+  <!-- Ribbon Banner -->
+  <path d="M 120 710 L 175 640 Q 500 780 825 640 L 880 710 Q 500 920 120 710 Z" fill="#E4007F" />
+
+  <text fill="#FFFFFF" font-family="Impact, 'Arial Black', -apple-system, sans-serif" font-weight="900" font-size="76" letter-spacing="3">
+    <textPath href="#bannerCurve" startOffset="50%" text-anchor="middle">
+      ALI - Sem Saída
+    </textPath>
+  </text>
+</svg>

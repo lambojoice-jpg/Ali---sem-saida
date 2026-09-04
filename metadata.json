@@ -1,0 +1,6 @@
+{
+  "name": "Sem Saída - Loja Online Angola",
+  "description": "Aplicativo comercial Android e web da Sem Saída em Luanda, Angola. Eletrodomésticos, material escolar, escritório, plásticos, guia prático de utilização, diagnóstico de problemas e Assistente IA com finalização via WhatsApp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
