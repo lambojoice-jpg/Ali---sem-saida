@@ -4,6 +4,7 @@ export const STORE_CONFIG: StoreConfig = {
   legalName: 'Azenide - Comércio e Serviços (SU), LDA',
   brandName: 'Sem Saída',
   brandSubname: 'Ali Sem Saída',
+  logoUrl: 'https://www.image2url.com/r2/default/images/1788807750099-5840d2cc-6a5e-4fb6-aec5-d299a07fdcd1.jpg',
   nif: '5000481572',
   addressMain: 'Morro Bento, em frente ao Hotel Fleuma, Luanda, Angola',
   addressReference: 'Em frente ao Hotel Fleuma',
@@ -18,6 +19,20 @@ export const STORE_CONFIG: StoreConfig = {
   facebookUrl: 'https://www.facebook.com/Alisemsaida1?locale=pt_BR',
   currencySymbol: 'Kz',
   androidPackageId: 'ao.semsaida.app',
+  bankDetails: [
+    {
+      bankName: 'Banco BAI',
+      iban: 'AO06.0040.0000.4815.7201.1015.4',
+      accountHolder: 'Azenide - Comércio e Serviços (SU), LDA',
+      mcxPhone: '947 876 304',
+    },
+    {
+      bankName: 'Banco BFA',
+      iban: 'AO06.0006.0000.5840.1234.1018.9',
+      accountHolder: 'Azenide - Comércio e Serviços (SU), LDA',
+      mcxPhone: '947 495 751',
+    },
+  ],
 };
 
 export const OFFICIAL_COLORS = {

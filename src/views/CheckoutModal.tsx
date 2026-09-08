@@ -1,9 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   CheckCircle2,
   Send,
-  MessageCircle,
   ShieldCheck,
   User,
   Phone,
@@ -12,12 +11,26 @@ import {
   FileText,
   AlertCircle,
   Truck,
+  Printer,
+  Download,
+  CreditCard,
+  Banknote,
+  Copy,
+  UploadCloud,
+  Check,
+  Navigation,
+  Sparkles,
+  RefreshCw,
 } from 'lucide-react';
-import { CartItem, CustomerInfo, DeliveryZone, Order } from '../types';
+import { WhatsAppIcon } from '../components/SocialIcons';
+import { CartItem, CustomerInfo, DeliveryZone, Order, PaymentMethod } from '../types';
 import { STORE_CONFIG, formatKwanza } from '../config/storeConfig';
 import { getStoredDeliveryZones } from '../lib/productsStore';
 import { generateNextOrderNumber, registerOrder } from '../lib/supabase';
 import { BrandLogo } from '../components/BrandLogo';
+import { ThermalReceiptModal } from '../components/admin/ThermalReceiptModal';
+import { OrderTrackingModal } from '../components/OrderTrackingModal';
+import { findCustomerByPhone } from '../utils/customerHistory';
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -50,11 +63,84 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     notes: '',
   });
 
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('DINHEIRO');
+  const [cashChangeFor, setCashChangeFor] = useState<string>('none');
+  const [customChangeAmount, setCustomChangeAmount] = useState<string>('');
+  const [paymentReceiptUrl, setPaymentReceiptUrl] = useState<string>('');
+  const [receiptFileName, setReceiptFileName] = useState<string>('');
+  const [copiedIban, setCopiedIban] = useState<string | null>(null);
+
+  // Reconhecimento de cliente frequente
+  const [recognizedCustomer, setRecognizedCustomer] = useState<CustomerInfo | null>(null);
+  const [hasAppliedRecognition, setHasAppliedRecognition] = useState(false);
+
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
+  const [isReceiptOpen, setIsReceiptOpen] = useState(false);
+  const [isTrackingOpen, setIsTrackingOpen] = useState(false);
+
+  // Efeito de escuta para telefone: reconhece cliente frequente automaticamente
+  useEffect(() => {
+    const clean = formData.phone.replace(/\D/g, '');
+    if (clean.length >= 9 && !hasAppliedRecognition) {
+      const found = findCustomerByPhone(clean);
+      if (found) {
+        setRecognizedCustomer(found);
+      } else {
+        setRecognizedCustomer(null);
+      }
+    } else if (clean.length < 9) {
+      setRecognizedCustomer(null);
+    }
+  }, [formData.phone, hasAppliedRecognition]);
 
   if (!isOpen) return null;
+
+  const handleApplyRecognizedCustomer = () => {
+    if (!recognizedCustomer) return;
+    setFormData((prev) => ({
+      ...prev,
+      name: recognizedCustomer.name || prev.name,
+      address: recognizedCustomer.address || prev.address,
+      reference: recognizedCustomer.reference || prev.reference,
+    }));
+
+    if (recognizedCustomer.zoneId) {
+      const allZones = getStoredDeliveryZones();
+      const match = allZones.find(
+        (z) =>
+          z.id === recognizedCustomer.zoneId ||
+          z.name.toLowerCase() === recognizedCustomer.zoneName.toLowerCase()
+      );
+      if (match) {
+        onZoneChange(match);
+      }
+    }
+
+    setHasAppliedRecognition(true);
+    setRecognizedCustomer(null);
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setReceiptFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setPaymentReceiptUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleCopyIban = (iban: string) => {
+    navigator.clipboard.writeText(iban);
+    setCopiedIban(iban);
+    setTimeout(() => setCopiedIban(null), 2500);
+  };
 
   const validateForm = () => {
     const errors: Record<string, string> = {};
@@ -91,6 +177,17 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     }
   };
 
+  const calculateChangeAmountNumber = (): number | undefined => {
+    if (paymentMethod !== 'DINHEIRO') return undefined;
+    if (cashChangeFor === 'none') return undefined;
+    if (cashChangeFor === 'custom') {
+      const parsed = parseFloat(customChangeAmount.replace(/\D/g, ''));
+      return isNaN(parsed) ? undefined : parsed;
+    }
+    const parsed = parseFloat(cashChangeFor);
+    return isNaN(parsed) ? undefined : parsed;
+  };
+
   const buildWhatsAppMessage = (orderNumber: string, customer: CustomerInfo): string => {
     const itemsList = cartItems
       .map(
@@ -101,6 +198,18 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       )
       .join('\n');
 
+    let paymentDesc = 'Dinheiro na Entrega';
+    const changeNum = calculateChangeAmountNumber();
+    if (paymentMethod === 'DINHEIRO') {
+      paymentDesc = changeNum
+        ? `Dinheiro na Entrega (Troco para ${formatKwanza(changeNum)})`
+        : 'Dinheiro na Entrega (Valor exato / Sem troco)';
+    } else if (paymentMethod === 'TPA_ENTREGA') {
+      paymentDesc = 'Pagamento com Cartão TPA na Entrega';
+    } else if (paymentMethod === 'TRANSFERENCIA_MCX') {
+      paymentDesc = 'Transferência Bancária / Multicaixa Express (MCX)';
+    }
+
     let text = `Olá, Sem Saída!\n\n`;
     text += `Gostaria de realizar o seguinte pedido:\n\n`;
     text += `PEDIDO ${orderNumber}\n\n`;
@@ -108,6 +217,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     text += `Subtotal: ${formatKwanza(subtotal)}\n`;
     text += `Entrega: ${formatKwanza(deliveryFee)}\n\n`;
     text += `TOTAL: ${formatKwanza(total)}\n\n`;
+    text += `Pagamento: ${paymentDesc}\n\n`;
     text += `Cliente:\n`;
     text += `Nome: ${customer.name}\n`;
     text += `Telefone: ${customer.phone}\n`;
@@ -117,6 +227,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     if (customer.notes && customer.notes.trim()) {
       text += `Observações: ${customer.notes.trim()}\n`;
     }
+    text += `\nRastreio em Tempo Real: ${window.location.origin}${window.location.pathname}?track=${orderNumber.replace(
+      /^#/,
+      ''
+    )}\n`;
 
     return text;
   };
@@ -148,6 +262,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         subtotal: item.product.currentPrice * item.quantity,
       }));
 
+      const changeNum = calculateChangeAmountNumber();
+
       const newOrder: Order = {
         id: `ord_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
         orderNumber,
@@ -157,6 +273,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         deliveryFee,
         total,
         status: 'PENDENTE',
+        paymentMethod,
+        cashChangeFor: changeNum,
+        paymentReceiptUrl: paymentReceiptUrl || undefined,
         createdAt: new Date().toISOString(),
         whatsappSentAt: new Date().toISOString(),
       };
@@ -256,6 +375,16 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 <p className="text-gray-600">
                   <strong>Referência:</strong> {completedOrder.customer.reference}
                 </p>
+                <p className="text-gray-600">
+                  <strong>Forma de Pagamento:</strong>{' '}
+                  <span className="font-bold text-[#70375E]">
+                    {completedOrder.paymentMethod === 'TRANSFERENCIA_MCX'
+                      ? 'Transferência / Multicaixa Express'
+                      : completedOrder.paymentMethod === 'TPA_ENTREGA'
+                      ? 'TPA no ato da entrega'
+                      : 'Dinheiro na entrega'}
+                  </span>
+                </p>
                 <div className="pt-2 border-t border-gray-200 flex justify-between font-bold text-sm text-[#70375E]">
                   <span>Total com Entrega:</span>
                   <span>{formatKwanza(completedOrder.total)}</span>
@@ -263,23 +392,42 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </div>
 
               <p className="text-xs text-gray-600 px-4">
-                O seu pedido foi registrado no sistema e a janela do WhatsApp foi iniciada. Caso a mensagem não tenha sido enviada automaticamente, clique no botão abaixo:
+                O seu pedido foi registrado no sistema e a janela do WhatsApp foi iniciada. Acompanhe a entrega no mapa ou reimprima o recibo:
               </p>
 
               <div className="space-y-2 pt-2">
+                {/* RASTREAMENTO NO MAPA EM TEMPO REAL */}
+                <button
+                  type="button"
+                  onClick={() => setIsTrackingOpen(true)}
+                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#70375E] to-[#8E4477] hover:brightness-110 active:scale-98 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md transition"
+                >
+                  <Navigation className="w-5 h-5 text-[#ECA172] animate-pulse" />
+                  <span>Acompanhar Pedido em Tempo Real (com Mapa)</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={handleReopenWhatsApp}
-                  className="w-full py-3 px-4 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] active:scale-98 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md transition"
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] active:scale-98 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition"
                 >
-                  <MessageCircle className="w-5 h-5 fill-white" />
+                  <WhatsAppIcon className="w-4 h-4" />
                   <span>Reabrir Mensagem no WhatsApp</span>
                 </button>
 
                 <button
                   type="button"
+                  onClick={() => setIsReceiptOpen(true)}
+                  className="w-full py-2.5 px-4 rounded-xl border border-gray-300 text-gray-700 font-bold text-xs hover:bg-gray-50 flex items-center justify-center gap-2 transition"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Ver / Imprimir Recibo e Guia (PDF/Térmica)</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={onClose}
-                  className="w-full py-2.5 px-4 rounded-xl border border-gray-300 text-gray-700 font-semibold text-xs hover:bg-gray-50 transition"
+                  className="w-full py-2 px-4 rounded-xl text-gray-500 font-semibold text-xs hover:bg-gray-100 transition"
                 >
                   Voltar às Compras
                 </button>
@@ -292,12 +440,36 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               <div className="bg-[#FFF5F6] border border-[#FCDADE] p-3 rounded-xl flex items-start gap-2 text-xs text-[#70375E]">
                 <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-[#E27B88]" />
                 <div>
-                  <span className="font-bold">Compra Rápida sem necessidade de conta!</span>
+                  <span className="font-bold">Compra Rápida sem necessidade de login!</span>
                   <p className="text-gray-600 text-[11px] mt-0.5">
-                    Preencha os dados de entrega em Luanda. O pedido será enviado diretamente para a nossa equipa via WhatsApp.
+                    Preencha os seus dados de entrega em Luanda. Aceitamos Dinheiro, TPA e Multicaixa Express.
                   </p>
                 </div>
               </div>
+
+              {/* RECONHECIMENTO AUTOMÁTICO DE CLIENTE FREQUENTE */}
+              {recognizedCustomer && (
+                <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-3.5 shadow-xs flex items-start justify-between gap-3 animate-fade-in">
+                  <div className="flex items-start gap-2.5">
+                    <Sparkles className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <h5 className="font-black text-amber-950 text-xs">
+                        Cliente habitual reconhecido: {recognizedCustomer.name}!
+                      </h5>
+                      <p className="text-[11px] text-amber-800 mt-0.5">
+                        Encontrámos a sua morada em <strong>{recognizedCustomer.zoneName}</strong> ({recognizedCustomer.address}).
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleApplyRecognizedCustomer}
+                    className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black shadow-xs shrink-0 cursor-pointer active:scale-95 transition"
+                  >
+                    Preencher em 1 seg!
+                  </button>
+                </div>
+              )}
 
               {/* Customer Name */}
               <div>
@@ -404,7 +576,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               {/* Reference Point */}
               <div>
                 <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">
-                  Ponto de Referência (Obrigatório para entrega rápida) *
+                  Ponto de Referência (Obrigatório para o Motoboy) *
                 </label>
                 <div className="relative">
                   <input
@@ -423,6 +595,200 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   <p className="text-[11px] text-red-500 mt-1 flex items-center gap-1">
                     <AlertCircle className="w-3 h-3" /> {formErrors.reference}
                   </p>
+                )}
+              </div>
+
+              {/* MÚLTIPLOS MÉTODOS DE PAGAMENTO EM KWANZAS */}
+              <div className="space-y-2 pt-1">
+                <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider">
+                  Método de Pagamento em Kwanzas *
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('DINHEIRO')}
+                    className={`p-3 rounded-xl border text-left flex flex-col justify-between transition ${
+                      paymentMethod === 'DINHEIRO'
+                        ? 'border-[#70375E] bg-[#70375E]/5 ring-2 ring-[#70375E]'
+                        : 'border-gray-200 bg-white hover:bg-gray-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between w-full mb-1">
+                      <Banknote className="w-4 h-4 text-emerald-600" />
+                      {paymentMethod === 'DINHEIRO' && (
+                        <span className="w-2 h-2 rounded-full bg-[#70375E]" />
+                      )}
+                    </div>
+                    <span className="font-bold text-xs text-gray-900 block">Dinheiro na Entrega</span>
+                    <span className="text-[10px] text-gray-500">Pague ao motoboy</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('TPA_ENTREGA')}
+                    className={`p-3 rounded-xl border text-left flex flex-col justify-between transition ${
+                      paymentMethod === 'TPA_ENTREGA'
+                        ? 'border-[#70375E] bg-[#70375E]/5 ring-2 ring-[#70375E]'
+                        : 'border-gray-200 bg-white hover:bg-gray-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between w-full mb-1">
+                      <CreditCard className="w-4 h-4 text-sky-600" />
+                      {paymentMethod === 'TPA_ENTREGA' && (
+                        <span className="w-2 h-2 rounded-full bg-[#70375E]" />
+                      )}
+                    </div>
+                    <span className="font-bold text-xs text-gray-900 block">TPA / Multicaixa</span>
+                    <span className="text-[10px] text-gray-500">Cartão na entrega</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('TRANSFERENCIA_MCX')}
+                    className={`p-3 rounded-xl border text-left flex flex-col justify-between transition ${
+                      paymentMethod === 'TRANSFERENCIA_MCX'
+                        ? 'border-[#70375E] bg-[#70375E]/5 ring-2 ring-[#70375E]'
+                        : 'border-gray-200 bg-white hover:bg-gray-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between w-full mb-1">
+                      <CreditCard className="w-4 h-4 text-purple-600" />
+                      {paymentMethod === 'TRANSFERENCIA_MCX' && (
+                        <span className="w-2 h-2 rounded-full bg-[#70375E]" />
+                      )}
+                    </div>
+                    <span className="font-bold text-xs text-gray-900 block">MCX / Transferência</span>
+                    <span className="text-[10px] text-gray-500">Comprovativo anexo</span>
+                  </button>
+                </div>
+
+                {/* Sub-opções se for DINHEIRO (Troco) */}
+                {paymentMethod === 'DINHEIRO' && (
+                  <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 space-y-2 text-xs text-emerald-950 animate-in fade-in">
+                    <span className="font-bold block">Precisa de troco para a entrega?</span>
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        { id: 'none', label: 'Não preciso de troco' },
+                        { id: '5000', label: '5.000 Kz' },
+                        { id: '10000', label: '10.000 Kz' },
+                        { id: '20000', label: '20.000 Kz' },
+                        { id: '50000', label: '50.000 Kz' },
+                        { id: 'custom', label: 'Outro valor' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setCashChangeFor(opt.id)}
+                          className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition ${
+                            cashChangeFor === opt.id
+                              ? 'bg-emerald-700 text-white shadow-xs'
+                              : 'bg-white text-emerald-900 border border-emerald-300 hover:bg-emerald-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {cashChangeFor === 'custom' && (
+                      <div className="pt-1">
+                        <input
+                          type="text"
+                          placeholder="Informe a nota que tem (ex: 30.000 Kz)"
+                          value={customChangeAmount}
+                          onChange={(e) => setCustomChangeAmount(e.target.value)}
+                          className="w-full px-3 py-1.5 bg-white border border-emerald-300 rounded-lg text-xs text-gray-800"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Sub-opções se for TPA */}
+                {paymentMethod === 'TPA_ENTREGA' && (
+                  <div className="bg-sky-50 border border-sky-200 rounded-xl p-3 text-xs text-sky-900 animate-in fade-in">
+                    <p className="font-bold">Terminal Multicaixa com o Estafeta:</p>
+                    <p className="text-[11px] text-sky-800 mt-0.5">
+                      O motoboy levará a máquina de TPA portátil autorizada para efetuar o pagamento com cartão Multicaixa no momento da receção.
+                    </p>
+                  </div>
+                )}
+
+                {/* Sub-opções se for TRANSFERÊNCIA / MCX (Dados Bancários & Upload de Comprovativo) */}
+                {paymentMethod === 'TRANSFERENCIA_MCX' && (
+                  <div className="bg-purple-50/80 border border-purple-200 rounded-2xl p-3.5 space-y-3 text-xs text-purple-950 animate-in fade-in">
+                    <div className="flex items-center justify-between">
+                      <span className="font-black text-xs uppercase tracking-wider">
+                        Contas Oficiais para Transferência / MCX
+                      </span>
+                      <span className="text-[10px] bg-purple-200 text-purple-900 font-black px-2 py-0.5 rounded-full">
+                        Titular: Azenide (SU), LDA
+                      </span>
+                    </div>
+
+                    {STORE_CONFIG.bankDetails?.map((bank, i) => (
+                      <div key={i} className="bg-white rounded-xl p-2.5 border border-purple-200 space-y-1">
+                        <div className="flex justify-between items-center">
+                          <span className="font-bold text-gray-900">{bank.bankName}</span>
+                          <span className="text-[10px] text-gray-500 font-mono">
+                            MCX: {bank.mcxPhone}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between bg-gray-50 px-2 py-1 rounded-lg">
+                          <span className="font-mono text-[11px] text-gray-800 select-all font-bold">
+                            {bank.iban}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyIban(bank.iban)}
+                            className="text-[10px] text-[#70375E] font-bold hover:underline flex items-center gap-1"
+                          >
+                            {copiedIban === bank.iban ? (
+                              <span className="text-emerald-600 flex items-center gap-0.5 font-bold">
+                                <Check className="w-3 h-3" /> Copiado
+                              </span>
+                            ) : (
+                              <span className="flex items-center gap-0.5">
+                                <Copy className="w-3 h-3" /> Copiar
+                              </span>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+
+                    {/* Campo de Upload de Comprovativo */}
+                    <div className="pt-1">
+                      <label className="block text-[11px] font-black text-purple-950 mb-1">
+                        Anexar Comprovativo de Pagamento / Print MCX (Opcional ou via WhatsApp):
+                      </label>
+                      <label className="border-2 border-dashed border-purple-300 hover:border-purple-500 bg-white rounded-xl p-3 flex items-center justify-center gap-2 cursor-pointer transition">
+                        <UploadCloud className="w-4 h-4 text-purple-600" />
+                        <span className="text-xs font-bold text-purple-900">
+                          {receiptFileName ? `Anexado: ${receiptFileName}` : 'Carregar imagem do comprovativo'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*,application/pdf"
+                          onChange={handleFileUpload}
+                          className="hidden"
+                        />
+                      </label>
+                      {paymentReceiptUrl && (
+                        <div className="mt-2 flex items-center gap-2">
+                          <img
+                            src={paymentReceiptUrl}
+                            alt="Prévia do comprovativo"
+                            className="w-12 h-12 object-cover rounded-lg border border-purple-300"
+                          />
+                          <span className="text-[11px] text-purple-800 font-medium">
+                            Comprovativo pronto para envio à equipa.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
 
@@ -473,7 +839,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 disabled={isSubmitting}
                 className="w-full py-3.5 px-4 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] active:scale-98 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition disabled:opacity-50"
               >
-                <MessageCircle className="w-5 h-5 fill-white" />
+                <WhatsAppIcon className="w-5 h-5" />
                 <span>
                   {isSubmitting ? 'Registrando Pedido...' : 'Enviar Pedido para WhatsApp'}
                 </span>
@@ -482,6 +848,24 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           )}
         </div>
       </div>
+
+      {/* Modal de Impressão Térmica / Recibo PDF do Cliente */}
+      {completedOrder && (
+        <ThermalReceiptModal
+          order={completedOrder}
+          isOpen={isReceiptOpen}
+          onClose={() => setIsReceiptOpen(false)}
+        />
+      )}
+
+      {/* Modal de Acompanhamento no Mapa em Tempo Real */}
+      {completedOrder && (
+        <OrderTrackingModal
+          order={completedOrder}
+          isOpen={isTrackingOpen}
+          onClose={() => setIsTrackingOpen(false)}
+        />
+      )}
     </div>
   );
 };

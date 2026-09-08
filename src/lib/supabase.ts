@@ -1,7 +1,17 @@
 import { Order, OrderStatus } from '../types';
+import { SAMPLE_LUANDA_ORDERS } from '../data/sampleOrders';
+import { sendOrderSystemNotification } from '../utils/soundNotification';
+import { saveCustomerProfile } from '../utils/customerHistory';
 
 const STORAGE_KEY_ORDERS = 'semsaida_orders_v1';
 const STORAGE_KEY_SEQ = 'semsaida_order_seq_v1';
+export const EVENT_ORDERS_UPDATED = 'semsaida:orders_updated';
+
+function notifyOrdersUpdated() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(EVENT_ORDERS_UPDATED));
+  }
+}
 
 export interface SupabaseConfig {
   url: string;
@@ -38,23 +48,52 @@ export function generateNextOrderNumber(): string {
 // Salva o pedido localmente (histórico do dispositivo)
 export function saveOrderLocally(order: Order): void {
   try {
+    saveCustomerProfile(order.customer);
     const existing = getLocalOrders();
     const filtered = existing.filter((o) => o.id !== order.id);
     const updated = [order, ...filtered];
     localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(updated));
+    notifyOrdersUpdated();
   } catch (error) {
     console.warn('Erro ao salvar pedido localmente:', error);
   }
 }
 
-// Recupera os pedidos salvos no dispositivo
+// Recupera os pedidos salvos no dispositivo (com fallback inicial para pedidos reais de Luanda)
 export function getLocalOrders(): Order[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_ORDERS);
-    if (!raw) return [];
-    return JSON.parse(raw) as Order[];
+    if (!raw) {
+      // Inicializa com dados de Luanda para relatórios e guias estarem prontos de fábrica
+      localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(SAMPLE_LUANDA_ORDERS));
+      return SAMPLE_LUANDA_ORDERS;
+    }
+    const parsed = JSON.parse(raw) as Order[];
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return [];
+    return SAMPLE_LUANDA_ORDERS;
+  }
+}
+
+// Apaga um pedido do registo local
+export function deleteLocalOrder(orderId: string): void {
+  try {
+    const orders = getLocalOrders();
+    const updated = orders.filter((o) => o.id !== orderId);
+    localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(updated));
+    notifyOrdersUpdated();
+  } catch (error) {
+    console.warn('Erro ao remover pedido:', error);
+  }
+}
+
+// Restaura os pedidos de demonstração de Luanda
+export function resetDemoOrders(): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(SAMPLE_LUANDA_ORDERS));
+    notifyOrdersUpdated();
+  } catch (error) {
+    console.warn('Erro ao restaurar pedidos demo:', error);
   }
 }
 
@@ -64,6 +103,7 @@ export function updateLocalOrderStatus(orderId: string, status: OrderStatus): vo
     const orders = getLocalOrders();
     const updated = orders.map((o) => (o.id === orderId ? { ...o, status } : o));
     localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(updated));
+    notifyOrdersUpdated();
   } catch (error) {
     console.warn('Erro ao atualizar status do pedido:', error);
   }
@@ -73,6 +113,13 @@ export function updateLocalOrderStatus(orderId: string, status: OrderStatus): vo
 export async function registerOrder(order: Order): Promise<{ success: boolean; id: string; error?: string }> {
   // Salva de imediato no armazenamento local robusto para não perder nenhum dado
   saveOrderLocally(order);
+
+  // Toca campainha da caixa registradora e dispara notificação push se permitido
+  try {
+    sendOrderSystemNotification(order);
+  } catch (soundErr) {
+    console.warn('Erro ao tocar notificação sonora:', soundErr);
+  }
 
   const config = getSupabaseConfig();
 

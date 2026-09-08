@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ShieldCheck,
   X,
@@ -10,12 +10,23 @@ import {
   UserCheck,
   Link as LinkIcon,
   Sparkles,
+  Eye,
+  EyeOff,
+  LogIn,
 } from 'lucide-react';
 import {
   PRIMARY_ADMIN_EMAIL,
   SECONDARY_ADMIN_EMAIL,
   AUTHORIZED_ADMIN_EMAILS,
   ADMIN_DIRECT_SECRET_TOKEN,
+  ADMIN_MASTER_PASSWORD,
+  validateAdminLogin,
+  validateGoogleAdminLogin,
+  validateAdminDirectToken,
+  isAuthorizedAdmin,
+  getAuthorizedAdminRecords,
+  AdminUserRecord,
+  EVENT_ADMINS_UPDATED,
 } from '../../config/adminConfig';
 
 interface AdminLoginModalProps {
@@ -29,6 +40,21 @@ interface AdminLoginModalProps {
 
 type LoginTab = 'google' | 'email' | 'token';
 
+const persistLocalAdminSession = (email: string, name: string) => {
+  try {
+    const user = {
+      email,
+      name,
+      role: 'ADMINISTRADOR_CHEFE',
+      loginAt: new Date().toISOString(),
+    };
+    localStorage.setItem('semsaida_admin_session_v3', JSON.stringify(user));
+    window.dispatchEvent(new Event('storage'));
+  } catch (e) {
+    console.error('Erro ao guardar sessão local de administrador:', e);
+  }
+};
+
 export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   isOpen,
   onClose,
@@ -37,12 +63,28 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   loginWithGoogleFn,
   loginWithDirectTokenFn,
 }) => {
-  const [activeTab, setActiveTab] = useState<LoginTab>('google');
+  const [activeTab, setActiveTab] = useState<LoginTab>('email');
   const [email, setEmail] = useState(PRIMARY_ADMIN_EMAIL);
-  const [pin, setPin] = useState('2026');
+  const [pin, setPin] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [directTokenInput, setDirectTokenInput] = useState('');
   const [customGoogleEmail, setCustomGoogleEmail] = useState('');
   const [showCustomGoogleInput, setShowCustomGoogleInput] = useState(false);
+
+  // Lista dinâmica de administradores autorizados
+  const [adminList, setAdminList] = useState<AdminUserRecord[]>(() => getAuthorizedAdminRecords());
+
+  useEffect(() => {
+    const handleAdminsChanged = () => {
+      setAdminList(getAuthorizedAdminRecords());
+    };
+    window.addEventListener(EVENT_ADMINS_UPDATED, handleAdminsChanged);
+    window.addEventListener('storage', handleAdminsChanged);
+    return () => {
+      window.removeEventListener(EVENT_ADMINS_UPDATED, handleAdminsChanged);
+      window.removeEventListener('storage', handleAdminsChanged);
+    };
+  }, []);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -64,27 +106,31 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
           setTimeout(() => {
             onSuccessLogin();
             onClose();
-          }, 600);
+          }, 400);
+          return;
         } else {
           setErrorMsg(result.message);
+          return;
         }
-      } else if (loginFn) {
-        const result = loginFn(targetEmail, '2026');
-        setIsLoading(false);
-        if (result.success) {
-          setSuccessMsg(result.message);
-          setTimeout(() => {
-            onSuccessLogin();
-            onClose();
-          }, 600);
-        } else {
-          setErrorMsg(result.message);
-        }
-      } else {
-        setIsLoading(false);
-        setErrorMsg('Sistema de autenticação temporariamente indisponível.');
       }
-    }, 400);
+
+      // Fallback autônomo seguro
+      const validation = validateGoogleAdminLogin(targetEmail);
+      setIsLoading(false);
+      if (validation.success) {
+        persistLocalAdminSession(
+          targetEmail,
+          validation.adminName || 'Joice Lambo (Administrador Chefe)'
+        );
+        setSuccessMsg(validation.message);
+        setTimeout(() => {
+          onSuccessLogin();
+          onClose();
+        }, 400);
+      } else {
+        setErrorMsg(validation.message);
+      }
+    }, 200);
   };
 
   const handleTokenSubmit = (e: React.FormEvent) => {
@@ -102,24 +148,31 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
           setTimeout(() => {
             onSuccessLogin();
             onClose();
-          }, 600);
+          }, 400);
+          return;
         } else {
           setErrorMsg(result.message);
-        }
-      } else if (loginFn) {
-        const result = loginFn(PRIMARY_ADMIN_EMAIL, directTokenInput);
-        setIsLoading(false);
-        if (result.success) {
-          setSuccessMsg(result.message);
-          setTimeout(() => {
-            onSuccessLogin();
-            onClose();
-          }, 600);
-        } else {
-          setErrorMsg(result.message);
+          return;
         }
       }
-    }, 300);
+
+      // Fallback autônomo seguro
+      if (validateAdminDirectToken(directTokenInput)) {
+        persistLocalAdminSession(
+          PRIMARY_ADMIN_EMAIL,
+          'Joice Lambo (Acesso Direto Seguro)'
+        );
+        setIsLoading(false);
+        setSuccessMsg('Chave direta validada! Acesso concedido à administração.');
+        setTimeout(() => {
+          onSuccessLogin();
+          onClose();
+        }, 400);
+      } else {
+        setIsLoading(false);
+        setErrorMsg('Chave ou token de acesso direto inválido. A chave padrão é semsaida2026.');
+      }
+    }, 200);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -138,15 +191,31 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
           setTimeout(() => {
             onSuccessLogin();
             onClose();
-          }, 600);
+          }, 400);
+          return;
         } else {
           setErrorMsg(result.message);
+          return;
         }
-      } else {
-        setIsLoading(false);
-        setErrorMsg('Método de login não configurado.');
       }
-    }, 300);
+
+      // Fallback autônomo seguro
+      const validation = validateAdminLogin(email, pin);
+      setIsLoading(false);
+      if (validation.success) {
+        persistLocalAdminSession(
+          email,
+          validation.adminName || 'Joice Lambo (Administrador Chefe)'
+        );
+        setSuccessMsg(validation.message);
+        setTimeout(() => {
+          onSuccessLogin();
+          onClose();
+        }, 400);
+      } else {
+        setErrorMsg(validation.message);
+      }
+    }, 200);
   };
 
   return (
@@ -194,12 +263,28 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
           <button
             type="button"
             onClick={() => {
+              setActiveTab('email');
+              setErrorMsg(null);
+            }}
+            className={`flex-1 py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 ${
+              activeTab === 'email'
+                ? 'bg-white text-[#70375E] shadow-xs font-bold'
+                : 'text-gray-500 hover:text-gray-800'
+            }`}
+          >
+            <Lock className="w-3.5 h-3.5 text-[#70375E]" />
+            <span>Email &amp; Senha</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               setActiveTab('google');
               setErrorMsg(null);
             }}
             className={`flex-1 py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 ${
               activeTab === 'google'
-                ? 'bg-white text-[#70375E] shadow-xs'
+                ? 'bg-white text-[#70375E] shadow-xs font-bold'
                 : 'text-gray-500 hover:text-gray-800'
             }`}
           >
@@ -232,28 +317,12 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             }}
             className={`flex-1 py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 ${
               activeTab === 'token'
-                ? 'bg-white text-[#70375E] shadow-xs'
+                ? 'bg-white text-[#70375E] shadow-xs font-bold'
                 : 'text-gray-500 hover:text-gray-800'
             }`}
           >
             <LinkIcon className="w-3.5 h-3.5 text-[#70375E]" />
-            <span>Link / Chave Única</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('email');
-              setErrorMsg(null);
-            }}
-            className={`flex-1 py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 ${
-              activeTab === 'email'
-                ? 'bg-white text-[#70375E] shadow-xs'
-                : 'text-gray-500 hover:text-gray-800'
-            }`}
-          >
-            <Key className="w-3.5 h-3.5 text-gray-600" />
-            <span>Senha / PIN</span>
+            <span>Chave / Token</span>
           </button>
         </div>
 
@@ -265,8 +334,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             <div>
               <span className="font-bold block text-amber-950">Acesso Restrito:</span>
               <span>
-                Apenas as contas autorizadas (<strong className="font-mono">{PRIMARY_ADMIN_EMAIL}</strong> e{' '}
-                <strong className="font-mono">{SECONDARY_ADMIN_EMAIL}</strong>) ou quem possui o Link Único Secreto têm permissão para abrir este painel.
+                Apenas administradores registados (<strong className="font-mono">{PRIMARY_ADMIN_EMAIL}</strong> e contas autorizadas pela gerência) ou quem possui o Link Único Secreto têm permissão para entrar.
               </span>
             </div>
           </div>
@@ -293,86 +361,66 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                 Aceda diretamente com a sua conta Google registada na plataforma:
               </p>
 
-              {/* Fast Login Button for Primary Owner */}
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={() => handleExecuteGoogleLogin(PRIMARY_ADMIN_EMAIL)}
-                className="w-full p-3.5 rounded-2xl border-2 border-[#70375E]/30 hover:border-[#70375E] bg-white hover:bg-[#FAF6F8] transition flex items-center justify-between group active:scale-98 shadow-xs"
-              >
-                <div className="flex items-center gap-3 text-left">
-                  <div className="w-9 h-9 rounded-xl bg-white border border-gray-200 flex items-center justify-center shrink-0 shadow-2xs">
-                    <svg className="w-5 h-5" viewBox="0 0 24 24">
-                      <path
-                        fill="#4285F4"
-                        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                      />
-                    </svg>
-                  </div>
-                  <div>
-                    <div className="text-xs font-black text-gray-900 flex items-center gap-1.5">
-                      <span>Joice Lambo</span>
-                      <span className="text-[9px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.2 rounded">
-                        Titular
+              {/* Lista dinâmica de Administradores Registados */}
+              <div className="space-y-2">
+                {adminList.map((admin) => {
+                  const isPrimary = admin.isPrimary || admin.email.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
+                  return (
+                    <button
+                      key={admin.email}
+                      type="button"
+                      disabled={isLoading}
+                      onClick={() => handleExecuteGoogleLogin(admin.email)}
+                      className={`w-full p-3 rounded-2xl border transition flex items-center justify-between group active:scale-98 shadow-xs ${
+                        isPrimary
+                          ? 'border-[#70375E]/40 hover:border-[#70375E] bg-[#FAF6F8]/60 hover:bg-[#FAF6F8]'
+                          : 'border-gray-200 hover:border-[#70375E]/50 bg-white hover:bg-gray-50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 text-left">
+                        <div className="w-9 h-9 rounded-xl bg-white border border-gray-200 flex items-center justify-center shrink-0 shadow-2xs">
+                          <svg className="w-5 h-5" viewBox="0 0 24 24">
+                            <path
+                              fill="#4285F4"
+                              d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                            />
+                            <path
+                              fill="#34A853"
+                              d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                            />
+                            <path
+                              fill="#FBBC05"
+                              d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                            />
+                            <path
+                              fill="#EA4335"
+                              d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                            />
+                          </svg>
+                        </div>
+                        <div>
+                          <div className="text-xs font-black text-gray-900 flex items-center gap-1.5">
+                            <span>{admin.name}</span>
+                            {isPrimary ? (
+                              <span className="text-[9px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.2 rounded">
+                                Titular
+                              </span>
+                            ) : (
+                              <span className="text-[9px] bg-gray-100 text-gray-700 font-semibold px-1.5 py-0.2 rounded">
+                                Admin
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-gray-500 font-mono">{admin.email}</div>
+                        </div>
+                      </div>
+                      <span className="text-xs font-black text-[#70375E] group-hover:translate-x-0.5 transition-transform">
+                        Entrar &rarr;
                       </span>
-                    </div>
-                    <div className="text-[11px] text-gray-500 font-mono">{PRIMARY_ADMIN_EMAIL}</div>
-                  </div>
-                </div>
-                <span className="text-xs font-black text-[#70375E] group-hover:translate-x-0.5 transition-transform">
-                  Entrar &rarr;
-                </span>
-              </button>
-
-              {/* Fast Login Button for Secondary Admin */}
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={() => handleExecuteGoogleLogin(SECONDARY_ADMIN_EMAIL)}
-                className="w-full p-3.5 rounded-2xl border border-gray-200 hover:border-[#70375E]/50 bg-white hover:bg-[#FAF6F8] transition flex items-center justify-between group active:scale-98"
-              >
-                <div className="flex items-center gap-3 text-left">
-                  <div className="w-9 h-9 rounded-xl bg-white border border-gray-200 flex items-center justify-center shrink-0">
-                    <svg className="w-5 h-5" viewBox="0 0 24 24">
-                      <path
-                        fill="#4285F4"
-                        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                      />
-                    </svg>
-                  </div>
-                  <div>
-                    <div className="text-xs font-black text-gray-900">Aliança de Deus (Lambo)</div>
-                    <div className="text-[11px] text-gray-500 font-mono">{SECONDARY_ADMIN_EMAIL}</div>
-                  </div>
-                </div>
-                <span className="text-xs font-semibold text-gray-600 group-hover:text-[#70375E]">
-                  Entrar &rarr;
-                </span>
-              </button>
+                    </button>
+                  );
+                })}
+              </div>
 
               {/* Custom Google Email input toggle */}
               {!showCustomGoogleInput ? (
@@ -445,23 +493,42 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             </form>
           )}
 
-          {/* TAB 3: SENHA / PIN */}
+          {/* TAB 1: EMAIL & SENHA (PADRÃO) */}
           {activeTab === 'email' && (
-            <form onSubmit={handleSubmit} className="space-y-3.5">
-              <div className="space-y-1">
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {/* 1. E-mail do Administrador */}
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-gray-700 flex items-center gap-1.5">
+                  <label className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
                     <Mail className="w-3.5 h-3.5 text-[#70375E]" />
-                    <span>E-mail do Administrador</span>
+                    <span>1. E-mail do Administrador</span>
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => setEmail(PRIMARY_ADMIN_EMAIL)}
-                    className="text-[10px] font-bold text-[#70375E] hover:underline"
-                  >
-                    Usar lambojoice
-                  </button>
+                  <span className="text-[10px] text-gray-400 font-medium">Contas autorizadas</span>
                 </div>
+
+                {/* Chips rápidos de administradores autorizados */}
+                {adminList && adminList.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pb-1">
+                    {adminList.map((adm) => (
+                      <button
+                        key={adm.email}
+                        type="button"
+                        onClick={() => {
+                          setEmail(adm.email);
+                          setErrorMsg(null);
+                        }}
+                        className={`text-[10.5px] px-2.5 py-1 rounded-lg font-medium transition border ${
+                          email.toLowerCase() === adm.email.toLowerCase()
+                            ? 'bg-[#70375E] text-white border-[#70375E] shadow-xs'
+                            : 'bg-gray-100 text-gray-600 border-gray-200 hover:bg-gray-200'
+                        }`}
+                      >
+                        {adm.name ? `${adm.name} (${adm.email.split('@')[0]})` : adm.email}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <input
                   type="email"
                   required
@@ -471,37 +538,67 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                     setErrorMsg(null);
                   }}
                   placeholder="lambojoice@gmail.com"
-                  className="w-full px-3.5 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#70375E] font-medium"
+                  className="w-full px-3.5 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#70375E] font-medium transition"
                 />
               </div>
 
-              <div className="space-y-1">
+              {/* 2. Senha do Administrador */}
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-gray-700 flex items-center gap-1.5">
+                  <label className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
                     <Key className="w-3.5 h-3.5 text-[#70375E]" />
-                    <span>Código PIN / Senha</span>
+                    <span>2. Senha do Administrador</span>
                   </label>
-                  <span className="text-[10px] text-gray-500 font-mono">PIN: 2026</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="text-[11px] font-semibold text-[#70375E] hover:underline flex items-center gap-1"
+                  >
+                    {showPassword ? (
+                      <>
+                        <EyeOff className="w-3 h-3" />
+                        <span>Ocultar</span>
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="w-3 h-3" />
+                        <span>Ver senha</span>
+                      </>
+                    )}
+                  </button>
                 </div>
-                <input
-                  type="password"
-                  value={pin}
-                  onChange={(e) => {
-                    setPin(e.target.value);
-                    setErrorMsg(null);
-                  }}
-                  placeholder="PIN de acesso (ex: 2026)"
-                  className="w-full px-3.5 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#70375E] font-medium"
-                />
+
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    value={pin}
+                    onChange={(e) => {
+                      setPin(e.target.value);
+                      setErrorMsg(null);
+                    }}
+                    placeholder="Digite a senha..."
+                    className="w-full px-3.5 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#70375E] font-mono tracking-wider transition pr-10"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1"
+                    tabIndex={-1}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
+              {/* Botão de Ação: Login */}
               <button
                 type="submit"
-                disabled={isLoading}
-                className="w-full py-3 px-4 rounded-xl bg-[#70375E] hover:bg-[#582749] text-white font-bold text-xs shadow-md transition flex items-center justify-center gap-2 disabled:opacity-50"
+                disabled={isLoading || !email.trim() || !pin.trim()}
+                className="w-full py-3.5 px-4 rounded-xl bg-[#70375E] hover:bg-[#582749] text-white font-bold text-sm shadow-md transition flex items-center justify-center gap-2 active:scale-98 disabled:opacity-50 cursor-pointer"
               >
-                <UserCheck className="w-4 h-4" />
-                <span>Entrar no Painel</span>
+                <LogIn className="w-4 h-4" />
+                <span>Login</span>
               </button>
             </form>
           )}

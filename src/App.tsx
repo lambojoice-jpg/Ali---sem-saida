@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
-import { MessageCircle, Sparkles } from 'lucide-react';
-import { Product, ProductCategory, AdBanner, PromoVideo } from './types';
+import { Headphones } from 'lucide-react';
+import { WhatsAppIcon } from './components/SocialIcons';
+import { Product, ProductCategory, AdBanner, PromoVideo, Order } from './types';
 import { STORE_CONFIG } from './config/storeConfig';
 import { useCart } from './hooks/useCart';
 import { useFavorites } from './hooks/useFavorites';
@@ -23,6 +24,10 @@ import { AdminLoginModal } from './components/admin/AdminLoginModal';
 import { ProductFormModal } from './components/admin/ProductFormModal';
 import { BannerFormModal } from './components/admin/BannerFormModal';
 import { VideoFormModal } from './components/admin/VideoFormModal';
+import { OrderTrackingModal } from './components/OrderTrackingModal';
+import { getLocalOrders } from './lib/supabase';
+import { FlyingCartProvider } from './lib/FlyingCartContext';
+import { LuxuryMotionExperience } from './components/luxury/LuxuryMotionExperience';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
@@ -30,6 +35,7 @@ export default function App() {
   const [selectedCategory, setSelectedCategory] = useState<ProductCategory | null>(null);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isAIAssistantOpen, setIsAIAssistantOpen] = useState(false);
+  const [directTrackOrder, setDirectTrackOrder] = useState<Order | null>(null);
 
   // Admin and Catalog Management
   const adminAuth = useAdminAuth();
@@ -55,20 +61,92 @@ export default function App() {
 
   // Listen for direct link access, URL query parameters, and admin keyboard shortcut
   useEffect(() => {
-    if (adminAuth.hasDirectLinkAccess) {
-      setIsAdminDashboardOpen(true);
+    if (adminAuth.hasDirectLinkAccess || adminAuth.isAdmin) {
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        if (
+          url.searchParams.has('admin') ||
+          url.searchParams.has('painel') ||
+          url.searchParams.has('adminToken') ||
+          window.location.hash === '#admin'
+        ) {
+          setIsAdminDashboardOpen(true);
+        }
+      }
     }
 
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
-      if (
-        url.searchParams.get('admin') === 'true' ||
-        url.searchParams.get('painel') === 'true' ||
-        window.location.hash === '#admin'
-      ) {
+
+      // Verificação de link de rastreio exclusivo para o cliente sem login
+      const trackParam =
+        url.searchParams.get('track') ||
+        url.searchParams.get('rastreio') ||
+        url.searchParams.get('pedido');
+
+      if (trackParam) {
+        const cleanTrack = trackParam.trim();
+        const formatted = cleanTrack.startsWith('#') ? cleanTrack : `#${cleanTrack}`;
+        const localOrders = getLocalOrders();
+        const matched = localOrders.find(
+          (o) =>
+            o.orderNumber.toUpperCase() === formatted.toUpperCase() ||
+            o.orderNumber.replace(/\D/g, '') === cleanTrack.replace(/\D/g, '')
+        );
+
+        if (matched) {
+          setDirectTrackOrder(matched);
+        } else {
+          // Constrói pedido virtual caso aberto em outro navegador
+          setDirectTrackOrder({
+            id: `track_${cleanTrack}`,
+            orderNumber: formatted,
+            customer: {
+              name: 'Cliente Sem Saída',
+              phone: '',
+              zoneId: 'maianga',
+              zoneName: 'Luanda Central',
+              address: 'Endereço Registado em Luanda',
+              reference: 'Ponto de entrega',
+            },
+            items: [],
+            subtotal: 0,
+            deliveryFee: 0,
+            total: 0,
+            status: 'A_CAMINHO',
+            courier: {
+              name: 'Estafeta Sem Saída',
+              phone: '947 876 304',
+              vehicle: 'Mota TVS Apache',
+            },
+            createdAt: new Date().toISOString(),
+          });
+        }
+      }
+
+      const hasAdminQuery =
+        url.searchParams.has('admin') ||
+        url.searchParams.has('painel') ||
+        url.searchParams.has('adminToken') ||
+        window.location.hash === '#admin';
+
+      if (hasAdminQuery) {
         if (adminAuth.isAdmin) {
           setIsAdminDashboardOpen(true);
         } else {
+          // Tenta validação imediata se for token
+          const token =
+            url.searchParams.get('adminToken') ||
+            url.searchParams.get('admin') ||
+            url.searchParams.get('token');
+
+          if (token && token !== 'true') {
+            const res = adminAuth.loginWithDirectToken(token);
+            if (res.success) {
+              setIsAdminDashboardOpen(true);
+              return;
+            }
+          }
           setIsAdminLoginOpen(true);
         }
       }
@@ -88,7 +166,7 @@ export default function App() {
       window.addEventListener('keydown', handleKeyDown);
       return () => window.removeEventListener('keydown', handleKeyDown);
     }
-  }, [adminAuth.hasDirectLinkAccess, adminAuth.isAdmin]);
+  }, [adminAuth.hasDirectLinkAccess, adminAuth.isAdmin, adminAuth.loginWithDirectToken]);
 
   const handleSelectCategoryFromHome = (catId: ProductCategory) => {
     setSelectedCategory(catId);
@@ -124,9 +202,11 @@ export default function App() {
   const cartProductIds = cart.items.map((item) => item.product.id);
 
   return (
-    <div id="semsaida-app-root" className="min-h-screen flex flex-col bg-[#FBF9FA] text-[#222222]">
-      {/* Offline Status Badge */}
-      <OfflineBadge />
+    <FlyingCartProvider>
+      <LuxuryMotionExperience>
+        <div id="semsaida-app-root" className="min-h-screen flex flex-col bg-[#FBF9FA] text-[#222222]">
+          {/* Offline Status Badge */}
+          <OfflineBadge />
 
       {/* Admin Top Utility Bar (Visible only when logged in as admin) */}
       {adminAuth.isAdmin && (
@@ -205,6 +285,10 @@ export default function App() {
             onResetDeliveryZones={catalog.resetDeliveryZones}
             onUpdateLogo={catalog.updateLogo}
             onResetLogo={catalog.resetLogo}
+            onBackToStore={() => {
+              setIsAdminDashboardOpen(false);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onLogout={() => {
               adminAuth.logout();
               setIsAdminDashboardOpen(false);
@@ -282,6 +366,7 @@ export default function App() {
                 cartProductIds={cartProductIds}
                 isAdmin={adminAuth.isAdmin}
                 onOpenAdmin={handleAdminTrigger}
+                onOpenAdminLogin={() => setIsAdminLoginOpen(true)}
               />
             )}
           </>
@@ -290,32 +375,41 @@ export default function App() {
 
       {/* Floating Action Buttons (visible on store views) */}
       {!isCheckoutOpen && !isAdminDashboardOpen && (
-        <div className="fixed right-4 bottom-20 z-30 flex flex-col gap-2.5 items-end">
+        <div className="fixed right-4 bottom-20 z-30 flex flex-col gap-3 items-end">
           {/* Floating AI Assistant Action */}
           <button
             id="floating-ai-assistant-btn"
             type="button"
+            data-magnetic="true"
             onClick={() => setIsAIAssistantOpen(true)}
-            className="h-11 px-3.5 rounded-full bg-gradient-to-r from-[#70375E] to-[#9A4C84] hover:from-[#5d2c4e] hover:to-[#833c6e] active:scale-90 text-white shadow-xl flex items-center gap-2 transition-all group border border-white/25"
-            title="Assistente IA: Uso & Resolução de Problemas"
-            aria-label="Abrir Assistente IA"
+            className="h-11 px-4 rounded-full bg-gradient-to-r from-[#70375E] via-[#873E70] to-[#E27B88] hover:shadow-[0_8px_25px_rgba(112,55,94,0.35)] active:scale-90 text-white shadow-xl flex items-center gap-2 transition-all group border border-white/30 backdrop-blur-md"
+            title="Atendimento Sem Saída Luanda"
+            aria-label="Abrir Atendimento da Loja"
           >
-            <Sparkles className="w-5 h-5 animate-pulse text-amber-300" />
-            <span className="text-xs font-bold tracking-tight shadow-xs">IA Materiais</span>
+            <Headphones className="w-4 h-4 text-amber-300 group-hover:scale-110 transition-transform" />
+            <span className="text-xs font-black tracking-tight shadow-xs">Atendimento IA</span>
           </button>
 
-          {/* Floating WhatsApp Action */}
-          <button
-            id="floating-whatsapp-btn"
-            type="button"
-            onClick={handleOpenWhatsAppGeneral}
-            className="w-12 h-12 rounded-full bg-[#25D366] hover:bg-[#20ba5a] active:scale-90 text-white shadow-xl flex items-center justify-center transition-all group"
-            title="Falar com a loja no WhatsApp"
-            aria-label="Falar com a loja no WhatsApp"
-          >
-            <MessageCircle className="w-6 h-6 fill-white" />
-            <span className="sr-only">WhatsApp</span>
-          </button>
+          {/* Floating WhatsApp Action com Pulse VIP e Efeito Magnético */}
+          <div className="flex items-center gap-2">
+            <span className="hidden md:flex items-center gap-1.5 py-1.5 px-3 bg-white/95 backdrop-blur-md text-emerald-800 text-[11px] font-bold rounded-full shadow-lg border border-emerald-100 pointer-events-none">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span>Atendimento VIP • Luanda</span>
+            </span>
+
+            <button
+              id="floating-whatsapp-btn"
+              type="button"
+              data-magnetic="true"
+              onClick={handleOpenWhatsAppGeneral}
+              className="w-13 h-13 rounded-full bg-gradient-to-tr from-[#20ba5a] to-[#25D366] text-white shadow-2xl flex items-center justify-center transition-transform group animate-whatsapp-vip border-2 border-white/80"
+              title="Falar com o atendimento VIP no WhatsApp"
+              aria-label="Falar com a loja no WhatsApp"
+            >
+              <WhatsAppIcon className="w-7 h-7 drop-shadow-sm" />
+              <span className="sr-only">WhatsApp VIP</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -377,9 +471,13 @@ export default function App() {
         <AdminLoginModal
           isOpen={isAdminLoginOpen}
           onClose={() => setIsAdminLoginOpen(false)}
+          loginFn={adminAuth.login}
+          loginWithGoogleFn={adminAuth.loginWithGoogle}
+          loginWithDirectTokenFn={adminAuth.loginWithDirectToken}
           onSuccessLogin={() => {
             setIsAdminLoginOpen(false);
             setIsAdminDashboardOpen(true);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
         />
       )}
@@ -440,6 +538,17 @@ export default function App() {
           }}
         />
       )}
-    </div>
+
+      {/* MODAL: Rastreio de Pedido em Tempo Real (Link Direto) */}
+      {directTrackOrder && (
+        <OrderTrackingModal
+          order={directTrackOrder}
+          isOpen={Boolean(directTrackOrder)}
+          onClose={() => setDirectTrackOrder(null)}
+        />
+      )}
+        </div>
+      </LuxuryMotionExperience>
+    </FlyingCartProvider>
   );
 }

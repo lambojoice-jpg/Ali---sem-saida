@@ -83,6 +83,8 @@ export interface OrderItem {
   subtotal: number;
 }
 
+export type PaymentMethod = 'DINHEIRO' | 'TPA_ENTREGA' | 'TRANSFERENCIA_MCX';
+
 export interface Order {
   id: string;
   orderNumber: string; // Ex: #LS-000123
@@ -92,14 +94,28 @@ export interface Order {
   deliveryFee: number;
   total: number;
   status: OrderStatus;
+  paymentMethod?: PaymentMethod;
+  cashChangeFor?: number;         // Troco solicitado pelo cliente em Kz
+  paymentReceiptUrl?: string;     // Comprovativo de transferência MCX em Base64 ou URL
+  driverName?: string;            // Nome do estafeta/motoboy
+  driverPhone?: string;           // Telefone do estafeta
+  estimatedDeliveryMinutes?: number;
   createdAt: string;
   whatsappSentAt?: string;
+}
+
+export interface BankAccountDetails {
+  bankName: string;
+  iban: string;
+  accountHolder: string;
+  mcxPhone: string;
 }
 
 export interface StoreConfig {
   legalName: string;
   brandName: string;
   brandSubname: string;
+  logoUrl?: string;
   nif: string;
   addressMain: string;
   addressReference: string;
@@ -114,6 +130,7 @@ export interface StoreConfig {
   facebookUrl: string;
   currencySymbol: string;
   androidPackageId: string;
+  bankDetails?: BankAccountDetails[];
 }
 
 export interface AdBanner {
@@ -138,6 +155,7 @@ export interface PromoVideo {
   videoUrl: string; // YouTube, MP4, Vimeo, TikTok
   thumbnailUrl?: string;
   category?: ProductCategory;
+  badge?: string;
   productId?: string;
   isActive: boolean;
   createdAt: string;

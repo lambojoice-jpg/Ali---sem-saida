@@ -90,7 +90,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
           id="search-main-input"
           type="search"
           autoFocus
-          placeholder="Pesquisar eletrodomésticos, panelas, colunas, malas..."
+          placeholder="Pesquisar eletrodomésticos, material escolar, escritório, plásticos, malas..."
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           className="w-full pl-11 pr-10 py-3 bg-white border border-gray-200 rounded-2xl text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#70375E] shadow-xs"

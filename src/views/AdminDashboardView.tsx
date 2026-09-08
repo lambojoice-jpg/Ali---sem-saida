@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Package,
   Plus,
@@ -28,24 +28,52 @@ import {
   Link2,
   Sparkles,
   UploadCloud,
+  Upload,
   Image as ImageIcon,
+  UserCheck,
+  Users,
+  FileSpreadsheet,
+  Printer,
+  ShoppingBag,
+  TrendingUp,
+  Receipt,
+  Download,
+  AlertCircle,
+  FileDown,
 } from 'lucide-react';
-import { Product, ProductCategory, AdBanner, PromoVideo, DeliveryZone } from '../types';
+import { WhatsAppIcon } from '../components/SocialIcons';
+import { Product, ProductCategory, AdBanner, PromoVideo, DeliveryZone, Order, OrderStatus } from '../types';
 import { CATEGORIES } from '../data/catalog';
-import { formatKwanza } from '../config/storeConfig';
+import { formatKwanza, STORE_CONFIG } from '../config/storeConfig';
 import {
   PRIMARY_ADMIN_EMAIL,
   SECONDARY_ADMIN_EMAIL,
   AUTHORIZED_ADMIN_EMAILS,
   ADMIN_DIRECT_SECRET_TOKEN,
+  getAuthorizedAdminRecords,
+  EVENT_ADMINS_UPDATED,
 } from '../config/adminConfig';
+import {
+  exportOrdersAccountingCSV,
+  exportCatalogInventoryCSV,
+  exportTopSellingProductsCSV,
+} from '../utils/exportUtils';
+import {
+  getLocalOrders,
+  updateLocalOrderStatus,
+  deleteLocalOrder,
+  resetDemoOrders,
+  EVENT_ORDERS_UPDATED,
+} from '../lib/supabase';
+import { ThermalReceiptModal } from '../components/admin/ThermalReceiptModal';
 import { ProductFormModal } from '../components/admin/ProductFormModal';
 import { BannerFormModal } from '../components/admin/BannerFormModal';
 import { VideoFormModal } from '../components/admin/VideoFormModal';
 import { DeliveryZoneFormModal } from '../components/admin/DeliveryZoneFormModal';
 import { LogoUploadModal } from '../components/admin/LogoUploadModal';
+import { AdminUsersManager } from '../components/admin/AdminUsersManager';
 import { BrandLogo } from '../components/BrandLogo';
-import { getEmbedVideoUrl } from '../lib/productsStore';
+import { getEmbedVideoUrl, getYouTubeThumbnail } from '../lib/productsStore';
 
 interface AdminDashboardViewProps {
   products: Product[];
@@ -72,11 +100,12 @@ interface AdminDashboardViewProps {
   onResetDeliveryZones: () => void;
   onUpdateLogo?: (logoDataUrl: string) => void;
   onResetLogo?: () => void;
+  onBackToStore?: () => void;
   onLogout: () => void;
   onSelectProductPreview: (product: Product) => void;
 }
 
-type AdminTab = 'products' | 'delivery' | 'banners' | 'videos' | 'settings';
+type AdminTab = 'orders' | 'products' | 'delivery' | 'banners' | 'videos' | 'admins' | 'settings';
 
 export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   products,
@@ -103,13 +132,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onResetDeliveryZones,
   onUpdateLogo,
   onResetLogo,
+  onBackToStore,
   onLogout,
   onSelectProductPreview,
 }) => {
-  const [activeTab, setActiveTab] = useState<AdminTab>('products');
+  const [activeTab, setActiveTab] = useState<AdminTab>('orders');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [productVideoFilter, setProductVideoFilter] = useState<'all' | 'with-video' | 'no-video'>('all');
+  const [stockRuptureFilter, setStockRuptureFilter] = useState<'all' | 'critical' | 'low'>('all');
+
+  // Estado das Encomendas & Vendas
+  const [orders, setOrders] = useState<Order[]>(() => getLocalOrders());
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<string>('all');
+  const [selectedOrderForReceipt, setSelectedOrderForReceipt] = useState<Order | null>(null);
 
   // Modais de Edição
   const [isLogoModalOpen, setIsLogoModalOpen] = useState(false);
@@ -135,8 +172,35 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [quickNewFee, setQuickNewFee] = useState<number>(0);
   const [quickNewDeliveryTime, setQuickNewDeliveryTime] = useState<string>('');
 
-  // Busca e Filtros de Entrega
   const [deliverySearch, setDeliverySearch] = useState('');
+
+  // Contagem dinâmica de administradores
+  const [adminRecordsCount, setAdminRecordsCount] = useState<number>(() => getAuthorizedAdminRecords().length);
+
+  useEffect(() => {
+    const handleSyncAdminCount = () => {
+      setAdminRecordsCount(getAuthorizedAdminRecords().length);
+    };
+    window.addEventListener(EVENT_ADMINS_UPDATED, handleSyncAdminCount);
+    window.addEventListener('storage', handleSyncAdminCount);
+    return () => {
+      window.removeEventListener(EVENT_ADMINS_UPDATED, handleSyncAdminCount);
+      window.removeEventListener('storage', handleSyncAdminCount);
+    };
+  }, []);
+
+  // Sincronização em tempo real das encomendas
+  useEffect(() => {
+    const handleSyncOrders = () => {
+      setOrders(getLocalOrders());
+    };
+    window.addEventListener(EVENT_ORDERS_UPDATED, handleSyncOrders);
+    window.addEventListener('storage', handleSyncOrders);
+    return () => {
+      window.removeEventListener(EVENT_ORDERS_UPDATED, handleSyncOrders);
+      window.removeEventListener('storage', handleSyncOrders);
+    };
+  }, []);
 
   // Feedback Notification
   const [feedbackNotice, setFeedbackNotice] = useState<string | null>(null);
@@ -145,6 +209,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     setFeedbackNotice(msg);
     setTimeout(() => setFeedbackNotice(null), 3500);
   };
+
+  // Identificação e Alerta de Ruptura de Stock (Crítico <= 3 unidades, Baixo <= 5)
+  const criticalStockProducts = products.filter((p) => (p.stock || 0) <= 3);
+  const lowStockProducts = products.filter((p) => (p.stock || 0) > 3 && (p.stock || 0) <= 5);
 
   // Filtragem de Produtos
   const filteredProducts = products.filter((p) => {
@@ -163,8 +231,50 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         ? Boolean(p.videoUrl)
         : !p.videoUrl;
 
-    return matchesQuery && matchesCat && matchesVideo;
+    const matchesStock =
+      stockRuptureFilter === 'all'
+        ? true
+        : stockRuptureFilter === 'critical'
+        ? (p.stock || 0) <= 3
+        : (p.stock || 0) <= 5;
+
+    return matchesQuery && matchesCat && matchesVideo && matchesStock;
   });
+
+  // Filtragem de Encomendas
+  const filteredOrders = orders.filter((o) => {
+    const matchesStatus = orderStatusFilter === 'all' || o.status === orderStatusFilter;
+    const q = orderSearch.toLowerCase().trim();
+    const matchesSearch =
+      !q ||
+      o.orderNumber.toLowerCase().includes(q) ||
+      (o.customer?.name || '').toLowerCase().includes(q) ||
+      (o.customer?.phone || '').toLowerCase().includes(q) ||
+      (o.customer?.zoneName || '').toLowerCase().includes(q) ||
+      (o.customer?.address || '').toLowerCase().includes(q);
+
+    return matchesStatus && matchesSearch;
+  });
+
+  // Ações de Encomendas
+  const handleUpdateOrderStatus = (orderId: string, newStatus: OrderStatus) => {
+    updateLocalOrderStatus(orderId, newStatus);
+    showNotification(`Status do pedido atualizado para "${newStatus}"!`);
+  };
+
+  const handleDeleteOrder = (orderId: string, orderNumber: string) => {
+    if (window.confirm(`Tem a certeza que deseja eliminar o registo do pedido ${orderNumber}?`)) {
+      deleteLocalOrder(orderId);
+      showNotification(`Pedido ${orderNumber} removido.`);
+    }
+  };
+
+  const handleResetOrders = () => {
+    if (window.confirm('Deseja restaurar a lista com os pedidos modelo de Luanda para testes e relatórios?')) {
+      resetDemoOrders();
+      showNotification('Pedidos de demonstração de Luanda restaurados com sucesso!');
+    }
+  };
 
   // Filtragem de Zonas de Entrega
   const filteredDeliveryZones = deliveryZones.filter((z) => {
@@ -301,6 +411,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+            {onBackToStore && (
+              <button
+                type="button"
+                onClick={onBackToStore}
+                className="px-3.5 py-2.5 rounded-xl bg-white text-[#70375E] hover:bg-[#FAF6F8] font-black text-xs transition flex items-center gap-1.5 active:scale-95 shadow-md border border-white"
+                title="Voltar à Loja e ver os produtos como cliente"
+              >
+                <Eye className="w-4 h-4 text-[#70375E]" />
+                <span>Ver Loja</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setIsLogoModalOpen(true)}
@@ -382,46 +504,105 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         {/* Metric Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 sm:gap-4">
           <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs">
-            <span className="text-[11px] font-bold text-gray-600 block uppercase">Total Produtos</span>
+            <span className="text-[11px] font-bold text-gray-600 block uppercase">Faturação Total</span>
+            <div className="text-xl sm:text-2xl font-black text-[#70375E] mt-1">
+              {formatKwanza(orders.reduce((sum, o) => sum + (o.total || 0), 0))}
+            </div>
+            <span className="text-[10px] text-gray-600">Receita bruta ({orders.length} vendas)</span>
+          </div>
+
+          <div
+            onClick={() => setActiveTab('orders')}
+            className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs cursor-pointer hover:border-[#70375E]/40 transition group"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-gray-600 block uppercase group-hover:text-[#70375E]">
+                Encomendas
+              </span>
+              {orders.filter((o) => o.status === 'PENDENTE').length > 0 && (
+                <span className="text-[9px] font-black bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-md">
+                  {orders.filter((o) => o.status === 'PENDENTE').length} Pendentes
+                </span>
+              )}
+            </div>
+            <div className="text-2xl font-black text-[#70375E] mt-1">{orders.length}</div>
+            <span className="text-[10px] text-gray-600">Histórico de pedidos</span>
+          </div>
+
+          <div
+            onClick={() => setActiveTab('products')}
+            className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs cursor-pointer hover:border-[#70375E]/40 transition group"
+          >
+            <span className="text-[11px] font-bold text-gray-600 block uppercase group-hover:text-[#70375E]">
+              Total Produtos
+            </span>
             <div className="text-2xl font-black text-[#70375E] mt-1">{products.length}</div>
             <span className="text-[10px] text-gray-600">Artigos no catálogo</span>
           </div>
 
-          <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs">
-            <span className="text-[11px] font-bold text-gray-600 block uppercase">Vídeos de Uso</span>
-            <div className="text-2xl font-black text-emerald-600 mt-1">
-              {products.filter((p) => Boolean(p.videoUrl)).length}
+          <div
+            onClick={() => {
+              setActiveTab('products');
+              setStockRuptureFilter('critical');
+            }}
+            className={`rounded-2xl p-4 border shadow-xs cursor-pointer transition ${
+              criticalStockProducts.length > 0
+                ? 'bg-rose-50/70 border-rose-200 hover:border-rose-400'
+                : 'bg-white border-gray-100'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span
+                className={`text-[11px] font-bold block uppercase ${
+                  criticalStockProducts.length > 0 ? 'text-rose-800' : 'text-gray-600'
+                }`}
+              >
+                Ruptura Stock
+              </span>
+              {criticalStockProducts.length > 0 && (
+                <span className="w-2 h-2 rounded-full bg-rose-600 animate-ping" />
+              )}
             </div>
-            <span className="text-[10px] text-gray-600">Artigos com vídeo demo</span>
+            <div
+              className={`text-2xl font-black mt-1 ${
+                criticalStockProducts.length > 0 ? 'text-rose-700' : 'text-emerald-700'
+              }`}
+            >
+              {criticalStockProducts.length}
+            </div>
+            <span
+              className={`text-[10px] ${
+                criticalStockProducts.length > 0 ? 'text-rose-600 font-bold' : 'text-gray-600'
+              }`}
+            >
+              {criticalStockProducts.length > 0 ? 'Artigos com stock crítico (<=3)' : 'Sem artigos em ruptura'}
+            </span>
           </div>
 
-          <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs">
-            <span className="text-[11px] font-bold text-gray-600 block uppercase">Taxas / Zonas</span>
+          <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs col-span-2 sm:col-span-1">
+            <span className="text-[11px] font-bold text-gray-600 block uppercase">Zonas de Entrega</span>
             <div className="text-2xl font-black text-sky-700 mt-1">
               {deliveryZones.filter((z) => z.status === 'ATIVO').length} / {deliveryZones.length}
             </div>
             <span className="text-[10px] text-gray-600">Zonas de Luanda ativas</span>
           </div>
-
-          <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs">
-            <span className="text-[11px] font-bold text-gray-600 block uppercase">Publicidades</span>
-            <div className="text-2xl font-black text-[#70375E] mt-1">
-              {banners.filter((b) => b.isActive).length} / {banners.length}
-            </div>
-            <span className="text-[10px] text-gray-600">Banners ativos</span>
-          </div>
-
-          <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs col-span-2 sm:col-span-1">
-            <span className="text-[11px] font-bold text-gray-600 block uppercase">Reels &amp; Demos</span>
-            <div className="text-2xl font-black text-purple-600 mt-1">
-              {videos.filter((v) => v.isActive).length} / {videos.length}
-            </div>
-            <span className="text-[10px] text-gray-600">Demonstrações gravadas</span>
-          </div>
         </div>
 
         {/* Navigation Tabs */}
         <div className="flex border-b border-gray-200 bg-white rounded-2xl p-1.5 shadow-xs gap-1 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setActiveTab('orders')}
+            className={`flex-1 py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-2 whitespace-nowrap ${
+              activeTab === 'orders'
+                ? 'bg-[#70375E] text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+            }`}
+          >
+            <ShoppingBag className="w-4 h-4" />
+            <span>Vendas &amp; Encomendas ({orders.length})</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setActiveTab('products')}
@@ -433,6 +614,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           >
             <Package className="w-4 h-4" />
             <span>Produtos ({products.length})</span>
+            {criticalStockProducts.length > 0 && (
+              <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" title="Artigos em ruptura" />
+            )}
           </button>
 
           <button
@@ -458,7 +642,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             }`}
           >
             <Megaphone className="w-4 h-4" />
-            <span>Banners ({banners.length})</span>
+            <span>Publicidades ({banners.length})</span>
           </button>
 
           <button
@@ -471,7 +655,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             }`}
           >
             <Video className="w-4 h-4" />
-            <span>Vídeos &amp; Reels ({videos.length})</span>
+            <span>Vídeos ({videos.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('admins')}
+            className={`flex-1 py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-2 whitespace-nowrap ${
+              activeTab === 'admins'
+                ? 'bg-[#70375E] text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+            }`}
+          >
+            <UserCheck className="w-4 h-4" />
+            <span>Admins ({adminRecordsCount})</span>
           </button>
 
           <button
@@ -484,13 +681,337 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             }`}
           >
             <ShieldCheck className="w-4 h-4" />
-            <span>Segurança &amp; Acessos</span>
+            <span>Segurança</span>
           </button>
         </div>
+
+        {/* TAB 0: VENDAS & ENCOMENDAS */}
+        {activeTab === 'orders' && (
+          <div className="space-y-4">
+            {/* Search & Export Toolbar */}
+            <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-xs flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+              {/* Pesquisa */}
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={orderSearch}
+                  onChange={(e) => setOrderSearch(e.target.value)}
+                  placeholder="Pesquisar por N.º (#LS-...), cliente, telefone ou zona..."
+                  className="w-full pl-9 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs sm:text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#70375E]"
+                />
+              </div>
+
+              {/* Filtros e Exportação Excel / CSV */}
+              <div className="flex items-center gap-2 flex-wrap justify-end">
+                <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5 text-xs">
+                  <Filter className="w-3.5 h-3.5 text-gray-500 shrink-0" />
+                  <select
+                    value={orderStatusFilter}
+                    onChange={(e) => setOrderStatusFilter(e.target.value)}
+                    className="bg-transparent focus:outline-none font-medium text-gray-800"
+                  >
+                    <option value="all">Todos os Estados ({orders.length})</option>
+                    <option value="PENDENTE">
+                      Pendentes ({orders.filter((o) => o.status === 'PENDENTE').length})
+                    </option>
+                    <option value="EM_PREPARACAO">
+                      Em Preparação ({orders.filter((o) => o.status === 'EM_PREPARACAO').length})
+                    </option>
+                    <option value="A_CAMINHO">
+                      A Caminho ({orders.filter((o) => o.status === 'A_CAMINHO').length})
+                    </option>
+                    <option value="ENTREGUE">
+                      Entregues ({orders.filter((o) => o.status === 'ENTREGUE').length})
+                    </option>
+                    <option value="CANCELADO">
+                      Cancelados ({orders.filter((o) => o.status === 'CANCELADO').length})
+                    </option>
+                  </select>
+                </div>
+
+                {/* BOTÃO EXPORTAÇÃO EXCEL (CSV CONTÁBIL) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportOrdersAccountingCSV(orders);
+                    showNotification('Relatório Contábil exportado para Excel (CSV) com sucesso!');
+                  }}
+                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
+                  title="Exportar todas as vendas e faturamento para análise contábil no Excel"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Exportar Vendas (Excel CSV)</span>
+                </button>
+
+                {/* BOTÃO MAIS VENDIDOS */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportTopSellingProductsCSV(orders, products);
+                    showNotification('Ranking de Artigos Mais Vendidos exportado para Excel!');
+                  }}
+                  className="px-3 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                  title="Exportar ranking de produtos mais vendidos para o Excel"
+                >
+                  <TrendingUp className="w-3.5 h-3.5 text-purple-600" />
+                  <span>Mais Vendidos</span>
+                </button>
+
+                {/* Reset / Demo Orders */}
+                <button
+                  type="button"
+                  onClick={handleResetOrders}
+                  className="p-2 text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded-xl border border-gray-200 transition"
+                  title="Recarregar pedidos de demonstração de Luanda"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Tabela de Encomendas & Impressão de Guias */}
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs sm:text-sm">
+                  <thead className="bg-gray-50 text-gray-600 uppercase font-black tracking-wider text-[10px] border-b border-gray-200">
+                    <tr>
+                      <th className="p-3.5">Encomenda / Data</th>
+                      <th className="p-3.5">Cliente &amp; Telefone</th>
+                      <th className="p-3.5">Destino Luanda</th>
+                      <th className="p-3.5">Artigos Solicitados</th>
+                      <th className="p-3.5">Total a Cobrar</th>
+                      <th className="p-3.5">Estado do Pedido</th>
+                      <th className="p-3.5 text-right">Guias &amp; Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {filteredOrders.length > 0 ? (
+                      filteredOrders.map((order) => {
+                        const dateString = new Date(order.createdAt).toLocaleDateString('pt-AO', {
+                          day: '2-digit',
+                          month: '2-digit',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        });
+
+                        const cleanPhone = (order.customer.phone || '').replace(/\D/g, '');
+                        const waLink = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(
+                          `Olá ${order.customer.name}! Informamos que a sua encomenda ${order.orderNumber} da Loja Sem Saída encontra-se: ${order.status}. Total: ${formatKwanza(order.total)}.`
+                        )}`;
+
+                        return (
+                          <tr key={order.id} className="hover:bg-gray-50/80 transition">
+                            {/* N.º Encomenda */}
+                            <td className="p-3.5 font-mono">
+                              <div className="font-black text-[#70375E] text-xs sm:text-sm">
+                                {order.orderNumber}
+                              </div>
+                              <div className="text-[10px] text-gray-500 mt-0.5">{dateString}</div>
+                            </td>
+
+                            {/* Cliente */}
+                            <td className="p-3.5">
+                              <div className="font-bold text-gray-900">{order.customer.name}</div>
+                              <div className="text-xs text-gray-600 flex items-center gap-1 mt-0.5">
+                                <span>{order.customer.phone}</span>
+                                {cleanPhone && (
+                                  <a
+                                    href={waLink}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-emerald-600 hover:text-emerald-700"
+                                    title="Contactar cliente no WhatsApp"
+                                  >
+                                    <WhatsAppIcon className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
+                              </div>
+                            </td>
+
+                            {/* Destino */}
+                            <td className="p-3.5">
+                              <div className="font-semibold text-gray-800 text-xs">
+                                {order.customer.zoneName}
+                              </div>
+                              <div className="text-[11px] text-gray-500 truncate max-w-[180px]">
+                                {order.customer.address}
+                              </div>
+                              {order.customer.reference && (
+                                <div className="text-[10px] text-gray-400 italic truncate max-w-[180px]">
+                                  Ref: {order.customer.reference}
+                                </div>
+                              )}
+                            </td>
+
+                            {/* Artigos */}
+                            <td className="p-3.5">
+                              <div className="space-y-1 max-w-[220px]">
+                                {order.items.map((item, idx) => (
+                                  <div key={idx} className="text-xs text-gray-700 flex items-center justify-between">
+                                    <span className="truncate pr-1">
+                                      <strong className="text-[#70375E]">{item.quantity}x</strong> {item.name}
+                                    </span>
+                                  </div>
+                                ))}
+                                <span className="text-[10px] text-gray-500 block">
+                                  Taxa entrega: {formatKwanza(order.deliveryFee)}
+                                </span>
+                              </div>
+                            </td>
+
+                            {/* Total */}
+                            <td className="p-3.5">
+                              <div className="font-black text-[#70375E] text-sm whitespace-nowrap">
+                                {formatKwanza(order.total)}
+                              </div>
+                              <span className="text-[10px] text-gray-600 block">
+                                Mercadoria: {formatKwanza(order.subtotal)}
+                              </span>
+                            </td>
+
+                            {/* Estado do Pedido */}
+                            <td className="p-3.5">
+                              <select
+                                value={order.status}
+                                onChange={(e) =>
+                                  handleUpdateOrderStatus(order.id, e.target.value as OrderStatus)
+                                }
+                                className={`text-[11px] font-black rounded-lg px-2 py-1 border transition focus:outline-none cursor-pointer ${
+                                  order.status === 'ENTREGUE'
+                                    ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                    : order.status === 'A_CAMINHO'
+                                    ? 'bg-sky-100 text-sky-900 border-sky-300'
+                                    : order.status === 'EM_PREPARACAO'
+                                    ? 'bg-purple-100 text-purple-900 border-purple-300'
+                                    : order.status === 'CANCELADO'
+                                    ? 'bg-rose-100 text-rose-900 border-rose-300'
+                                    : 'bg-amber-100 text-amber-900 border-amber-300'
+                                }`}
+                              >
+                                <option value="PENDENTE">PENDENTE</option>
+                                <option value="EM_PREPARACAO">EM PREPARAÇÃO</option>
+                                <option value="A_CAMINHO">A CAMINHO</option>
+                                <option value="ENTREGUE">ENTREGUE</option>
+                                <option value="CANCELADO">CANCELADO</option>
+                              </select>
+                            </td>
+
+                            {/* Ações e Guias Térmicas */}
+                            <td className="p-3.5 text-right">
+                              <div className="flex items-center justify-end gap-1.5">
+                                {/* BOTÃO DE GUIA TÉRMICA (58mm / 80mm) */}
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedOrderForReceipt(order)}
+                                  className="px-2.5 py-1.5 bg-[#70375E] hover:bg-[#582749] text-white rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer active:scale-95"
+                                  title="Imprimir Guia do Entregador (Bobina Térmica 58mm/80mm ou Recibo PDF)"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                  <span className="hidden sm:inline">Guia Térmica</span>
+                                </button>
+
+                                {/* WhatsApp direto */}
+                                {cleanPhone && (
+                                  <a
+                                    href={waLink}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="p-1.5 bg-[#25D366]/10 text-[#25D366] hover:bg-[#25D366]/20 rounded-xl transition"
+                                    title="Abrir WhatsApp com o cliente"
+                                  >
+                                    <WhatsAppIcon className="w-4 h-4" />
+                                  </a>
+                                )}
+
+                                {/* Eliminar Pedido */}
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteOrder(order.id, order.orderNumber)}
+                                  className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition"
+                                  title="Eliminar registo de pedido"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    ) : (
+                      <tr>
+                        <td colSpan={7} className="p-8 text-center text-gray-500">
+                          <ShoppingBag className="w-10 h-10 mx-auto text-gray-300 mb-2" />
+                          <p className="font-bold text-gray-700">Nenhum pedido encontrado</p>
+                          <p className="text-xs text-gray-500 mt-1">
+                            {orderSearch || orderStatusFilter !== 'all'
+                              ? 'Tente ajustar os termos de pesquisa ou filtros.'
+                              : 'Ainda não existem pedidos registados. Clique no botão de restaurar para carregar dados de teste.'}
+                          </p>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* TAB 1: PRODUTOS */}
         {activeTab === 'products' && (
           <div className="space-y-4">
+            {/* ALERTA AUTOMÁTICO DE RUPTURA DE STOCK */}
+            {criticalStockProducts.length > 0 && (
+              <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-4 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-fade-in">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                    <AlertTriangle className="w-5 h-5 animate-pulse" />
+                  </div>
+                  <div>
+                    <h4 className="font-black text-rose-950 text-sm flex items-center gap-2">
+                      <span>Alerta de Ruptura de Stock: {criticalStockProducts.length} artigo(s) com &le; 3 unidades</span>
+                      <span className="text-[9px] bg-rose-600 text-white font-black px-2 py-0.5 rounded-full uppercase tracking-wider">
+                        Atenção Crítica
+                      </span>
+                    </h4>
+                    <p className="text-xs text-rose-800 mt-0.5 font-medium">
+                      Estes produtos correm risco iminente de esgotamento. Recomendada encomenda imediata aos fornecedores.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                  <button
+                    type="button"
+                    onClick={() => setStockRuptureFilter(stockRuptureFilter === 'critical' ? 'all' : 'critical')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-black transition flex items-center gap-1.5 ${
+                      stockRuptureFilter === 'critical'
+                        ? 'bg-rose-700 text-white shadow-xs'
+                        : 'bg-white border border-rose-300 text-rose-900 hover:bg-rose-100'
+                    }`}
+                  >
+                    <AlertCircle className="w-3.5 h-3.5" />
+                    <span>{stockRuptureFilter === 'critical' ? 'Mostrar Todos' : 'Ver Artigos Críticos'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportCatalogInventoryCSV(products);
+                      showNotification('Inventário exportado para Excel (CSV)!');
+                    }}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs"
+                    title="Exportar dados de inventário para o Excel"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>Exportar Excel</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Search & Filter Bar */}
             <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-xs flex flex-col sm:flex-row gap-3 items-center justify-between">
               <div className="relative w-full sm:w-80">
@@ -505,6 +1026,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </div>
 
               <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
+                {/* Filtro de Categoria */}
                 <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5">
                   <Filter className="w-3.5 h-3.5 text-gray-500 shrink-0" />
                   <select
@@ -521,6 +1043,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   </select>
                 </div>
 
+                {/* Filtro de Stock Ruptura */}
+                <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <select
+                    value={stockRuptureFilter}
+                    onChange={(e) => setStockRuptureFilter(e.target.value as 'all' | 'critical' | 'low')}
+                    className="bg-transparent text-xs sm:text-sm focus:outline-none font-medium text-gray-800"
+                  >
+                    <option value="all">Todo o Stock</option>
+                    <option value="critical">Crítico &le; 3 un. ({criticalStockProducts.length})</option>
+                    <option value="low">Baixo &le; 5 un. ({lowStockProducts.length + criticalStockProducts.length})</option>
+                  </select>
+                </div>
+
+                {/* Filtro de Vídeo */}
                 <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5">
                   <Video className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                   <select
@@ -528,15 +1065,29 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     onChange={(e) => setProductVideoFilter(e.target.value as 'all' | 'with-video' | 'no-video')}
                     className="bg-transparent text-xs sm:text-sm focus:outline-none font-medium text-gray-800"
                   >
-                    <option value="all">Todos os Produtos ({products.length})</option>
+                    <option value="all">Todos com/sem Vídeo</option>
                     <option value="with-video">
-                      Com Vídeo de Uso ({products.filter((p) => Boolean(p.videoUrl)).length})
+                      Com Vídeo ({products.filter((p) => Boolean(p.videoUrl)).length})
                     </option>
                     <option value="no-video">
                       Sem Vídeo ({products.filter((p) => !p.videoUrl).length})
                     </option>
                   </select>
                 </div>
+
+                {/* EXPORTAR INVENTÁRIO CSV */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportCatalogInventoryCSV(products);
+                    showNotification('Inventário completo exportado para Excel (CSV)!');
+                  }}
+                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 shadow-xs cursor-pointer active:scale-95"
+                  title="Exportar inventário de produtos e stock para análise no Excel"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Exportar Excel</span>
+                </button>
 
                 <button
                   type="button"
@@ -638,19 +1189,34 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                             </div>
                           </td>
 
-                          {/* Stock */}
+                          {/* Stock com Destaque em Vermelho e Alerta de Ruptura */}
                           <td className="p-3.5">
-                            <span
-                              className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                                p.stock > 10
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : p.stock > 0
-                                  ? 'bg-amber-50 text-amber-700'
-                                  : 'bg-rose-50 text-rose-700'
-                              }`}
-                            >
-                              {p.stock} un.
-                            </span>
+                            {p.stock <= 0 ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-full bg-rose-100 text-rose-800 border border-rose-300">
+                                <AlertTriangle className="w-3 h-3 text-rose-600" />
+                                <span>Esgotado (0)</span>
+                              </span>
+                            ) : p.stock <= 3 ? (
+                              <span
+                                className="inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-full bg-rose-100 text-rose-950 border-2 border-rose-400 shadow-2xs animate-pulse"
+                                title="Ruptura Crítica: Apenas 3 ou menos unidades disponíveis"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                                <span>Crítico: {p.stock} un.</span>
+                              </span>
+                            ) : p.stock <= 5 ? (
+                              <span
+                                className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300"
+                                title="Stock Baixo: Apenas 5 ou menos unidades"
+                              >
+                                <AlertCircle className="w-3 h-3 text-amber-600 shrink-0" />
+                                <span>Baixo: {p.stock} un.</span>
+                              </span>
+                            ) : (
+                              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                                {p.stock} un.
+                              </span>
+                            )}
                           </td>
 
                           {/* Estado */}
@@ -947,13 +1513,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         {/* TAB 3: PUBLICIDADES & BANNERS */}
         {activeTab === 'banners' && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 sm:p-5 rounded-3xl border border-gray-100 shadow-xs">
               <div>
-                <h3 className="text-base font-black text-gray-900">
-                  Banners &amp; Publicidades Promocionais da Loja
-                </h3>
-                <p className="text-xs text-gray-600">
-                  Estes banners são exibidos na página inicial e direcionam os clientes para as categorias em promoção.
+                <div className="flex items-center gap-2">
+                  <span className="p-1.5 rounded-lg bg-[#FAF0F5] text-[#70375E]">
+                    <Megaphone className="w-4 h-4" />
+                  </span>
+                  <h3 className="text-base font-black text-gray-900">
+                    Publicidades, Flyers &amp; Banners da Loja
+                  </h3>
+                </div>
+                <p className="text-xs text-gray-600 mt-1">
+                  Suba cartazes promocionais, flyers ou banners gráficos diretamente do telemóvel para destacar na Página Inicial.
                 </p>
               </div>
 
@@ -963,10 +1534,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   setBannerEditing(null);
                   setIsBannerModalOpen(true);
                 }}
-                className="px-4 py-2 bg-[#70375E] hover:bg-[#582749] text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5"
+                className="px-4 py-2.5 bg-[#70375E] hover:bg-[#582749] text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-xs shrink-0 active:scale-95"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Criar Publicidade</span>
+                <Upload className="w-3.5 h-3.5 text-[#ECA172]" />
+                <span>Subir Nova Publicidade</span>
               </button>
             </div>
 
@@ -977,9 +1548,19 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   className="bg-white rounded-3xl border border-gray-200 shadow-xs overflow-hidden flex flex-col"
                 >
                   {/* Banner Preview Card */}
-                  <div className={`p-5 text-white bg-gradient-to-r ${b.bgGradient || 'from-[#70375E] to-[#451B38]'} relative min-h-[140px] flex flex-col justify-between`}>
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full">
+                  <div
+                    className={`p-5 text-white bg-gradient-to-r ${b.bgGradient || 'from-[#70375E] to-[#451B38]'} relative min-h-[160px] flex flex-col justify-between overflow-hidden`}
+                  >
+                    {/* Background Graphic if Uploaded */}
+                    {b.imageUrl && (
+                      <div
+                        className="absolute inset-0 bg-cover bg-center opacity-30 mix-blend-overlay pointer-events-none"
+                        style={{ backgroundImage: `url(${b.imageUrl})` }}
+                      />
+                    )}
+
+                    <div className="relative z-10 flex items-start justify-between gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 backdrop-blur-xs px-2.5 py-0.5 rounded-full">
                         {b.badgeText || 'OFERTA'}
                       </span>
                       <span
@@ -987,17 +1568,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           b.isActive ? 'bg-emerald-500 text-white' : 'bg-gray-700 text-gray-300'
                         }`}
                       >
-                        {b.isActive ? 'Activo' : 'Desactivado'}
+                        {b.isActive ? 'Activo na Loja' : 'Desactivado'}
                       </span>
                     </div>
 
-                    <div className="my-2">
-                      <h4 className="text-base font-black text-white">{b.title}</h4>
-                      <p className="text-xs text-white/80 line-clamp-2 mt-0.5">{b.subtitle}</p>
+                    <div className="relative z-10 my-2">
+                      <h4 className="text-base font-black text-white leading-tight">{b.title}</h4>
+                      <p className="text-xs text-white/85 line-clamp-2 mt-0.5">{b.subtitle}</p>
                     </div>
 
-                    <div className="flex items-center justify-between text-xs pt-2 border-t border-white/20">
-                      <span className="font-bold bg-white text-[#70375E] px-3 py-1 rounded-lg">
+                    <div className="relative z-10 flex items-center justify-between text-xs pt-2 border-t border-white/20">
+                      <span className="font-bold bg-white text-[#70375E] px-3 py-1 rounded-lg shadow-2xs">
                         {b.buttonText || 'Ver Mais'}
                       </span>
                       {b.categoryTarget && (
@@ -1009,11 +1590,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   </div>
 
                   {/* Actions Bar */}
-                  <div className="p-3 bg-gray-50 flex items-center justify-between text-xs">
+                  <div className="p-3 bg-gray-50 flex items-center justify-between text-xs border-t border-gray-100">
                     <button
                       type="button"
                       onClick={() => onUpdateBanner({ ...b, isActive: !b.isActive })}
-                      className="text-gray-600 hover:text-gray-900 font-bold flex items-center gap-1"
+                      className="text-gray-600 hover:text-gray-900 font-bold flex items-center gap-1.5"
                     >
                       {b.isActive ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                       <span>{b.isActive ? 'Ocultar da Loja' : 'Publicar na Loja'}</span>
@@ -1026,10 +1607,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           setBannerEditing(b);
                           setIsBannerModalOpen(true);
                         }}
-                        className="p-1.5 rounded-lg bg-gray-200 hover:bg-gray-300 text-gray-800 transition"
-                        title="Editar"
+                        className="px-2.5 py-1.5 rounded-lg bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold text-xs transition flex items-center gap-1"
+                        title="Editar Publicidade"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
+                        <span>Editar</span>
                       </button>
 
                       <button
@@ -1053,16 +1635,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
         )}
 
-        {/* TAB 3: VÍDEOS & REELS */}
+        {/* TAB 4: VÍDEOS DE DEMONSTRAÇÃO & APRESENTAÇÃO */}
         {activeTab === 'videos' && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 sm:p-5 rounded-3xl border border-gray-100 shadow-xs">
               <div>
-                <h3 className="text-base font-black text-gray-900">
-                  Vídeos Demonstrativos &amp; Reels dos Produtos
-                </h3>
-                <p className="text-xs text-gray-600">
-                  Demonstrações práticas de funcionamento, montagem e uso dos artigos da Sem Saída.
+                <div className="flex items-center gap-2">
+                  <span className="p-1.5 rounded-lg bg-[#FAF0F5] text-[#70375E]">
+                    <Video className="w-4 h-4" />
+                  </span>
+                  <h3 className="text-base font-black text-gray-900">
+                    Vídeos de Demonstração &amp; Apresentação da Loja
+                  </h3>
+                </div>
+                <p className="text-xs text-gray-600 mt-1">
+                  Suba vídeos gravados do telemóvel/computador (.mp4, .webm) ou use links do YouTube/TikTok para demonstrar funcionamento e montagem.
                 </p>
               </div>
 
@@ -1072,16 +1659,23 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   setVideoEditing(null);
                   setIsVideoModalOpen(true);
                 }}
-                className="px-4 py-2 bg-[#70375E] hover:bg-[#582749] text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5"
+                className="px-4 py-2.5 bg-[#70375E] hover:bg-[#582749] text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-xs shrink-0 active:scale-95"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Adicionar Vídeo</span>
+                <Upload className="w-3.5 h-3.5 text-[#ECA172]" />
+                <span>Subir Vídeo de Demonstração</span>
               </button>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {videos.map((v) => {
                 const embed = getEmbedVideoUrl(v.videoUrl);
+                const isDirect =
+                  v.videoUrl.startsWith('data:video/') ||
+                  v.videoUrl.startsWith('blob:') ||
+                  v.videoUrl.endsWith('.mp4') ||
+                  v.videoUrl.endsWith('.webm') ||
+                  v.videoUrl.endsWith('.mov');
+
                 return (
                   <div
                     key={v.id}
@@ -1097,10 +1691,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                           allowFullScreen
                         />
+                      ) : isDirect ? (
+                        <video
+                          src={v.videoUrl}
+                          controls
+                          poster={v.thumbnailUrl}
+                          className="w-full h-full object-cover"
+                        />
                       ) : (
                         <div className="w-full h-full relative">
                           <img
-                            src={v.thumbnailUrl || 'https://images.unsplash.com/photo-1555421689-491a97ff2040?w=800&q=80'}
+                            src={v.thumbnailUrl || getYouTubeThumbnail(v.videoUrl) || 'https://images.unsplash.com/photo-1555421689-491a97ff2040?w=800&q=80'}
                             alt={v.title}
                             className="w-full h-full object-cover"
                           />
@@ -1123,19 +1724,29 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       <div>
                         <div className="flex items-center justify-between text-[11px] mb-1">
                           <span className="text-gray-500 font-medium capitalize">
-                            {v.category ? v.category.replace('-', ' ') : 'Geral'}
+                            {v.category ? v.category.replace('-', ' ') : 'Apresentação Geral'}
                           </span>
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                               v.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'
                             }`}
                           >
-                            {v.isActive ? 'Activo' : 'Oculto'}
+                            {v.isActive ? 'Activo na Loja' : 'Oculto'}
                           </span>
                         </div>
+                        {v.badge && (
+                          <span className="inline-block mb-1 text-[10px] font-bold text-[#70375E] bg-[#FAF0F5] px-2 py-0.5 rounded-md border border-[#70375E]/20">
+                            {v.badge}
+                          </span>
+                        )}
                         <h4 className="font-bold text-gray-900 text-sm line-clamp-1">{v.title}</h4>
                         {v.description && (
                           <p className="text-xs text-gray-600 line-clamp-2 mt-1">{v.description}</p>
+                        )}
+                        {v.productId && (
+                          <span className="inline-block mt-1 text-[10px] font-bold text-[#70375E] bg-[#FAF0F5] px-2 py-0.5 rounded-md">
+                            Vinculado a Produto
+                          </span>
                         )}
                       </div>
 
@@ -1155,10 +1766,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                               setVideoEditing(v);
                               setIsVideoModalOpen(true);
                             }}
-                            className="p-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 transition"
+                            className="px-2.5 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs transition flex items-center gap-1"
                             title="Editar Vídeo"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
+                            <span>Editar</span>
                           </button>
 
                           <button
@@ -1184,7 +1796,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
         )}
 
-        {/* TAB 4: ADMINISTRADOR & SEGURANÇA */}
+        {/* TAB: GESTÃO DE ADMINISTRADORES */}
+        {activeTab === 'admins' && (
+          <div className="space-y-5 max-w-4xl">
+            <AdminUsersManager
+              showNotification={showNotification}
+              onLogout={onLogout}
+            />
+          </div>
+        )}
+
+        {/* TAB: ADMINISTRADOR & SEGURANÇA */}
         {activeTab === 'settings' && (
           <div className="space-y-5 max-w-3xl">
             {/* Box: Link Único de Acesso Direto */}
@@ -1309,70 +1931,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </div>
             </div>
 
-            {/* Box: E-mails Google Autorizados */}
-            <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center">
-                  <ShieldCheck className="w-7 h-7" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-black text-gray-900">
-                    Contas Gmail / Google Autorizadas
-                  </h3>
-                  <p className="text-xs text-gray-500">
-                    Apenas estes e-mails específicos têm permissão para aceder e gerir a loja
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-2.5">
-                {AUTHORIZED_ADMIN_EMAILS.map((email) => (
-                  <div
-                    key={email}
-                    className="p-3.5 bg-emerald-50/80 border border-emerald-200 rounded-2xl flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                      <div>
-                        <div className="font-mono font-bold text-emerald-950 text-sm">{email}</div>
-                        <div className="text-[11px] text-emerald-700">
-                          {email === PRIMARY_ADMIN_EMAIL ? 'Administrador Principal (Joice Lambo)' : 'Administrador Autorizado (Aliança de Deus)'}
-                        </div>
-                      </div>
-                    </div>
-                    <span className="text-[10px] bg-emerald-200 text-emerald-900 font-black px-2 py-0.5 rounded-full uppercase">
-                      Autorizado
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              {/* Aviso do e-mail explicitamente removido */}
-              <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl space-y-1 text-xs text-rose-900">
-                <div className="font-bold flex items-center gap-1.5 text-rose-950">
-                  <AlertTriangle className="w-4 h-4 text-rose-600" />
-                  <span>E-mail Desautorizado e Removido:</span>
-                </div>
-                <p className="font-mono text-xs text-rose-800">
-                  alikhatoun.socialmedia@gmail.com
-                </p>
-                <p className="text-rose-700">
-                  Conforme instrução expressa, todos os privilégios administrativos foram revogados para este endereço. Tentativas de acesso com ele são bloqueadas pelo sistema.
-                </p>
-              </div>
-
-              <div className="pt-3 flex justify-between items-center border-t border-gray-100">
-                <span className="text-xs text-gray-500 font-medium">Sessão salva com segurança neste dispositivo.</span>
-                <button
-                  type="button"
-                  onClick={onLogout}
-                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs"
-                >
-                  <LogOut className="w-4 h-4" />
-                  <span>Terminar Sessão</span>
-                </button>
-              </div>
-            </div>
+            {/* Box: Gestão Completa de Administradores */}
+            <AdminUsersManager
+              showNotification={showNotification}
+              onLogout={onLogout}
+            />
           </div>
         )}
       </div>
@@ -1448,6 +2011,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             setVideoEditing(null);
           }}
           videoToEdit={videoEditing}
+          products={products}
           onSave={(saved) => {
             if (videoEditing) {
               onUpdateVideo(saved);
@@ -1616,6 +2180,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {/* Modal de Impressão de Guias Térmicas & Recibos PDF para Entregadores */}
+      {selectedOrderForReceipt && (
+        <ThermalReceiptModal
+          order={selectedOrderForReceipt}
+          isOpen={Boolean(selectedOrderForReceipt)}
+          onClose={() => setSelectedOrderForReceipt(null)}
+        />
       )}
     </div>
   );

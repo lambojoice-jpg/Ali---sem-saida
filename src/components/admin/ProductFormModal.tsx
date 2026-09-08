@@ -94,6 +94,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const [isPromo, setIsPromo] = useState(productToEdit?.isPromo ?? true);
   const [isFeatured, setIsFeatured] = useState(productToEdit?.isFeatured ?? true);
   const [isPopular, setIsPopular] = useState(productToEdit?.isPopular ?? false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -129,14 +130,15 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
 
     if (!name.trim()) {
-      alert('Por favor informe o nome do produto.');
+      setFormError('Por favor informe o nome do produto.');
       return;
     }
 
     if (!mainImage.trim()) {
-      alert('Por favor informe o link da imagem principal.');
+      setFormError('Por favor informe o link ou upload da imagem principal.');
       return;
     }
 

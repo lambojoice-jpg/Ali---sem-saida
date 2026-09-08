@@ -1,0 +1,128 @@
+import { Order } from '../types';
+
+export const SAMPLE_LUANDA_ORDERS: Order[] = [
+  {
+    id: 'ord_sample_001',
+    orderNumber: '#LS-000124',
+    customer: {
+      name: 'Domingos Bento',
+      phone: '+244 923 456 789',
+      zoneId: 'talatona',
+      zoneName: 'Talatona',
+      address: 'Condomínio Luanda Sul, Rua das Acácias, Casa 42',
+      reference: 'Próximo à Cidade Financeira',
+      notes: 'Ligar 15 minutos antes de chegar. Levar troco de 50.000 Kz se possível.',
+    },
+    items: [
+      {
+        productId: 'prod-fogao-4bocas-inox',
+        name: 'Fogão 4 Bocas Inox com Forno Grill',
+        sku: 'SS-ELET-001',
+        quantity: 1,
+        unitPrice: 159000,
+        subtotal: 159000,
+      },
+      {
+        productId: 'prod-microondas-digital-25l',
+        name: 'Micro-ondas Digital 25L Espelhado',
+        sku: 'SS-ELET-002',
+        quantity: 1,
+        unitPrice: 69900,
+        subtotal: 69900,
+      },
+    ],
+    subtotal: 228900,
+    deliveryFee: 3500,
+    total: 232400,
+    status: 'A_CAMINHO',
+    createdAt: new Date(Date.now() - 1000 * 60 * 95).toISOString(), // há ~1h30
+    whatsappSentAt: new Date(Date.now() - 1000 * 60 * 95).toISOString(),
+  },
+  {
+    id: 'ord_sample_002',
+    orderNumber: '#LS-000125',
+    customer: {
+      name: 'Maria Esperança da Silva',
+      phone: '+244 947 112 233',
+      zoneId: 'morro-bento',
+      zoneName: 'Morro Bento (Sede)',
+      address: 'Rua Principal do Morro Bento, Vivenda n.º 18',
+      reference: 'Em frente à paragem do Fleuma',
+      notes: 'Entregar no portão preto.',
+    },
+    items: [
+      {
+        productId: 'prod-conjunto-panelas-granito-10pcs',
+        name: 'Conjunto de Panelas Antiaderentes Granito 10 Peças',
+        sku: 'SS-COZ-001',
+        quantity: 1,
+        unitPrice: 55000,
+        subtotal: 55000,
+      },
+    ],
+    subtotal: 55000,
+    deliveryFee: 2500,
+    total: 57500,
+    status: 'EM_PREPARACAO',
+    createdAt: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
+    whatsappSentAt: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
+  },
+  {
+    id: 'ord_sample_003',
+    orderNumber: '#LS-000126',
+    customer: {
+      name: 'Carlos Kiala',
+      phone: '+244 931 998 877',
+      zoneId: 'kilamba',
+      zoneName: 'Centralidade do Kilamba',
+      address: 'Quarteirão B, Edifício B12, Apartamento 304',
+      reference: 'Entrada pelo largo do Kero',
+      notes: 'Subir pelo elevador da direita.',
+    },
+    items: [
+      {
+        productId: 'prod-mochila-executiva-antifurto',
+        name: 'Mochila Executiva Impermeável Antifurto USB',
+        sku: 'SS-MALA-001',
+        quantity: 1,
+        unitPrice: 28900,
+        subtotal: 28900,
+      },
+    ],
+    subtotal: 28900,
+    deliveryFee: 4500,
+    total: 33400,
+    status: 'ENTREGUE',
+    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 22).toISOString(), // ontem
+    whatsappSentAt: new Date(Date.now() - 1000 * 60 * 60 * 22).toISOString(),
+  },
+  {
+    id: 'ord_sample_004',
+    orderNumber: '#LS-000127',
+    customer: {
+      name: 'Teresa Nzuzi',
+      phone: '+244 912 334 455',
+      zoneId: 'sao-paulo',
+      zoneName: 'São Paulo (Loja)',
+      address: 'Rua Cónego Manuel das Neves, Edifício São Paulo, 2º Andar',
+      reference: 'Ao lado da farmácia São Paulo',
+      notes: 'Pagamento por TPA no local se o estafeta trouxer terminal.',
+    },
+    items: [
+      {
+        productId: 'prod-liquidificador-inox-1000w',
+        name: 'Liquidificador Turbo Inox 1000W 2L',
+        sku: 'SS-COZ-003',
+        quantity: 1,
+        unitPrice: 22900,
+        subtotal: 22900,
+      },
+    ],
+    subtotal: 22900,
+    deliveryFee: 3000,
+    total: 25900,
+    status: 'PENDENTE',
+    createdAt: new Date(Date.now() - 1000 * 60 * 15).toISOString(), // há 15 min
+    whatsappSentAt: new Date(Date.now() - 1000 * 60 * 15).toISOString(),
+  },
+];

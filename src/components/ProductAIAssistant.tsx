@@ -1,19 +1,17 @@
 import React, { useState } from 'react';
 import {
-  Sparkles,
   Send,
   Loader2,
-  Wrench,
-  BookOpen,
-  ShieldCheck,
   RotateCcw,
-  MessageCircle,
-  HelpCircle,
-  Zap,
+  Headphones,
+  Truck,
+  CreditCard,
+  MapPin,
+  ShoppingBag,
 } from 'lucide-react';
+import { WhatsAppIcon } from './SocialIcons';
 import { Product } from '../types';
-import { askProductAI, ChatMessage } from '../lib/aiService';
-import { CATEGORY_GUIDANCE } from '../data/productGuidance';
+import { askProductAI, ChatMessage, sanitizeAIText } from '../lib/aiService';
 import { STORE_CONFIG } from '../config/storeConfig';
 
 interface ProductAIAssistantProps {
@@ -22,15 +20,13 @@ interface ProductAIAssistantProps {
 }
 
 export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product }) => {
-  const guidance = CATEGORY_GUIDANCE[product.category] || CATEGORY_GUIDANCE['variedades-utilidades'];
-
   const [inputQuestion, setInputQuestion] = useState('');
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome-msg',
       sender: 'assistant',
-      text: `Olá! Sou a **IA Especialista em Produtos da Sem Saída**. Estou aqui para explicar o **modo correto de utilização** e ajudar a **resolver problemas ou dúvidas técnicas** sobre o item **${product.name}**.\n\nEscolha um tópico abaixo ou digite a sua dúvida específica!`,
+      text: 'Olá! Seja bem-vindo à Sem Saída Luanda. Sou o assistente de atendimento da loja.\n\nEstou aqui para te orientar sobre compras, opções de entrega com motoboy em Luanda, pagamentos na entrega e localização das nossas lojas físicas.\n\nPara ver detalhes e modo de uso deste artigo, consulte as abas ao lado aqui na ficha do produto. Como posso te atender hoje?',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
@@ -42,7 +38,7 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
     const userMessage: ChatMessage = {
       id: `user-${Date.now()}`,
       sender: 'user',
-      text: q,
+      text: sanitizeAIText(q),
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
@@ -55,7 +51,7 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
       const assistantMessage: ChatMessage = {
         id: `ai-${Date.now()}`,
         sender: 'assistant',
-        text: response.answer,
+        text: sanitizeAIText(response.answer),
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         source: response.source,
       };
@@ -64,7 +60,7 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
       const fallbackMessage: ChatMessage = {
         id: `ai-err-${Date.now()}`,
         sender: 'assistant',
-        text: 'Não foi possível completar a consulta no momento. Por favor, tente novamente ou fale com a nossa equipa física pelo WhatsApp.',
+        text: 'Não foi possível responder no momento. Por favor, fale diretamente com a nossa equipa no WhatsApp pelos números 947 876 304 ou 947 495 751.',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, fallbackMessage]);
@@ -75,8 +71,8 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
 
   const handleWhatsAppConsult = (issueText?: string) => {
     const text = encodeURIComponent(
-      `Olá, Sem Saída! Consultei a IA da loja sobre o produto *${product.name}* (SKU: ${product.sku}) e gostaria de suporte com um atendente humano:\n\n${
-        issueText || 'Poderiam me ajudar com este material?'
+      `Olá, Sem Saída! Gostaria de falar com um atendente da loja para encomendar o produto ${product.name} (SKU: ${product.sku}) com entrega em Luanda:\n\n${
+        issueText || 'Como posso agendar a entrega?'
       }`
     );
     window.open(
@@ -91,19 +87,19 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
       <div className="flex items-center justify-between border-b border-[#E8D9EC] pb-2.5">
         <div className="flex items-center gap-2">
           <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#70375E] to-[#9A4C84] flex items-center justify-center text-white shadow-xs">
-            <Sparkles className="w-4 h-4 animate-pulse" />
+            <Headphones className="w-4 h-4" />
           </div>
           <div>
             <div className="flex items-center gap-1.5">
               <h4 className="text-xs sm:text-sm font-bold text-[#70375E]">
-                IA Especialista de Materiais
+                Atendimento Sem Saída
               </h4>
               <span className="text-[10px] font-semibold bg-[#70375E]/10 text-[#70375E] px-1.5 py-0.2 rounded-full">
-                Gemini 3.8 Flash
+                Balcão Digital
               </span>
             </div>
             <p className="text-[11px] text-gray-500">
-              Modo de utilização & Diagnóstico de problemas em Luanda
+              Apoio sobre encomendas, entregas em Luanda e lojas físicas
             </p>
           </div>
         </div>
@@ -116,7 +112,7 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
                 {
                   id: 'welcome-reset',
                   sender: 'assistant',
-                  text: `Histórico limpo. Como posso ajudar com **${product.name}**?`,
+                  text: 'Histórico limpo. Como posso ajudar com as informações da loja e entregas?',
                   timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
                 },
               ])
@@ -134,41 +130,39 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
       <div className="flex flex-wrap gap-1.5">
         <button
           type="button"
-          onClick={() => handleSend(`Qual é o modo correto e passo a passo de utilização de ${product.name}?`)}
+          onClick={() => handleSend('Como funcionam as entregas com motoboy em Luanda?')}
           className="text-[11px] font-semibold bg-white border border-[#E4D2E8] hover:border-[#70375E] text-[#552548] px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 transition shadow-2xs hover:bg-[#FAF4F9] active:scale-95"
         >
-          <BookOpen className="w-3.5 h-3.5 text-[#70375E]" />
-          <span>Como usar passo a passo?</span>
+          <Truck className="w-3.5 h-3.5 text-emerald-600" />
+          <span>Como funciona a entrega?</span>
         </button>
 
         <button
           type="button"
-          onClick={() => handleSend(`Quais são os problemas mais comuns em ${product.name} e como resolver cada um?`)}
+          onClick={() => handleSend('Quais são as formas de pagamento aceites?')}
           className="text-[11px] font-semibold bg-white border border-[#E4D2E8] hover:border-[#70375E] text-[#552548] px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 transition shadow-2xs hover:bg-[#FAF4F9] active:scale-95"
         >
-          <Wrench className="w-3.5 h-3.5 text-amber-600" />
-          <span>Como resolver problemas & falhas?</span>
+          <CreditCard className="w-3.5 h-3.5 text-amber-600" />
+          <span>Formas de pagamento</span>
         </button>
 
         <button
           type="button"
-          onClick={() => handleSend(`Quais os cuidados de conservação para ${product.name} durar mais tempo no clima de Luanda?`)}
+          onClick={() => handleSend('Onde ficam as lojas físicas no Morro Bento e São Paulo?')}
           className="text-[11px] font-semibold bg-white border border-[#E4D2E8] hover:border-[#70375E] text-[#552548] px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 transition shadow-2xs hover:bg-[#FAF4F9] active:scale-95"
         >
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-          <span>Cuidados de durabilidade</span>
+          <MapPin className="w-3.5 h-3.5 text-[#70375E]" />
+          <span>Onde ficam as lojas?</span>
         </button>
 
-        {guidance.faqSuggestions?.[0] && (
-          <button
-            type="button"
-            onClick={() => handleSend(guidance.faqSuggestions[0])}
-            className="text-[11px] font-semibold bg-white border border-[#E4D2E8] hover:border-[#70375E] text-[#552548] px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 transition shadow-2xs hover:bg-[#FAF4F9] active:scale-95"
-          >
-            <HelpCircle className="w-3.5 h-3.5 text-blue-600" />
-            <span>{guidance.faqSuggestions[0]}</span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => handleSend('Como faço para fazer um pedido pelo site?')}
+          className="text-[11px] font-semibold bg-white border border-[#E4D2E8] hover:border-[#70375E] text-[#552548] px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 transition shadow-2xs hover:bg-[#FAF4F9] active:scale-95"
+        >
+          <ShoppingBag className="w-3.5 h-3.5 text-[#70375E]" />
+          <span>Como encomendar?</span>
+        </button>
       </div>
 
       {/* Messages Conversation Log */}
@@ -186,18 +180,16 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
               }`}
             >
               <div className="whitespace-pre-line text-xs sm:text-[13px]">
-                {msg.text}
+                {msg.text.replace(/\*/g, '')}
               </div>
 
-              {msg.source && (
-                <div className="mt-2 pt-1.5 border-t border-gray-100 flex items-center justify-between text-[10px] text-gray-500">
-                  <span className="flex items-center gap-1">
-                    <Zap className="w-3 h-3 text-[#70375E]" />
-                    {msg.source === 'gemini-3.8-flash' ? 'Processado por Gemini 3.8 Flash' : 'Base de Conhecimento Sem Saída'}
-                  </span>
-                  <span>{msg.timestamp}</span>
-                </div>
-              )}
+              <div className="mt-2 pt-1.5 border-t border-gray-100 flex items-center justify-between text-[10px] text-gray-500">
+                <span className="flex items-center gap-1">
+                  <Headphones className="w-3 h-3 text-[#70375E]" />
+                  Atendimento Sem Saída
+                </span>
+                <span>{msg.timestamp}</span>
+              </div>
             </div>
           </div>
         ))}
@@ -205,7 +197,7 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
         {loading && (
           <div className="flex items-center gap-2 p-3 bg-white border border-[#EADEEC] rounded-2xl rounded-bl-xs text-xs text-[#70375E] w-fit">
             <Loader2 className="w-4 h-4 animate-spin text-[#70375E]" />
-            <span>A analisar materiais e a gerar diagnóstico...</span>
+            <span>A preparar a resposta de atendimento...</span>
           </div>
         )}
       </div>
@@ -223,8 +215,8 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
             type="text"
             value={inputQuestion}
             onChange={(e) => setInputQuestion(e.target.value)}
-            placeholder="Ex: O que fazer se encravar? Como regular?"
-            className="w-full bg-white border border-[#DCC7DF] focus:border-[#70375E] focus:ring-2 focus:ring-[#70375E]/15 rounded-xl px-3.5 py-2.5 text-xs text-[#222222] placeholder:text-gray-600 outline-none transition"
+            placeholder="Dúvidas sobre entregas, pagamentos, lojas ou encomendas..."
+            className="w-full bg-white border border-[#DCC7DF] focus:border-[#70375E] focus:ring-2 focus:ring-[#70375E]/15 rounded-xl px-3.5 py-2.5 text-xs text-[#222222] placeholder:text-gray-500 outline-none transition"
             disabled={loading}
           />
         </div>
@@ -234,10 +226,10 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
           disabled={!inputQuestion.trim() || loading}
           className={`h-10 px-3.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${
             !inputQuestion.trim() || loading
-              ? 'bg-gray-200 text-gray-600 cursor-not-allowed'
+              ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
               : 'bg-[#70375E] hover:bg-[#5a284a] active:scale-95 text-white shadow-xs'
           }`}
-          title="Enviar pergunta para a IA"
+          title="Enviar pergunta para o atendente"
         >
           <Send className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Perguntar</span>
@@ -246,14 +238,14 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
 
       {/* WhatsApp Escalation for Human Confirmation */}
       <div className="pt-1 flex items-center justify-between border-t border-[#EDE0EF] text-[11px] text-gray-500">
-        <span>Ficou alguma dúvida ou precisa de peças?</span>
+        <span>Ficou alguma dúvida ou quer encomendar?</span>
         <button
           type="button"
           onClick={() => handleWhatsAppConsult()}
           className="text-[#075E54] hover:underline font-bold flex items-center gap-1"
         >
-          <MessageCircle className="w-3.5 h-3.5 text-[#25D366]" />
-          <span>Falar com especialista no WhatsApp</span>
+          <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+          <span>Falar no WhatsApp da loja</span>
         </button>
       </div>
     </div>

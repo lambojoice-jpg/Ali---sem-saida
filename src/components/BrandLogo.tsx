@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import defaultLogoImg from '../assets/images/ali_logo_official_1788456818102.jpg';
 import { getStoredLogo, EVENT_LOGO_UPDATED } from '../lib/productsStore';
+import { STORE_CONFIG } from '../config/storeConfig';
 
 interface BrandLogoProps {
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'custom';
@@ -58,8 +59,12 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   const ringStyle = withRing ? 'ring-2 ring-[#E4007F]/40 ring-offset-2 ring-offset-white' : '';
   const shadowStyle = withShadow ? 'shadow-md shadow-[#70375E]/10' : '';
 
-  // Determina a imagem a ser renderizada: overrideSrc > storedLogo > defaultLogoImg
-  const activeSrc = overrideSrc || (!imgError && storedLogo ? storedLogo : defaultLogoImg);
+  // Determina a imagem a ser renderizada: overrideSrc > storedLogo > STORE_CONFIG.logoUrl > defaultLogoImg
+  const activeSrc =
+    overrideSrc ||
+    (!imgError && storedLogo
+      ? storedLogo
+      : STORE_CONFIG.logoUrl || defaultLogoImg);
 
   return (
     <div

@@ -14,24 +14,27 @@ import {
   ShieldCheck,
   PhoneCall,
   MapPin,
-  MessageCircle,
-  Facebook,
-  Instagram,
-  Youtube,
-  Music,
   Phone,
   Megaphone,
   Video,
   Play,
   X,
+  Headphones,
 } from 'lucide-react';
+import {
+  TikTokIcon,
+  InstagramIcon,
+  YouTubeIcon,
+  FacebookIcon,
+  WhatsAppIcon,
+} from '../components/SocialIcons';
 import { Product, ProductCategory, AdBanner, PromoVideo } from '../types';
 import { CATEGORIES } from '../data/catalog';
 import { ProductCard } from '../components/ProductCard';
 import { PWAInstallBanner } from '../components/PWAInstallBanner';
 import { BrandLogo } from '../components/BrandLogo';
 import { STORE_CONFIG } from '../config/storeConfig';
-import { getEmbedVideoUrl } from '../lib/productsStore';
+import { getEmbedVideoUrl, getYouTubeThumbnail } from '../lib/productsStore';
 
 interface HomeViewProps {
   products: Product[];
@@ -62,9 +65,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
   cartProductIds,
 }) => {
   const [selectedVideoToPlay, setSelectedVideoToPlay] = useState<PromoVideo | null>(null);
+  const [videoFilter, setVideoFilter] = useState<'all' | 'feedback' | 'ali' | 'loja'>('all');
 
   const activeBanners = banners.filter((b) => b.isActive);
   const activeVideos = videos.filter((v) => v.isActive);
+
+  const displayedVideos = activeVideos.filter((v) => {
+    if (videoFilter === 'all') return true;
+    if (videoFilter === 'feedback') {
+      const text = `${v.badge || ''} ${v.title} ${v.description || ''}`.toLowerCase();
+      return text.includes('feedback') || text.includes('cliente') || text.includes('depoimento');
+    }
+    if (videoFilter === 'ali') {
+      const text = `${v.badge || ''} ${v.title} ${v.description || ''}`.toLowerCase();
+      return text.includes('ali') || text.includes('massa ginga') || text.includes('embaixador');
+    }
+    if (videoFilter === 'loja') {
+      const text = `${v.badge || ''} ${v.title} ${v.description || ''}`.toLowerCase();
+      return text.includes('loja') || text.includes('novidade') || text.includes('oferta') || text.includes('apresentação');
+    }
+    return true;
+  });
   const promoProducts = products.filter((p) => p.isPromo && p.stock > 0).slice(0, 4);
   const featuredProducts = products.filter((p) => p.isFeatured).slice(0, 6);
   const popularProducts = products.filter((p) => p.isPopular).slice(0, 6);
@@ -97,34 +118,50 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {/* PWA Install Banner */}
       <PWAInstallBanner />
 
-      {/* Main Hero Promotion Banner */}
-      <div className="relative rounded-3xl overflow-hidden bg-gradient-to-r from-[#70375E] via-[#5F2B4E] to-[#4F1E3F] text-white p-5 sm:p-8 shadow-xl border border-[#E27B88]/20">
-        {/* Background decorative circles */}
-        <div className="absolute -right-10 -bottom-10 w-48 h-48 rounded-full bg-[#E27B88]/20 blur-2xl pointer-events-none" />
-        <div className="absolute right-20 -top-10 w-36 h-36 rounded-full bg-[#ECA172]/20 blur-xl pointer-events-none" />
+      {/* Storytelling - Cena 01: Descoberta */}
+      <div className="flex items-center justify-between px-1">
+        <div className="flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-[#E27B88] animate-ping" />
+          <span className="text-[10px] font-black uppercase tracking-widest text-[#70375E]/80">
+            Cena 01 • Experiência de Descoberta
+          </span>
+        </div>
+        <span className="text-[10px] font-semibold text-gray-600">Luanda • Angola</span>
+      </div>
 
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
-          <div className="max-w-lg space-y-3">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E27B88]/20 border border-[#E27B88]/40 text-[#ECA172] text-xs font-black tracking-wider uppercase">
-              <Sparkles className="w-3.5 h-3.5 text-[#ECA172]" />
-              <span>Abre, Abre, Abre! • Preços Especiais</span>
+      {/* Main Hero Promotion Banner - Cinematográfico */}
+      <div className="relative rounded-3xl overflow-hidden bg-gradient-to-br from-[#421b36] via-[#632a51] to-[#3a142e] text-white p-6 sm:p-10 shadow-[0_20px_50px_rgba(112,55,94,0.25)] border border-[#E27B88]/30 group">
+        {/* Cinematic specular light sweep */}
+        <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent -translate-x-full animate-shine-sweep pointer-events-none" />
+
+        {/* Background decorative luxury auras */}
+        <div className="absolute -right-12 -bottom-12 w-64 h-64 rounded-full bg-[#E27B88]/25 blur-3xl pointer-events-none animate-pulse" />
+        <div className="absolute right-24 -top-12 w-48 h-48 rounded-full bg-[#ECA172]/20 blur-2xl pointer-events-none" />
+        <div className="absolute left-1/4 -bottom-10 w-40 h-40 rounded-full bg-purple-500/15 blur-2xl pointer-events-none" />
+
+        <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-8">
+          <div className="max-w-xl space-y-4">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-[#ECA172] text-[11px] font-black tracking-wider uppercase shadow-sm">
+              <Sparkles className="w-3.5 h-3.5 text-[#ECA172] animate-spin" />
+              <span>Abre, Abre, Abre! • Edição Oficial Luanda</span>
             </div>
 
-            <h1 className="text-2xl sm:text-4xl font-black tracking-tight leading-tight">
-              A Loja Mais Completa de Luanda na Palma da Sua Mão
+            <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-[1.1] text-white drop-shadow-sm">
+              A Loja Mais Completa de Luanda <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#ECA172] to-[#E27B88]">na Palma da Sua Mão</span>
             </h1>
 
-            <p className="text-xs sm:text-sm text-white/80 leading-relaxed">
-              Eletrodomésticos, utensílios de cozinha, pequenos eletrónicos, malas, material escolar, escritório e plásticos com entrega em Luanda e finalização direta pelo WhatsApp.
+            <p className="text-xs sm:text-sm text-white/90 leading-relaxed font-normal">
+              Eletrodomésticos, utensílios de cozinha, pequenos eletrónicos, malas, material escolar, escritório e plásticos com entrega expresso em Luanda e finalização direta pelo WhatsApp.
             </p>
 
-            <div className="pt-2 flex flex-wrap gap-2.5 items-center">
+            <div className="pt-2 flex flex-wrap gap-3 items-center">
               <button
                 id="hero-explore-btn"
                 onClick={onOpenSearch}
-                className="px-5 py-2.5 rounded-xl bg-[#E27B88] hover:bg-[#d86f7c] active:scale-95 text-white font-bold text-xs sm:text-sm shadow-md flex items-center gap-2 transition"
+                data-magnetic="true"
+                className="px-6 py-3 rounded-xl bg-gradient-to-r from-[#E27B88] to-[#d45566] hover:from-[#d86f7c] hover:to-[#be4657] active:scale-95 text-white font-extrabold text-xs sm:text-sm shadow-lg shadow-[#E27B88]/30 flex items-center gap-2 transition duration-200"
               >
-                <span>Explorar Ofertas</span>
+                <span>Explorar Coleções</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
 
@@ -134,15 +171,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white font-semibold text-xs sm:text-sm border border-white/20 flex items-center gap-1.5 transition"
+                data-magnetic="true"
+                className="px-4 py-3 rounded-xl bg-white/15 hover:bg-white/25 active:scale-95 text-white font-bold text-xs sm:text-sm border border-white/25 flex items-center gap-2 transition duration-200 backdrop-blur-md shadow-sm"
               >
-                <MessageCircle className="w-4 h-4 text-[#25D366]" />
-                <span>WhatsApp</span>
+                <WhatsAppIcon className="w-4 h-4 shrink-0" />
+                <span>WhatsApp VIP</span>
               </a>
 
               <a
                 href={`tel:${STORE_CONFIG.phonePrimary}`}
-                className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white font-semibold text-xs sm:text-sm border border-white/20 flex items-center gap-1.5 transition"
+                data-magnetic="true"
+                className="px-4 py-3 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white font-semibold text-xs sm:text-sm border border-white/20 flex items-center gap-1.5 transition duration-200"
                 title="Ligar para a loja: 947 876 304"
               >
                 <Phone className="w-4 h-4 text-[#ECA172]" />
@@ -151,36 +190,36 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
 
             {/* Quick Hero Social Channel Badges */}
-            <div className="pt-1 flex flex-wrap items-center gap-2 text-[11px] text-white/90">
-              <span className="text-[10px] text-white/60 font-bold uppercase tracking-wider">Redes:</span>
+            <div className="pt-2 flex flex-wrap items-center gap-2 text-[11px] text-white/90">
+              <span className="text-[10px] text-white/60 font-bold uppercase tracking-wider">Canais Oficiais:</span>
               <a
                 href={STORE_CONFIG.tiktokUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg bg-black/30 hover:bg-black/50 text-white font-medium flex items-center gap-1 transition"
-                title={`TikTok: ${STORE_CONFIG.tiktok}`}
+                className="px-2.5 py-1 rounded-lg bg-black/50 hover:bg-black/80 text-white font-semibold flex items-center gap-1.5 transition border border-white/15 text-[11px] shadow-xs"
+                title={`TikTok Oficial: ${STORE_CONFIG.tiktok}`}
               >
-                <Music className="w-3 h-3 text-[#ECA172]" />
+                <TikTokIcon className="w-3.5 h-3.5" />
                 <span>TikTok</span>
               </a>
               <a
                 href={STORE_CONFIG.instagramUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg bg-black/30 hover:bg-black/50 text-white font-medium flex items-center gap-1 transition"
-                title={`Instagram: ${STORE_CONFIG.instagram}`}
+                className="px-2.5 py-1 rounded-lg bg-black/50 hover:bg-black/80 text-white font-semibold flex items-center gap-1.5 transition border border-white/15 text-[11px] shadow-xs"
+                title={`Instagram Oficial: ${STORE_CONFIG.instagram}`}
               >
-                <Instagram className="w-3 h-3 text-[#E27B88]" />
+                <InstagramIcon className="w-3.5 h-3.5 rounded-xs" />
                 <span>Instagram</span>
               </a>
               <a
                 href={STORE_CONFIG.youtubeUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg bg-black/30 hover:bg-black/50 text-white font-medium flex items-center gap-1 transition"
-                title="YouTube: @AliKhatoun13"
+                className="px-2.5 py-1 rounded-lg bg-black/50 hover:bg-black/80 text-white font-semibold flex items-center gap-1.5 transition border border-white/15 text-[11px] shadow-xs"
+                title="YouTube Oficial: @AliKhatoun13"
               >
-                <Youtube className="w-3 h-3 text-red-400" />
+                <YouTubeIcon className="w-3.5 h-3.5 rounded-xs" />
                 <span>YouTube</span>
               </a>
               <a
@@ -188,22 +227,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 href={STORE_CONFIG.facebookUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg bg-black/30 hover:bg-black/50 text-white font-medium flex items-center gap-1 transition"
-                title="Facebook: Ali - Sem Saída"
+                className="px-2.5 py-1 rounded-lg bg-black/50 hover:bg-black/80 text-white font-semibold flex items-center gap-1.5 transition border border-white/15 text-[11px] shadow-xs"
+                title="Facebook Oficial: Ali - Sem Saída"
               >
-                <Facebook className="w-3 h-3 text-sky-400" />
+                <FacebookIcon className="w-3.5 h-3.5" />
                 <span>Facebook</span>
               </a>
             </div>
           </div>
 
-          {/* Official Brand Logo Emblem Badge */}
-          <div className="flex flex-col items-center justify-center p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl bg-white/10 backdrop-blur-sm border border-white/20 shadow-xl text-center shrink-0 self-center">
-            <BrandLogo size="xl" shape="rounded" withRing withShadow className="bg-white p-1" />
-            <span className="mt-2 text-xs sm:text-sm font-black tracking-wider uppercase text-[#ECA172]">
+          {/* Official Brand Logo Emblem Badge with Luxury Glass Backdrop */}
+          <div className="flex flex-col items-center justify-center p-5 sm:p-6 rounded-3xl bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl text-center shrink-0 self-center">
+            <BrandLogo size="xl" shape="rounded" withRing withShadow className="bg-white p-1.5 shadow-xl transition-transform duration-300 hover:scale-105" />
+            <span className="mt-3 text-xs sm:text-sm font-black tracking-widest uppercase text-[#ECA172]">
               Ali - Sem Saída
             </span>
-            <span className="text-[10px] sm:text-xs text-white/80 font-medium">Marca Oficial Luanda</span>
+            <span className="text-[10px] sm:text-xs text-white/90 font-medium">Loja Oficial em Luanda</span>
+            <div className="mt-2.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-[10px] font-bold flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+              <span>Aberto • Atendimento Imediato</span>
+            </div>
           </div>
         </div>
       </div>
@@ -214,10 +257,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <h2 className="text-base font-black text-[#222222] tracking-tight">
             Categorias Principais
           </h2>
-          <span className="text-xs font-semibold text-[#70375E]">5 Departamentos</span>
+          <span className="text-xs font-semibold text-[#70375E]">{CATEGORIES.length} Departamentos</span>
         </div>
 
-        <div className="grid grid-cols-2 xs:grid-cols-3 sm:grid-cols-5 gap-2.5">
+        <div className="grid grid-cols-2 xs:grid-cols-3 sm:grid-cols-4 gap-2.5">
           {CATEGORIES.map((cat) => {
             const Icon = getCategoryIcon(cat.iconName);
             return (
@@ -242,24 +285,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </div>
 
-      {/* AI Assistant Banner */}
+      {/* AI Customer Service Banner */}
       <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-[#70375E] via-[#853f70] to-[#E27B88] text-white shadow-md flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3.5">
           <div className="w-12 h-12 rounded-xl bg-white/15 backdrop-blur-xs flex items-center justify-center shrink-0 border border-white/20">
-            <Sparkles className="w-6 h-6 text-amber-300 animate-pulse" />
+            <Headphones className="w-6 h-6 text-amber-300 animate-pulse" />
           </div>
           <div>
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 px-2 py-0.5 rounded-full">
-                Inteligência Artificial
+                Atendimento Virtual
               </span>
-              <span className="text-[10px] text-white/80 font-medium">Uso &amp; Soluções</span>
+              <span className="text-[10px] text-white/80 font-medium">Compras, Lojas &amp; Entregas</span>
             </div>
             <h3 className="text-sm sm:text-base font-bold text-white mt-0.5">
-              Dúvidas sobre como usar ou resolver problemas nos materiais?
+              Dúvidas sobre encomendas, entregas ou lojas em Luanda?
             </h3>
             <p className="text-xs text-white/85 line-clamp-1">
-              Consulte guias passo a passo, boas práticas e tire dúvidas com a nossa IA.
+              Atendimento acolhedor da Sem Saída ou contacto direto com os nossos consultores.
             </p>
           </div>
         </div>
@@ -269,24 +312,34 @@ export const HomeView: React.FC<HomeViewProps> = ({
             onClick={onOpenAIAssistant}
             className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-white text-[#70375E] font-bold text-xs hover:bg-gray-100 active:scale-95 transition shadow-xs flex items-center justify-center gap-1.5 shrink-0"
           >
-            <Sparkles className="w-3.5 h-3.5 text-[#70375E]" />
-            <span>Consultar IA de Materiais</span>
+            <Headphones className="w-3.5 h-3.5 text-[#70375E]" />
+            <span>Falar com o Atendimento</span>
           </button>
         )}
       </div>
 
-      {/* Dynamic Ad Banners (Gestão de Publicidades) */}
+      {/* Storytelling - Cena 02: Desejo (Banners & Campanhas) */}
       {activeBanners.length > 0 && (
-        <div className="space-y-3">
+        <div className="space-y-3 pt-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-[#ECA172]" />
+              <span className="text-[10px] font-black uppercase tracking-widest text-[#70375E]/80">
+                Cena 02 • Desejo &amp; Campanhas Especiais
+              </span>
+            </div>
+            <span className="text-[10px] font-semibold text-gray-600">Ofertas Oficiais</span>
+          </div>
+
           <div className="flex items-center gap-2">
-            <span className="bg-[#70375E] text-white p-1 rounded-lg">
+            <span className="bg-[#70375E] text-white p-1.5 rounded-xl shadow-xs">
               <Megaphone className="w-4 h-4 text-[#ECA172]" />
             </span>
             <div>
               <h2 className="text-base sm:text-lg font-black text-[#222222] tracking-tight">
-                Publicidades &amp; Campanhas Especiais
+                Publicidades &amp; Campanhas de Alto Impacto
               </h2>
-              <p className="text-xs text-gray-600">Destaques promocionais atualizados pela loja</p>
+              <p className="text-xs text-gray-600">Destaques promocionais atualizados pela equipa Sem Saída</p>
             </div>
           </div>
 
@@ -301,38 +354,40 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     onOpenSearch();
                   }
                 }}
-                className={`cursor-pointer rounded-3xl p-5 text-white bg-gradient-to-r ${
+                className={`cursor-pointer rounded-3xl p-6 text-white bg-gradient-to-r ${
                   banner.bgGradient || 'from-[#70375E] via-[#5A2548] to-[#401633]'
-                } shadow-lg hover:shadow-xl transition relative overflow-hidden group flex flex-col justify-between min-h-[140px]`}
+                } shadow-xl hover:shadow-2xl transition-all duration-300 relative overflow-hidden group flex flex-col justify-between min-h-[160px] border border-white/15`}
               >
+                {/* Specular sheen on banner hover */}
+                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-1000 pointer-events-none" />
+
                 {banner.imageUrl && (
-                  <div className="absolute right-0 top-0 bottom-0 w-1/3 opacity-20 group-hover:opacity-30 transition pointer-events-none overflow-hidden">
-                    <img
-                      src={banner.imageUrl}
-                      alt={banner.title}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
+                  <div
+                    className="absolute inset-0 bg-cover bg-center opacity-30 mix-blend-overlay group-hover:opacity-45 group-hover:scale-105 transition-all duration-700 pointer-events-none"
+                    style={{ backgroundImage: `url(${banner.imageUrl})` }}
+                  />
                 )}
-                <div className="relative z-10 space-y-1">
+                <div className="relative z-10 space-y-1.5">
                   {banner.badgeText && (
-                    <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full inline-block">
+                    <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 backdrop-blur-md px-3 py-0.5 rounded-full inline-block border border-white/20">
                       {banner.badgeText}
                     </span>
                   )}
-                  <h3 className="text-base sm:text-lg font-black leading-tight text-white">
+                  <h3 className="text-lg sm:text-xl font-black leading-tight text-white drop-shadow-sm">
                     {banner.title}
                   </h3>
                   {banner.subtitle && (
-                    <p className="text-xs text-white/85 line-clamp-2">{banner.subtitle}</p>
+                    <p className="text-xs text-white/90 line-clamp-2">{banner.subtitle}</p>
                   )}
                 </div>
 
-                <div className="relative z-10 pt-3 flex items-center justify-between text-xs">
-                  <span className="font-bold bg-white text-[#70375E] px-3 py-1 rounded-xl shadow-xs group-hover:scale-105 transition">
+                <div className="relative z-10 pt-4 flex items-center justify-between text-xs">
+                  <span className="font-extrabold bg-white text-[#70375E] px-4 py-1.5 rounded-xl shadow-md group-hover:scale-105 group-hover:bg-[#FAF6F8] transition-all">
                     {banner.buttonText || 'Ver Ofertas'}
                   </span>
-                  <ArrowRight className="w-4 h-4 text-white group-hover:translate-x-1 transition" />
+                  <div className="w-8 h-8 rounded-full bg-white/15 flex items-center justify-center group-hover:bg-white/25 transition">
+                    <ArrowRight className="w-4 h-4 text-white group-hover:translate-x-0.5 transition" />
+                  </div>
                 </div>
               </div>
             ))}
@@ -411,66 +466,151 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </div>
 
-      {/* Dynamic Videos & Reels Demonstrativos */}
+      {/* Storytelling - Cena 04: Feedbacks dos Clientes, Embaixador Ali e Vídeos da Loja */}
       {activeVideos.length > 0 && (
-        <div className="space-y-3">
+        <div className="space-y-3.5 pt-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <span className="bg-[#70375E] text-white p-1.5 rounded-xl shadow-xs">
+              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+              <span className="text-[10px] font-black uppercase tracking-widest text-[#70375E]/80">
+                Vídeos Oficiais • Feedbacks &amp; Embaixador Ali
+              </span>
+            </div>
+            <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
+              {activeVideos.length} Vídeos Disponíveis
+            </span>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2">
+              <span className="bg-[#70375E] text-white p-1.5 rounded-xl shadow-xs shrink-0">
                 <Video className="w-4 h-4 text-emerald-300" />
               </span>
               <div>
                 <h2 className="text-base sm:text-lg font-black text-[#222222] tracking-tight">
-                  Vídeos &amp; Demonstrações Práticas
+                  Feedbacks de Clientes &amp; Ali Sem Saída
                 </h2>
-                <p className="text-xs text-gray-600">Veja o funcionamento dos materiais e utilidades da Sem Saída</p>
+                <p className="text-xs text-gray-600">
+                  Depoimentos reais, apresentação de produtos e o Ali como embaixador oficial da Massa Ginga
+                </p>
               </div>
+            </div>
+
+            {/* Filtros Rápidos dos Vídeos */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
+              <button
+                type="button"
+                onClick={() => setVideoFilter('all')}
+                className={`px-3 py-1 rounded-full text-xs font-bold transition whitespace-nowrap ${
+                  videoFilter === 'all'
+                    ? 'bg-[#70375E] text-white shadow-xs'
+                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                }`}
+              >
+                Todos ({activeVideos.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setVideoFilter('feedback')}
+                className={`px-3 py-1 rounded-full text-xs font-bold transition whitespace-nowrap ${
+                  videoFilter === 'feedback'
+                    ? 'bg-[#70375E] text-white shadow-xs'
+                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                }`}
+              >
+                Feedbacks de Clientes
+              </button>
+              <button
+                type="button"
+                onClick={() => setVideoFilter('ali')}
+                className={`px-3 py-1 rounded-full text-xs font-bold transition whitespace-nowrap ${
+                  videoFilter === 'ali'
+                    ? 'bg-[#70375E] text-white shadow-xs'
+                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                }`}
+              >
+                Embaixador Massa Ginga
+              </button>
+              <button
+                type="button"
+                onClick={() => setVideoFilter('loja')}
+                className={`px-3 py-1 rounded-full text-xs font-bold transition whitespace-nowrap ${
+                  videoFilter === 'loja'
+                    ? 'bg-[#70375E] text-white shadow-xs'
+                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                }`}
+              >
+                Novidades da Loja
+              </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
-            {activeVideos.map((video) => (
-              <div
-                key={video.id}
-                onClick={() => setSelectedVideoToPlay(video)}
-                className="group cursor-pointer bg-white rounded-3xl border border-gray-200/80 shadow-xs hover:shadow-md transition overflow-hidden flex flex-col"
-              >
-                <div className="aspect-video relative bg-gray-900 overflow-hidden">
-                  <img
-                    src={video.thumbnailUrl || 'https://images.unsplash.com/photo-1555421689-491a97ff2040?w=800&q=80'}
-                    alt={video.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                  />
-                  <div className="absolute inset-0 bg-black/35 group-hover:bg-black/20 transition flex items-center justify-center">
-                    <div className="w-12 h-12 rounded-full bg-white/90 text-[#70375E] flex items-center justify-center shadow-lg group-hover:scale-110 transition">
-                      <Play className="w-5 h-5 fill-current ml-0.5" />
-                    </div>
-                  </div>
-                  {video.category && (
-                    <span className="absolute bottom-2 left-2 text-[10px] font-bold text-white bg-black/60 px-2 py-0.5 rounded-md backdrop-blur-xs capitalize">
-                      {video.category.replace('-', ' ')}
-                    </span>
-                  )}
-                </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {displayedVideos.map((video) => {
+              const videoThumb =
+                video.thumbnailUrl ||
+                getYouTubeThumbnail(video.videoUrl) ||
+                'https://images.unsplash.com/photo-1555421689-491a97ff2040?w=800&q=80';
 
-                <div className="p-3.5 flex-1 flex flex-col justify-between">
-                  <div>
-                    <h3 className="font-bold text-gray-900 text-xs sm:text-sm line-clamp-2 group-hover:text-[#70375E] transition">
-                      {video.title}
-                    </h3>
-                    {video.description && (
-                      <p className="text-[11px] text-gray-500 line-clamp-2 mt-1">
-                        {video.description}
-                      </p>
+              return (
+                <div
+                  key={video.id}
+                  onClick={() => setSelectedVideoToPlay(video)}
+                  className="group cursor-pointer bg-white rounded-3xl border border-gray-200/80 shadow-xs hover:shadow-md transition overflow-hidden flex flex-col hover:border-[#70375E]/30"
+                >
+                  <div className="aspect-video relative bg-gray-950 overflow-hidden">
+                    {videoThumb ? (
+                      <img
+                        src={videoThumb}
+                        alt={video.title}
+                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-neutral-900 flex items-center justify-center text-white/50">
+                        <Video className="w-8 h-8" />
+                      </div>
+                    )}
+
+                    {/* Badge destacado no topo do vídeo */}
+                    {video.badge && (
+                      <span className="absolute top-2.5 left-2.5 text-[10px] font-black text-white bg-[#70375E]/90 px-2.5 py-0.5 rounded-lg backdrop-blur-md shadow-xs border border-white/20">
+                        {video.badge}
+                      </span>
+                    )}
+
+                    <div className="absolute inset-0 bg-black/35 group-hover:bg-black/20 transition flex items-center justify-center">
+                      <div className="w-12 h-12 rounded-full bg-red-600 text-white flex items-center justify-center shadow-lg group-hover:scale-110 group-hover:bg-red-700 transition">
+                        <Play className="w-5 h-5 fill-current ml-0.5" />
+                      </div>
+                    </div>
+
+                    {video.category && (
+                      <span className="absolute bottom-2 left-2 text-[10px] font-bold text-white bg-black/70 px-2 py-0.5 rounded-md backdrop-blur-xs capitalize">
+                        {video.category.replace('-', ' ')}
+                      </span>
                     )}
                   </div>
-                  <div className="pt-2 text-[11px] font-bold text-[#70375E] flex items-center gap-1">
-                    <span>Assistir demonstração</span>
-                    <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition" />
+
+                  <div className="p-3.5 flex-1 flex flex-col justify-between space-y-2">
+                    <div>
+                      <h3 className="font-bold text-gray-900 text-xs sm:text-sm line-clamp-2 group-hover:text-[#70375E] transition leading-snug">
+                        {video.title}
+                      </h3>
+                      {video.description && (
+                        <p className="text-[11px] text-gray-500 line-clamp-2 mt-1 leading-relaxed">
+                          {video.description}
+                        </p>
+                      )}
+                    </div>
+                    <div className="pt-2 text-[11px] font-bold text-[#70375E] flex items-center gap-1">
+                      <span>Assistir vídeo</span>
+                      <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition" />
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -483,7 +623,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           onClick={() => setSelectedVideoToPlay(null)}
         >
           <div
-            className="w-full max-w-2xl bg-black rounded-3xl overflow-hidden shadow-2xl border border-white/10"
+            className="w-full max-w-2xl bg-neutral-950 rounded-3xl overflow-hidden shadow-2xl border border-white/10"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="p-3 sm:p-4 bg-[#70375E] text-white flex items-center justify-between">
@@ -496,7 +636,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedVideoToPlay(null)}
-                className="p-1 rounded-full bg-white/10 hover:bg-white/20 text-white"
+                className="p-1 rounded-full bg-white/10 hover:bg-white/20 text-white transition"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -506,7 +646,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               {getEmbedVideoUrl(selectedVideoToPlay.videoUrl) &&
               getEmbedVideoUrl(selectedVideoToPlay.videoUrl)!.includes('youtube.com/embed') ? (
                 <iframe
-                  src={`${getEmbedVideoUrl(selectedVideoToPlay.videoUrl)}?autoplay=1`}
+                  src={`${getEmbedVideoUrl(selectedVideoToPlay.videoUrl)}${
+                    getEmbedVideoUrl(selectedVideoToPlay.videoUrl)!.includes('?') ? '&' : '?'
+                  }autoplay=1`}
                   title={selectedVideoToPlay.title}
                   className="w-full h-full border-0"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -522,107 +664,161 @@ export const HomeView: React.FC<HomeViewProps> = ({
               )}
             </div>
 
-            {selectedVideoToPlay.description && (
-              <div className="p-4 bg-neutral-900 text-white/90 text-xs">
-                <p>{selectedVideoToPlay.description}</p>
+            <div className="p-4 bg-neutral-900 text-white/90 border-t border-white/10 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  {selectedVideoToPlay.badge && (
+                    <span className="text-[11px] font-bold text-white bg-[#70375E] px-2.5 py-0.5 rounded-md border border-pink-400/30">
+                      {selectedVideoToPlay.badge}
+                    </span>
+                  )}
+                  {selectedVideoToPlay.category && (
+                    <span className="text-[10px] font-bold text-gray-300 bg-white/10 px-2 py-0.5 rounded-md capitalize">
+                      {selectedVideoToPlay.category.replace('-', ' ')}
+                    </span>
+                  )}
+                </div>
+                <a
+                  href={selectedVideoToPlay.videoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-xs transition"
+                >
+                  <YouTubeIcon className="w-4 h-4 rounded-xs" />
+                  <span>Ver no YouTube</span>
+                </a>
               </div>
-            )}
+              {selectedVideoToPlay.description && (
+                <p className="text-xs text-gray-300 leading-relaxed">
+                  {selectedVideoToPlay.description}
+                </p>
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Store Location & Service Trust Badges */}
-      <div className="bg-[#FAF6F8] rounded-3xl p-5 border border-[#F2E8ED] space-y-4">
-        <div className="flex items-center gap-2 text-[#70375E]">
-          <MapPin className="w-5 h-5" />
-          <h3 className="font-black text-sm sm:text-base">
-            Onde Estamos Localizados em Luanda
-          </h3>
+      {/* Storytelling - Cena 03: Confiança & Garantia Absoluta */}
+      <div className="space-y-3 pt-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+            <span className="text-[10px] font-black uppercase tracking-widest text-[#70375E]/80">
+              Cena 03 • Confiança, Lojas Físicas &amp; Garantia
+            </span>
+          </div>
+          <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+            Pagamento Seguro na Entrega
+          </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-gray-700">
-          <div className="p-3.5 bg-white rounded-2xl border border-gray-100 space-y-2">
-            <div>
-              <span className="font-extrabold text-[#70375E] block">LOJA MORRO BENTO (Principal)</span>
-              <p className="text-gray-600">Localizada no Morro Bento, de frente ao Hotel Fleuma.</p>
+        {/* Store Location & Service Trust Badges */}
+        <div className="bg-gradient-to-br from-[#FAF6F8] to-white rounded-3xl p-6 border border-[#F2E8ED] shadow-sm space-y-4">
+          <div className="flex items-center gap-2 text-[#70375E]">
+            <MapPin className="w-5 h-5 text-[#E27B88]" />
+            <h3 className="font-black text-sm sm:text-base">
+              Onde Estamos Localizados em Luanda
+            </h3>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs text-gray-700">
+            <div className="p-4 bg-white rounded-2xl border border-gray-100 shadow-xs space-y-2.5 hover:shadow-md transition">
+              <div>
+                <span className="font-extrabold text-[#70375E] block text-sm">LOJA MORRO BENTO (Principal)</span>
+                <p className="text-gray-600 mt-0.5">Localizada no Morro Bento, de frente ao Hotel Fleuma.</p>
+              </div>
+              <div className="flex items-center gap-2 pt-2 border-t border-gray-100">
+                <a
+                  href={`tel:${STORE_CONFIG.phonePrimary}`}
+                  data-magnetic="true"
+                  className="px-3 py-1.5 rounded-lg bg-gray-50 hover:bg-gray-100 text-[#70375E] border border-gray-200 font-bold inline-flex items-center gap-1.5 text-[11px] transition active:scale-95"
+                  title="Ligar para 947 876 304"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>947 876 304</span>
+                </a>
+                <a
+                  href={`https://wa.me/${STORE_CONFIG.phonePrimary.replace(/[^0-9]/g, '')}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-magnetic="true"
+                  className="px-3 py-1.5 rounded-lg bg-[#25D366]/15 hover:bg-[#25D366]/25 text-[#075E54] font-bold inline-flex items-center gap-1.5 text-[11px] transition active:scale-95 border border-[#25D366]/20"
+                  title="WhatsApp Ali Khatoun"
+                >
+                  <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>WhatsApp</span>
+                </a>
+              </div>
             </div>
-            <div className="flex items-center gap-2 pt-1 border-t border-gray-100">
-              <a
-                href={`tel:${STORE_CONFIG.phonePrimary}`}
-                className="px-2.5 py-1.5 rounded-lg bg-gray-50 hover:bg-gray-100 text-[#70375E] border border-gray-200 font-bold inline-flex items-center gap-1 text-[11px] transition active:scale-95"
-                title="Ligar para 947 876 304"
-              >
-                <Phone className="w-3 h-3" />
-                <span>947 876 304</span>
-              </a>
-              <a
-                href={`https://wa.me/${STORE_CONFIG.phonePrimary.replace(/[^0-9]/g, '')}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-2.5 py-1.5 rounded-lg bg-[#25D366]/10 hover:bg-[#25D366]/20 text-[#075E54] font-bold inline-flex items-center gap-1 text-[11px] transition active:scale-95"
-                title="WhatsApp Ali Khatoun"
-              >
-                <MessageCircle className="w-3 h-3 text-[#25D366]" />
-                <span>WhatsApp</span>
-              </a>
+
+            <div className="p-4 bg-white rounded-2xl border border-gray-100 shadow-xs space-y-2.5 hover:shadow-md transition">
+              <div>
+                <span className="font-extrabold text-[#70375E] block text-sm">SEDE SÃO PAULO</span>
+                <p className="text-gray-600 mt-0.5">Rua Cônego Manuel das Neves, Bairro São Paulo.</p>
+              </div>
+              <div className="flex items-center gap-2 pt-2 border-t border-gray-100">
+                <a
+                  href={`tel:${STORE_CONFIG.phoneSecondary}`}
+                  data-magnetic="true"
+                  className="px-3 py-1.5 rounded-lg bg-gray-50 hover:bg-gray-100 text-gray-800 border border-gray-200 font-bold inline-flex items-center gap-1.5 text-[11px] transition active:scale-95"
+                  title="Ligar para 947 495 751"
+                >
+                  <Phone className="w-3.5 h-3.5 text-gray-600" />
+                  <span>947 495 751</span>
+                </a>
+                <a
+                  href={`https://wa.me/${STORE_CONFIG.phoneSecondary.replace(/[^0-9]/g, '')}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-magnetic="true"
+                  className="px-3 py-1.5 rounded-lg bg-[#25D366]/15 hover:bg-[#25D366]/25 text-[#075E54] font-bold inline-flex items-center gap-1.5 text-[11px] transition active:scale-95 border border-[#25D366]/20"
+                  title="WhatsApp Joselito Belo"
+                >
+                  <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>WhatsApp</span>
+                </a>
+              </div>
             </div>
           </div>
 
-          <div className="p-3.5 bg-white rounded-2xl border border-gray-100 space-y-2">
-            <div>
-              <span className="font-extrabold text-[#70375E] block">SEDE SÃO PAULO</span>
-              <p className="text-gray-600">Rua Cônego Manuel das Neves, Bairro São Paulo.</p>
+          <div className="grid grid-cols-3 gap-2.5 pt-3 border-t border-gray-200/60 text-center">
+            <div className="flex flex-col items-center p-2 rounded-xl bg-white/60">
+              <Truck className="w-5 h-5 text-[#70375E] mb-1" />
+              <span className="text-[11px] font-bold text-gray-900">Entregas em Luanda</span>
+              <span className="text-[10px] text-gray-500">Multicaixa ou Dinheiro</span>
             </div>
-            <div className="flex items-center gap-2 pt-1 border-t border-gray-100">
-              <a
-                href={`tel:${STORE_CONFIG.phoneSecondary}`}
-                className="px-2.5 py-1.5 rounded-lg bg-gray-50 hover:bg-gray-100 text-gray-800 border border-gray-200 font-bold inline-flex items-center gap-1 text-[11px] transition active:scale-95"
-                title="Ligar para 947 495 751"
-              >
-                <Phone className="w-3 h-3 text-gray-600" />
-                <span>947 495 751</span>
-              </a>
-              <a
-                href={`https://wa.me/${STORE_CONFIG.phoneSecondary.replace(/[^0-9]/g, '')}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-2.5 py-1.5 rounded-lg bg-[#25D366]/10 hover:bg-[#25D366]/20 text-[#075E54] font-bold inline-flex items-center gap-1 text-[11px] transition active:scale-95"
-                title="WhatsApp Joselito Belo"
-              >
-                <MessageCircle className="w-3 h-3 text-[#25D366]" />
-                <span>WhatsApp</span>
-              </a>
+            <div className="flex flex-col items-center p-2 rounded-xl bg-white/60">
+              <ShieldCheck className="w-5 h-5 text-emerald-600 mb-1" />
+              <span className="text-[11px] font-bold text-gray-900">Garantia Sem Saída</span>
+              <span className="text-[10px] text-gray-500">Teste na Entrega</span>
             </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-gray-200/60 text-center">
-          <div className="flex flex-col items-center">
-            <Truck className="w-5 h-5 text-[#70375E] mb-1" />
-            <span className="text-[11px] font-bold text-gray-800">Entregas em Luanda</span>
-            <span className="text-[10px] text-gray-600">Motoboy expresso</span>
-          </div>
-          <div className="flex flex-col items-center">
-            <ShieldCheck className="w-5 h-5 text-[#70375E] mb-1" />
-            <span className="text-[11px] font-bold text-gray-800">Garantia Sem Saída</span>
-            <span className="text-[10px] text-gray-600">Produtos testados</span>
-          </div>
-          <div className="flex flex-col items-center">
-            <PhoneCall className="w-5 h-5 text-[#70375E] mb-1" />
-            <span className="text-[11px] font-bold text-gray-800">Apoio WhatsApp</span>
-            <span className="text-[10px] text-gray-600">Resposta rápida</span>
+            <div className="flex flex-col items-center p-2 rounded-xl bg-white/60">
+              <PhoneCall className="w-5 h-5 text-[#E27B88] mb-1" />
+              <span className="text-[11px] font-bold text-gray-900">Apoio VIP Luanda</span>
+              <span className="text-[10px] text-gray-500">Atendimento WhatsApp</span>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Popular Products */}
-      <div className="space-y-3">
+      {/* Storytelling - Cena 05: Conversão & Catálogo Oficial Luanda */}
+      <div className="space-y-3 pt-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-[#70375E]" />
+            <span className="text-[10px] font-black uppercase tracking-widest text-[#70375E]/80">
+              Cena 05 • Conversão &amp; Catálogo de Excelência
+            </span>
+          </div>
+          <span className="text-[10px] font-semibold text-gray-600">Alta Procura</span>
+        </div>
+
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-base sm:text-lg font-black text-[#222222] tracking-tight">
-              Novidades e Populares
+              Novidades e Mais Procurados em Luanda
             </h2>
-            <p className="text-xs text-gray-600">Equipamentos e utilidades que acabaram de chegar</p>
+            <p className="text-xs text-gray-600">Equipamentos e utilidades testados com entrega imediata</p>
           </div>
         </div>
 

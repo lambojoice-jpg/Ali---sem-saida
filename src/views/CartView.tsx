@@ -7,8 +7,8 @@ import {
   ArrowRight,
   ShieldCheck,
   Truck,
-  MessageCircle,
 } from 'lucide-react';
+import { WhatsAppIcon } from '../components/SocialIcons';
 import { CartItem, DeliveryZone } from '../types';
 import { formatKwanza } from '../config/storeConfig';
 import { DeliveryZoneSelector } from '../components/DeliveryZoneSelector';
@@ -174,7 +174,7 @@ export const CartView: React.FC<CartViewProps> = ({
               <div className="flex justify-between text-emerald-800">
                 <span className="flex items-center gap-1">
                   <Truck className="w-4 h-4" />
-                  <span>Taxa de Entrega ({selectedZone.name}):</span>
+                  <span>Taxa de Entrega ({selectedZone?.name || 'Luanda'}):</span>
                 </span>
                 <span className="font-semibold">{formatKwanza(deliveryFee)}</span>
               </div>
@@ -191,7 +191,7 @@ export const CartView: React.FC<CartViewProps> = ({
               onClick={onProceedToCheckout}
               className="w-full py-3.5 px-4 rounded-xl bg-[#70375E] hover:bg-[#582749] active:scale-98 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md transition"
             >
-              <MessageCircle className="w-5 h-5 text-[#25D366] fill-[#25D366]" />
+              <WhatsAppIcon className="w-5 h-5 shrink-0" />
               <span>Avançar para Dados &amp; WhatsApp</span>
             </button>
 

@@ -3,7 +3,14 @@ import { generateLocalProductAdvice } from '../data/productGuidance';
 
 export interface AIResponse {
   answer: string;
-  source: 'gemini-3.8-flash' | 'catalog-knowledge' | 'offline-expert' | 'instant-guide';
+  source:
+    | 'gemini-3.8-flash'
+    | 'gemini-3.1-flash-lite'
+    | 'gemini-flash-latest'
+    | 'catalog-knowledge'
+    | 'offline-expert'
+    | 'instant-guide'
+    | string;
   geminiConfigured?: boolean;
 }
 
@@ -13,6 +20,13 @@ export interface ChatMessage {
   text: string;
   timestamp: string;
   source?: string;
+}
+
+// Helper to remove any asterisks and ensure clean, human presentation
+export function sanitizeAIText(text: string): string {
+  if (!text) return '';
+  // Remove all asterisks (* and **) strictly
+  return text.replace(/\*/g, '').replace(/[ \t]{2,}/g, ' ').trim();
 }
 
 export async function askProductAI(
@@ -46,7 +60,7 @@ export async function askProductAI(
       const data = await response.json();
       if (data.answer) {
         return {
-          answer: data.answer,
+          answer: sanitizeAIText(data.answer),
           source: data.source || 'gemini-3.8-flash',
           geminiConfigured: data.geminiConfigured,
         };
@@ -59,7 +73,7 @@ export async function askProductAI(
   // Graceful high-quality offline / local catalog fallback
   const localAdvice = generateLocalProductAdvice(product, question);
   return {
-    answer: localAdvice.answer,
+    answer: sanitizeAIText(localAdvice.answer),
     source: localAdvice.source,
     geminiConfigured: false,
   };

@@ -5,7 +5,6 @@ import {
   Share2,
   Check,
   ShoppingBag,
-  MessageCircle,
   ShieldCheck,
   Truck,
   Minus,
@@ -23,7 +22,9 @@ import {
   Video,
   Edit3,
   Play,
+  Headphones,
 } from 'lucide-react';
+import { WhatsAppIcon } from './SocialIcons';
 import { Product } from '../types';
 import { formatKwanza, STORE_CONFIG } from '../config/storeConfig';
 import { CATEGORY_GUIDANCE } from '../data/productGuidance';
@@ -399,8 +400,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     : 'bg-[#70375E]/10 text-[#70375E] hover:bg-[#70375E]/20'
                 }`}
               >
-                <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
-                <span>Assistente IA</span>
+                <Headphones className="w-3.5 h-3.5 text-amber-300" />
+                <span>Atendimento da Loja</span>
               </button>
 
               {product.videoUrl && (
@@ -458,10 +459,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </div>
                   <div>
                     <h4 className="text-xs font-bold text-[#70375E]">
-                      Precisa de instruções ou tem dúvidas?
+                      Precisa de apoio ou informações da loja?
                     </h4>
                     <p className="text-[11px] text-gray-600">
-                      Veja o passo a passo de uso ou faça perguntas para a nossa IA.
+                      Veja o passo a passo de uso ou fale com o nosso atendimento.
                     </p>
                   </div>
                 </div>
@@ -479,8 +480,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     onClick={() => setActiveModalTab('ia-assistente')}
                     className="px-2.5 py-1.5 rounded-lg bg-[#70375E] hover:bg-[#5a284a] text-white text-xs font-bold transition flex items-center gap-1 shadow-2xs"
                   >
-                    <Sparkles className="w-3 h-3 text-amber-300" />
-                    <span>IA</span>
+                    <Headphones className="w-3 h-3 text-amber-300" />
+                    <span>Atendimento</span>
                   </button>
                 </div>
               </div>
@@ -516,8 +517,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   onClick={() => setActiveModalTab('ia-assistente')}
                   className="text-xs font-bold text-[#70375E] hover:underline flex items-center gap-1"
                 >
-                  <Sparkles className="w-3 h-3" />
-                  <span>Dúvida específica? Pergunte à IA</span>
+                  <Headphones className="w-3 h-3" />
+                  <span>Dúvidas sobre encomendas? Fale com o Atendimento</span>
                 </button>
               </div>
 
@@ -629,7 +630,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       O seu problema é diferente ou persiste?
                     </h4>
                     <p className="text-[11px] text-gray-600">
-                      Consulte a nossa IA Especialista ou contacte os nossos técnicos de Luanda.
+                      Fale com o nosso atendimento ou contacte a nossa equipa física no WhatsApp.
                     </p>
                   </div>
                 </div>
@@ -638,16 +639,17 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setActiveModalTab('ia-assistente')}
-                    className="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-[#70375E] hover:bg-[#5a284a] text-white text-xs font-bold transition shadow-xs"
+                    className="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-[#70375E] hover:bg-[#5a284a] text-white text-xs font-bold transition shadow-xs flex items-center justify-center gap-1.5"
                   >
-                    Diagnosticar com a IA
+                    <Headphones className="w-3.5 h-3.5" />
+                    <span>Atendimento da Loja</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleAskOnWhatsApp}
                     className="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-white text-xs font-bold transition flex items-center justify-center gap-1 shadow-xs"
                   >
-                    <MessageCircle className="w-3.5 h-3.5" />
+                    <WhatsAppIcon className="w-3.5 h-3.5" />
                     <span>WhatsApp</span>
                   </button>
                 </div>
@@ -702,7 +704,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             onClick={handleAskOnWhatsApp}
             className="w-full py-2.5 px-4 rounded-xl border border-[#25D366]/40 bg-[#25D366]/5 hover:bg-[#25D366]/15 text-[#075E54] text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition"
           >
-            <MessageCircle className="w-4 h-4 text-[#25D366]" />
+            <WhatsAppIcon className="w-4 h-4 shrink-0" />
             <span>Falar com a equipa Sem Saída no WhatsApp sobre este produto</span>
           </button>
         </div>

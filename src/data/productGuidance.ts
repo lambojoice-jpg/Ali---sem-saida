@@ -292,90 +292,83 @@ export const CATEGORY_GUIDANCE: Record<ProductCategory, CategoryGuidance> = {
 };
 
 /**
- * Generates an instant, highly accurate response for questions about a product
- * even when offline or before Gemini API key is configured.
+ * Generates an instant, warm customer service response for the store
+ * strictly focused on customer service (not speaking about product details),
+ * completely free of asterisks, with a warm, polite human voice.
  */
 export function generateLocalProductAdvice(
   product: Product,
   question: string
 ): { answer: string; relatedTips: string[]; source: 'offline-expert' | 'instant-guide' } {
-  const q = question.toLowerCase();
-  const guidance = CATEGORY_GUIDANCE[product.category] || CATEGORY_GUIDANCE['variedades-utilidades'];
+  const q = question.toLowerCase().trim();
 
-  // Check if user is asking about troubleshooting
-  const matchedTip =
-    product.troubleshootingTips?.find((tip) => {
-      const p = tip.problem.toLowerCase();
-      return (
-        (q.includes('problema') && (q.includes(p.slice(0, 10)) || p.includes(q.slice(0, 10)))) ||
-        q.includes('erro') ||
-        q.includes('trav') ||
-        q.includes('não funciona') ||
-        q.includes('falh') ||
-        q.includes('quebr') ||
-        q.includes('estr') ||
-        q.includes('reparar') ||
-        q.includes('consertar')
-      );
-    }) ||
-    guidance.defaultTroubleshooting.find((tip) => {
-      const p = tip.problem.toLowerCase();
-      const words = q.split(/\s+/).filter((w) => w.length > 3);
-      return words.some((w) => p.includes(w));
-    });
+  // 1. Off-topic filter: Check if user is asking unrelated general questions
+  const offTopicKeywords = [
+    'programação', 'código', 'javascript', 'python', 'política', 'governo',
+    'futebol', 'champions', 'barcelona', 'real madrid', 'poema', 'poesia',
+    'piada', 'quem é você', 'quem te criou', 'openai', 'chatgpt', 'gpt',
+    'redação', 'trabalho de faculdade', 'namoro', 'conselho amoroso', 'tempo em lisboa',
+    'outra loja', 'kero', 'candando', 'angomart'
+  ];
 
-  if (matchedTip) {
+  const isOffTopic = offTopicKeywords.some((keyword) => q.includes(keyword));
+  if (isOffTopic) {
     return {
-      answer: `🛠️ **Resolução de Problema Identificado: ${matchedTip.problem}**\n\n${matchedTip.solution}\n\n💡 *Dica da equipa Sem Saída Angola:* Se o problema continuar após testar este procedimento, a nossa equipa física em Luanda pode verificar o seu produto ou acionar a garantia da loja!`,
-      relatedTips: guidance.faqSuggestions,
-      source: 'instant-guide',
+      answer: 'Olá! Aqui no balcão de atendimento da loja Sem Saída o meu papel é dar apoio exclusivo aos nossos clientes com informações da loja, formas de compra, opções de pagamento e entregas rápidas em Luanda.\n\nComo posso te ajudar em relação ao atendimento da nossa loja?',
+      relatedTips: [
+        'Onde ficam as lojas em Luanda?',
+        'Como funcionam as entregas?',
+        'Quais são as formas de pagamento?',
+        'Como falar no WhatsApp?',
+      ],
+      source: 'offline-expert',
     };
   }
 
-  // Check if asking how to use
+  // 2. Store locations, deliveries, payments, ordering and contacts
   if (
-    q.includes('como usar') ||
-    q.includes('modo de uso') ||
-    q.includes('instruç') ||
-    q.includes('passo a passo') ||
-    q.includes('manual') ||
-    q.includes('funciona')
+    q.includes('onde fica') ||
+    q.includes('endereço') ||
+    q.includes('localiza') ||
+    q.includes('morro bento') ||
+    q.includes('são paulo') ||
+    q.includes('entrega') ||
+    q.includes('pagamento') ||
+    q.includes('pagar') ||
+    q.includes('multicaixa') ||
+    q.includes('tpa') ||
+    q.includes('kwanza') ||
+    q.includes('contacto') ||
+    q.includes('telefone') ||
+    q.includes('whatsapp') ||
+    q.includes('horário') ||
+    q.includes('funciona a loja') ||
+    q.includes('como comprar') ||
+    q.includes('encomendar') ||
+    q.includes('pedido')
   ) {
-    const steps = product.usageGuide || guidance.defaultUsage;
-    const formattedSteps = steps.map((s, idx) => `**${idx + 1}.** ${s}`).join('\n');
     return {
-      answer: `📖 **Guia Prático e Modo de Utilização para ${product.name}:**\n\n${formattedSteps}\n\n✨ *Recomendação:* Seguindo estas orientações, você garante o melhor rendimento e durabilidade máxima do seu material!`,
-      relatedTips: guidance.faqSuggestions,
+      answer: 'Com certeza! É um prazer te atender e explicar como funcionam os nossos serviços em Luanda:\n\n1. Lojas Físicas: temos loja no Morro Bento (em frente ao Hotel Fleuma, contacto 947 876 304) e a nossa sede no São Paulo (Rua Cônego Manuel das Neves, contacto 947 495 751).\n\n2. Entregas em Luanda: fazemos entregas rápidas com motoboy de confiança em toda a província de Luanda (Morro Bento, São Paulo, Maianga, Talatona, Kilamba, etc.). Você pode conferir a encomenda no momento em que receber.\n\n3. Pagamento Fácil: aceitamos Multicaixa Express, TPA móvel no momento da entrega ou dinheiro em Kwanzas.\n\nSe quiser fazer um pedido direto ou falar com os nossos atendentes humanos, chame agora no WhatsApp pelos números 947 876 304 ou 947 495 751!',
+      relatedTips: [
+        'Como funcionam as entregas em Luanda?',
+        'Quais são as formas de pagamento?',
+        'Onde fica a loja do Morro Bento?',
+        'Falar no WhatsApp com atendente',
+      ],
       source: 'instant-guide',
     };
   }
 
-  // Check if asking about care / maintenance
-  if (
-    q.includes('cuidado') ||
-    q.includes('conserva') ||
-    q.includes('limp') ||
-    q.includes('lavar') ||
-    q.includes('durar') ||
-    q.includes('calor') ||
-    q.includes('poeira')
-  ) {
-    const care = product.careInstructions || guidance.careInstructions;
-    const formattedCare = care.map((c) => `• ${c}`).join('\n');
-    return {
-      answer: `🧼 **Cuidados e Dicas de Conservação em Luanda:**\n\n${formattedCare}\n\n☀️ *Nota especial:* Devido à humidade e calor de Luanda, mantenha sempre os seus materiais protegidos da luz solar direta prolongada.`,
-      relatedTips: guidance.faqSuggestions,
-      source: 'instant-guide',
-    };
-  }
-
-  // General helpful product breakdown
-  const usageSummary = (product.usageGuide || guidance.defaultUsage).slice(0, 3).map((s, i) => `${i + 1}. ${s}`).join('\n');
-  const commonIssue = product.troubleshootingTips?.[0] || guidance.defaultTroubleshooting[0];
-
+  // 3. Product questions (Rule: Não pode falar sobre produto)
+  // When user asks about products, specs, manual, troubleshooting, or advice on products
   return {
-    answer: `👋 Olá! Sou o **Assistente de Produtos da Sem Saída Angola**.\n\nEm relação ao produto **${product.name}** (Código: \`${product.sku}\`):\n\n📋 **Como usar com segurança:**\n${usageSummary}\n\n🛠️ **Resolução rápida de problemas comuns:**\n**${commonIssue.problem}:** ${commonIssue.solution}\n\nVocê também pode me fazer qualquer pergunta específica sobre este material, como resolver falhas ou tirar dúvidas pelo WhatsApp!`,
-    relatedTips: guidance.faqSuggestions,
+    answer: 'Olá! Seja muito bem-vindo à Sem Saída Luanda. Como assistente de atendimento da loja, o meu papel é te orientar sobre compras, opções de pagamento, entregas em Luanda e informações gerais da loja. Não dou informações técnicas nem descrições detalhadas de produtos.\n\nPara consultar todos os artigos, fotos e preços atualizados, pode navegar diretamente no nosso catálogo aqui no site, ou falar com a nossa equipa de vendas no WhatsApp pelos números 947 876 304 ou 947 495 751. Se preferir ver e testar de perto, teremos muito gosto em recebê-lo nas nossas lojas físicas no Morro Bento (em frente ao Hotel Fleuma) ou no São Paulo (Rua Cônego Manuel das Neves)!',
+    relatedTips: [
+      'Onde ficam as lojas físicas?',
+      'Como funcionam as entregas?',
+      'Formas de pagamento aceites',
+      'Falar no WhatsApp da loja',
+    ],
     source: 'offline-expert',
   };
 }

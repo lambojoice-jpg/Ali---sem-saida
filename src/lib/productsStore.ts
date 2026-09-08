@@ -7,9 +7,9 @@ import { INITIAL_DELIVERY_ZONES } from '../config/storeConfig';
 
 const STORAGE_KEY_PRODUCTS = 'semsaida_catalog_products_v3';
 const STORAGE_KEY_BANNERS = 'semsaida_catalog_banners_v3';
-const STORAGE_KEY_VIDEOS = 'semsaida_catalog_videos_v3';
+const STORAGE_KEY_VIDEOS = 'semsaida_catalog_videos_v4';
 const STORAGE_KEY_DELIVERY = 'semsaida_delivery_zones_v3';
-const STORAGE_KEY_LOGO = 'semsaida_store_logo_v1';
+const STORAGE_KEY_LOGO = 'semsaida_store_logo_v2';
 const EVENT_CATALOG_UPDATED = 'semsaida:catalog_updated';
 export const EVENT_LOGO_UPDATED = 'semsaida:logo_updated';
 
@@ -56,38 +56,49 @@ export const INITIAL_AD_BANNERS: AdBanner[] = [
   },
 ];
 
-// Vídeos e Reels promocionais de demonstração dos materiais e da loja
+// Vídeos oficiais da loja Sem Saída: Feedbacks de clientes, Ali embaixador da Massa Ginga e novidades da loja
 export const INITIAL_PROMO_VIDEOS: PromoVideo[] = [
   {
-    id: 'video-loja-apresentacao',
-    title: 'Visita à Loja Sem Saída: Morro Bento & São Paulo',
-    description: 'Conheça o nosso stock presencial de eletrodomésticos, material escolar e plásticos em Luanda.',
-    videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-    thumbnailUrl: 'https://images.unsplash.com/photo-1555421689-491a97ff2040?w=800&q=80',
+    id: 'video-feedback-clientes-1',
+    title: 'Feedback dos Clientes • Compras & Satisfação na Sem Saída',
+    description: 'Depoimentos reais de clientes que compram na Sem Saída, destacando o atendimento atencioso, pontualidade nas entregas e a confiança dos nossos produtos em Luanda.',
+    videoUrl: 'https://www.youtube.com/watch?v=Q_irRX-r_7I&t=104s',
+    thumbnailUrl: 'https://img.youtube.com/vi/Q_irRX-r_7I/hqdefault.jpg',
+    badge: 'Feedback dos Clientes',
     isActive: true,
-    createdAt: new Date().toISOString(),
+    createdAt: '2026-03-01T10:00:00.000Z',
   },
   {
-    id: 'video-airfryer-demo',
-    title: 'Demonstração: Air Fryer Digital 6.5L Sem Óleo',
-    description: 'Aprenda a regular a temperatura na voltagem 220V e preparar alimentos sequinhos e rápidos.',
-    videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-    thumbnailUrl: 'https://images.unsplash.com/photo-1585515320310-259814833e62?w=800&q=80',
+    id: 'video-ali-massa-ginga',
+    title: 'Ali Sem Saída • Embaixador Oficial da Massa Ginga',
+    description: 'Vídeo oficial com Ali Khatoun (Sem Saída), embaixador oficial da conceituada marca Massa Ginga, celebrando o sabor, a cozinha familiar e a tradição culinária angolana.',
+    videoUrl: 'https://www.youtube.com/watch?v=U7aGAZ5QsB4',
+    thumbnailUrl: 'https://img.youtube.com/vi/U7aGAZ5QsB4/hqdefault.jpg',
+    badge: 'Ali • Embaixador Massa Ginga',
+    category: 'utensilios-cozinha',
+    isActive: true,
+    createdAt: '2026-03-02T10:00:00.000Z',
+  },
+  {
+    id: 'video-loja-novidades-promocoes',
+    title: 'Apresentação, Novidades & Melhores Ofertas da Sem Saída',
+    description: 'Ali Sem Saída apresenta em primeira mão as promoções exclusivas, eletrodomésticos, utilidades e novidades disponíveis nas lojas do Morro Bento e São Paulo.',
+    videoUrl: 'https://www.youtube.com/watch?v=DbbajRl0rfc&t=8s',
+    thumbnailUrl: 'https://img.youtube.com/vi/DbbajRl0rfc/hqdefault.jpg',
+    badge: 'Novidades da Loja',
     category: 'eletrodomesticos',
-    productId: 'prod-airfryer-digital-6l',
     isActive: true,
-    createdAt: new Date().toISOString(),
+    createdAt: '2026-03-03T10:00:00.000Z',
   },
   {
-    id: 'video-caixa-plastica',
-    title: 'Organização Prática com Caixas Herméticas 45L',
-    description: 'Dicas para proteger roupas, livros e documentos da humidade e poeira com travas reforçadas.',
-    videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-    thumbnailUrl: 'https://images.unsplash.com/photo-1584992236310-6edddc08acff?w=800&q=80',
-    category: 'plasticos',
-    productId: 'prod-caixa-organizadora-45l',
+    id: 'video-cliente-experiencia',
+    title: 'Experiência & Compra do Cliente na Loja Sem Saída',
+    description: 'Cliente partilha a sua experiência real de compra em loja, destacando a simpatia da equipa, a qualidade comprovada dos materiais e a satisfação total.',
+    videoUrl: 'https://www.youtube.com/watch?v=xiwnHJHNhlY',
+    thumbnailUrl: 'https://img.youtube.com/vi/xiwnHJHNhlY/hqdefault.jpg',
+    badge: 'Cliente Satisfeito',
     isActive: true,
-    createdAt: new Date().toISOString(),
+    createdAt: '2026-03-04T10:00:00.000Z',
   },
 ];
 
@@ -254,6 +265,18 @@ export function getStoredVideos(): PromoVideo[] {
     }
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
+      const hasOldTest = parsed.some((v: PromoVideo) => v.videoUrl.includes('dQw4w9WgXcQ'));
+      const hasNewFeedback = parsed.some((v: PromoVideo) => v.videoUrl.includes('Q_irRX-r_7I'));
+      if (hasOldTest || !hasNewFeedback) {
+        const customAdded = parsed.filter(
+          (v: PromoVideo) =>
+            !v.videoUrl.includes('dQw4w9WgXcQ') &&
+            !INITIAL_PROMO_VIDEOS.some((iv) => iv.videoUrl === v.videoUrl || iv.id === v.id)
+        );
+        const merged = [...INITIAL_PROMO_VIDEOS, ...customAdded];
+        localStorage.setItem(STORAGE_KEY_VIDEOS, JSON.stringify(merged));
+        return merged;
+      }
       return parsed;
     }
     return INITIAL_PROMO_VIDEOS;
@@ -410,7 +433,7 @@ export function getEmbedVideoUrl(url: string): string | null {
   // YouTube Shorts: https://www.youtube.com/shorts/VIDEO_ID
   const ytShortsMatch = clean.match(/youtube\.com\/shorts\/([a-zA-Z0-9_-]{11})/);
   if (ytShortsMatch && ytShortsMatch[1]) {
-    return `https://www.youtube.com/embed/${ytShortsMatch[1]}?autoplay=0&rel=0`;
+    return `https://www.youtube.com/embed/${ytShortsMatch[1]}`;
   }
 
   // YouTube Standard: watch?v=... ou youtu.be/...
@@ -418,7 +441,9 @@ export function getEmbedVideoUrl(url: string): string | null {
     /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
   );
   if (ytMatch && ytMatch[1]) {
-    return `https://www.youtube.com/embed/${ytMatch[1]}?autoplay=0&rel=0`;
+    const timeMatch = clean.match(/[?&]t=(\d+)s?/);
+    const startParam = timeMatch && timeMatch[1] ? `?start=${timeMatch[1]}` : '';
+    return `https://www.youtube.com/embed/${ytMatch[1]}${startParam}`;
   }
 
   // Vimeo: vimeo.com/ID
@@ -428,6 +453,21 @@ export function getEmbedVideoUrl(url: string): string | null {
   }
 
   return clean;
+}
+
+/**
+ * Obtém a thumbnail oficial de alta qualidade de um vídeo do YouTube
+ */
+export function getYouTubeThumbnail(url: string): string | null {
+  if (!url) return null;
+  const clean = url.trim();
+  const match = clean.match(
+    /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/
+  );
+  if (match && match[1]) {
+    return `https://img.youtube.com/vi/${match[1]}/hqdefault.jpg`;
+  }
+  return null;
 }
 
 /**

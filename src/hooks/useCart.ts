@@ -124,7 +124,7 @@ export function useCart() {
     0
   );
 
-  const deliveryFee = items.length > 0 ? selectedZone.fee : 0;
+  const deliveryFee = items.length > 0 && selectedZone ? selectedZone.fee : 0;
   const total = subtotal + deliveryFee;
 
   return {

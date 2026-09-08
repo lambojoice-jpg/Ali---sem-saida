@@ -1,9 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Clock,
   Heart,
   Phone,
-  MessageCircle,
   MapPin,
   Building,
   Smartphone,
@@ -12,19 +11,29 @@ import {
   Database,
   ArrowLeft,
   CheckCircle,
-  Facebook,
-  Instagram,
-  Youtube,
-  Music,
   ShieldCheck,
   Lock,
+  Navigation,
+  Printer,
+  ShoppingBag,
+  Search,
 } from 'lucide-react';
+import {
+  TikTokIcon,
+  InstagramIcon,
+  YouTubeIcon,
+  FacebookIcon,
+  WhatsAppIcon,
+} from '../components/SocialIcons';
 import { Order, Product } from '../types';
 import { STORE_CONFIG, formatKwanza } from '../config/storeConfig';
-import { getLocalOrders, getSupabaseConfig } from '../lib/supabase';
+import { getLocalOrders, getSupabaseConfig, EVENT_ORDERS_UPDATED } from '../lib/supabase';
 import { ProductCard } from '../components/ProductCard';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { BrandLogo } from '../components/BrandLogo';
+import { OrderTrackingModal } from '../components/OrderTrackingModal';
+import { ThermalReceiptModal } from '../components/admin/ThermalReceiptModal';
+import { CustomerHistoryModal } from '../components/CustomerHistoryModal';
 
 interface MoreViewProps {
   onSelectProduct: (product: Product) => void;
@@ -35,6 +44,7 @@ interface MoreViewProps {
   cartProductIds: string[];
   isAdmin?: boolean;
   onOpenAdmin?: () => void;
+  onOpenAdminLogin?: () => void;
 }
 
 type SubSection = 'menu' | 'orders' | 'favorites' | 'locations' | 'about' | 'android' | 'supabase';
@@ -48,11 +58,76 @@ export const MoreView: React.FC<MoreViewProps> = ({
   cartProductIds,
   isAdmin = false,
   onOpenAdmin,
+  onOpenAdminLogin,
 }) => {
   const [activeSubSection, setActiveSubSection] = useState<SubSection>('menu');
-  const [orders] = useState<Order[]>(() => getLocalOrders());
+  const [orders, setOrders] = useState<Order[]>(() => getLocalOrders());
   const { isInstallable, isInstalled, install } = usePWAInstall();
   const supabaseConfig = getSupabaseConfig();
+
+  // Estados dos Modais Premium
+  const [trackingOrder, setTrackingOrder] = useState<Order | null>(null);
+  const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
+  const [isCustomerHistoryOpen, setIsCustomerHistoryOpen] = useState(false);
+
+  // Contador síncrono de 12 cliques no cadeado para abrir o painel de login dos administradores
+  const clicksRef = useRef(0);
+  const secretTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const [clickCount, setClickCount] = useState(0);
+
+  const handleRightsClick = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (secretTimerRef.current) {
+      clearTimeout(secretTimerRef.current);
+    }
+
+    clicksRef.current += 1;
+    const current = clicksRef.current;
+    setClickCount(current);
+
+    // Quando atinge exatamente ou mais de 12 cliques: abre o painel de login dos administradores!
+    if (current >= 12) {
+      clicksRef.current = 0;
+      setClickCount(0);
+      if (secretTimerRef.current) {
+        clearTimeout(secretTimerRef.current);
+      }
+
+      try {
+        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          navigator.vibrate(80);
+        }
+      } catch (_) {}
+
+      if (onOpenAdminLogin) {
+        onOpenAdminLogin();
+      } else if (onOpenAdmin) {
+        onOpenAdmin();
+      }
+      return;
+    }
+
+    // Reinicia a contagem se o utilizador parar por 5 segundos
+    secretTimerRef.current = setTimeout(() => {
+      clicksRef.current = 0;
+      setClickCount(0);
+    }, 5000);
+  };
+
+  useEffect(() => {
+    const refreshOrders = () => {
+      setOrders(getLocalOrders());
+    };
+
+    window.addEventListener(EVENT_ORDERS_UPDATED, refreshOrders);
+    window.addEventListener('storage', refreshOrders);
+    return () => {
+      window.removeEventListener(EVENT_ORDERS_UPDATED, refreshOrders);
+      window.removeEventListener('storage', refreshOrders);
+    };
+  }, []);
 
   const handleOpenWhatsAppContact = (phone: string) => {
     const cleanPhone = phone.replace(/[^0-9]/g, '');
@@ -132,21 +207,42 @@ export const MoreView: React.FC<MoreViewProps> = ({
                     </div>
                   </div>
 
-                  <button
-                    onClick={() => {
-                      const text = encodeURIComponent(
-                        `Olá, Sem Saída! Gostaria de consultar o estado da minha encomenda ${order.orderNumber} realizada em ${order.customer.zoneName}.`
-                      );
-                      window.open(
-                        `https://wa.me/${STORE_CONFIG.phonePrimary.replace(/[^0-9]/g, '')}?text=${text}`,
-                        '_blank'
-                      );
-                    }}
-                    className="w-full py-2 px-3 bg-[#25D366]/10 hover:bg-[#25D366]/20 text-[#075E54] font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition"
-                  >
-                    <MessageCircle className="w-4 h-4 text-[#25D366]" />
-                    <span>Acompanhar no WhatsApp</span>
-                  </button>
+                  <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setTrackingOrder(order)}
+                      className="flex-1 py-2 px-3 bg-[#70375E] hover:bg-[#582749] text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition active:scale-98 shadow-xs"
+                    >
+                      <Navigation className="w-3.5 h-3.5 text-[#ECA172]" />
+                      <span>Rastrear no Mapa</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setReceiptOrder(order)}
+                      className="py-2 px-3 bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition active:scale-98"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-gray-600" />
+                      <span>Recibo</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const text = encodeURIComponent(
+                          `Olá, Sem Saída! Gostaria de consultar o estado da minha encomenda ${order.orderNumber} realizada em ${order.customer.zoneName}.`
+                        );
+                        window.open(
+                          `https://wa.me/${STORE_CONFIG.phonePrimary.replace(/[^0-9]/g, '')}?text=${text}`,
+                          '_blank'
+                        );
+                      }}
+                      className="py-2 px-3 bg-[#25D366]/15 hover:bg-[#25D366]/25 text-[#075E54] font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition"
+                    >
+                      <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>WhatsApp</span>
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -299,7 +395,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
                 rel="noopener noreferrer"
                 className="px-3 py-1.5 rounded-lg bg-[#1877F2] text-white font-bold inline-flex items-center gap-1.5 shadow-xs hover:bg-[#166fe5] transition"
               >
-                <Facebook className="w-3.5 h-3.5 fill-current" />
+                <FacebookIcon className="w-3.5 h-3.5" />
                 <span>Facebook: Ali - Sem Saída</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
@@ -309,7 +405,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
                 rel="noopener noreferrer"
                 className="px-3 py-1.5 rounded-lg bg-gray-900 text-white font-bold inline-flex items-center gap-1.5 hover:bg-black transition shadow-xs"
               >
-                <Music className="w-3.5 h-3.5 text-[#ECA172]" />
+                <TikTokIcon className="w-3.5 h-3.5" />
                 <span>TikTok: {STORE_CONFIG.tiktok}</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
@@ -319,7 +415,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
                 rel="noopener noreferrer"
                 className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#833ab4] via-[#fd1d1d] to-[#fcb045] text-white font-bold inline-flex items-center gap-1.5 shadow-xs hover:opacity-90 transition"
               >
-                <Instagram className="w-3.5 h-3.5 text-white" />
+                <InstagramIcon className="w-3.5 h-3.5" />
                 <span>Instagram: {STORE_CONFIG.instagram}</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
@@ -329,7 +425,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
                 rel="noopener noreferrer"
                 className="px-3 py-1.5 rounded-lg bg-[#FF0000] text-white font-bold inline-flex items-center gap-1.5 shadow-xs hover:bg-red-700 transition"
               >
-                <Youtube className="w-3.5 h-3.5 text-white" />
+                <YouTubeIcon className="w-3.5 h-3.5 rounded-xs" />
                 <span>YouTube: @AliKhatoun13</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
@@ -483,7 +579,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
                     className="flex-1 py-2 px-3 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-white text-xs font-bold transition flex items-center justify-center gap-1.5 active:scale-95 shadow-xs"
                     title="Conversar no WhatsApp"
                   >
-                    <MessageCircle className="w-3.5 h-3.5" />
+                    <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
                     <span>WhatsApp</span>
                   </button>
                 </div>
@@ -515,7 +611,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
                     className="flex-1 py-2 px-3 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-white text-xs font-bold transition flex items-center justify-center gap-1.5 active:scale-95 shadow-xs"
                     title="Conversar no WhatsApp"
                   >
-                    <MessageCircle className="w-3.5 h-3.5" />
+                    <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
                     <span>WhatsApp</span>
                   </button>
                 </div>
@@ -538,7 +634,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
                 >
                   <div className="flex items-center gap-2.5">
                     <div className="w-8 h-8 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
-                      <Music className="w-4 h-4 text-[#ECA172]" />
+                      <TikTokIcon className="w-5 h-5" />
                     </div>
                     <div className="text-left">
                       <span className="font-bold block">TikTok Oficial</span>
@@ -560,7 +656,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
                 >
                   <div className="flex items-center gap-2.5">
                     <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center shrink-0">
-                      <Instagram className="w-4 h-4 text-white" />
+                      <InstagramIcon className="w-5 h-5" />
                     </div>
                     <div className="text-left">
                       <span className="font-bold block">Instagram Oficial</span>
@@ -582,7 +678,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
                 >
                   <div className="flex items-center gap-2.5">
                     <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center shrink-0">
-                      <Youtube className="w-4 h-4 text-white" />
+                      <YouTubeIcon className="w-5 h-5 rounded-xs" />
                     </div>
                     <div className="text-left">
                       <span className="font-bold block">YouTube Oficial</span>
@@ -604,7 +700,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
                 >
                   <div className="flex items-center gap-2.5">
                     <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center shrink-0">
-                      <Facebook className="w-4 h-4 fill-white text-white" />
+                      <FacebookIcon className="w-5 h-5" />
                     </div>
                     <div className="text-left">
                       <span className="font-bold block">Facebook Oficial</span>
@@ -621,7 +717,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
 
           {/* Navigation Options List */}
           <div className="bg-white rounded-3xl border border-gray-100 shadow-xs divide-y divide-gray-100 overflow-hidden text-sm">
-            {/* PAINEL DO ADMINISTRADOR - Visível apenas para o administrador com sessão ativa */}
+            {/* PAINEL DO ADMINISTRADOR - Visível apenas para administradores autenticados */}
             {isAdmin && onOpenAdmin && (
               <button
                 id="more-menu-admin-btn"
@@ -642,13 +738,53 @@ export const MoreView: React.FC<MoreViewProps> = ({
                       </span>
                     </div>
                     <span className="text-xs text-gray-500">
-                      Gerir catálogo, fotos, preços, zonas de entrega, publicidades e vídeos
+                      Gerir catálogo, fotos, preços, taxas de motoboy e publicidades
                     </span>
                   </div>
                 </div>
                 <ChevronRight className="w-5 h-5 text-[#70375E]" />
               </button>
             )}
+
+            {/* RASTREIO EM TEMPO REAL NO MAPA */}
+            <button
+              onClick={() => {
+                if (orders.length > 0) {
+                  setTrackingOrder(orders[0]);
+                } else {
+                  setIsCustomerHistoryOpen(true);
+                }
+              }}
+              className="w-full p-4 flex items-center justify-between text-left hover:bg-gray-50 transition active:scale-99 bg-gradient-to-r from-sky-50/50 to-transparent"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center">
+                  <Navigation className="w-5 h-5 text-sky-600 animate-pulse" />
+                </div>
+                <div>
+                  <span className="font-bold text-gray-900 block">Rastreio em Tempo Real (com Mapa)</span>
+                  <span className="text-xs text-gray-500">Acompanhe a rota do motoboy em Luanda</span>
+                </div>
+              </div>
+              <ChevronRight className="w-5 h-5 text-gray-400" />
+            </button>
+
+            {/* CONSULTA POR NÚMERO DE TELEFONE */}
+            <button
+              onClick={() => setIsCustomerHistoryOpen(true)}
+              className="w-full p-4 flex items-center justify-between text-left hover:bg-gray-50 transition active:scale-99 bg-gradient-to-r from-purple-50/50 to-transparent"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center">
+                  <ShoppingBag className="w-5 h-5 text-purple-700" />
+                </div>
+                <div>
+                  <span className="font-bold text-gray-900 block">Meus Pedidos por Telefone</span>
+                  <span className="text-xs text-gray-500">Reconhecimento de cliente em 1 segundo</span>
+                </div>
+              </div>
+              <ChevronRight className="w-5 h-5 text-gray-400" />
+            </button>
 
             <button
               onClick={() => setActiveSubSection('orders')}
@@ -659,8 +795,8 @@ export const MoreView: React.FC<MoreViewProps> = ({
                   <Clock className="w-5 h-5" />
                 </div>
                 <div>
-                  <span className="font-bold text-gray-900 block">Meus Pedidos</span>
-                  <span className="text-xs text-gray-500">Histórico de compras e encomendas</span>
+                  <span className="font-bold text-gray-900 block">Meus Pedidos Locais</span>
+                  <span className="text-xs text-gray-500">Histórico salvo no navegador</span>
                 </div>
               </div>
               <ChevronRight className="w-5 h-5 text-gray-400" />
@@ -747,22 +883,52 @@ export const MoreView: React.FC<MoreViewProps> = ({
             </button>
           </div>
 
-          {/* Acesso discreto da gerência para quem não está autenticado */}
-          {!isAdmin && onOpenAdmin && (
-            <div className="pt-6 pb-2 text-center">
-              <button
-                type="button"
-                onClick={onOpenAdmin}
-                className="inline-flex items-center gap-1.5 text-xs text-gray-400 hover:text-[#70375E] transition px-3.5 py-1.5 rounded-full hover:bg-gray-100"
-                title="Acesso da Gerência Sem Saída"
-              >
-                <Lock className="w-3.5 h-3.5" />
-                <span>Acesso da Gerência</span>
-              </button>
-            </div>
-          )}
+          {/* Rodapé: Apenas o cadeado discreto (12 cliques para abrir o login de administrador) */}
+          <div className="pt-8 pb-8 text-center select-none flex flex-col items-center justify-center">
+            <button
+              id="secret-lock-trigger-btn"
+              type="button"
+              onClick={handleRightsClick}
+              className="inline-flex flex-col items-center justify-center p-3 rounded-full text-gray-300 hover:text-gray-500 active:text-[#70375E] transition-all select-none cursor-pointer active:scale-90 focus:outline-none"
+              style={{ touchAction: 'manipulation' }}
+              aria-label="Cadeado de Segurança"
+              title=""
+            >
+              <Lock className="w-4 h-4" />
+              {clickCount > 2 && clickCount < 12 && (
+                <span className="text-[10px] text-[#70375E] font-mono font-bold mt-1 animate-pulse">
+                  {12 - clickCount === 1 ? '1' : `${12 - clickCount}`}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
       )}
+
+      {/* MODAL: Rastreamento no Mapa de Luanda */}
+      {trackingOrder && (
+        <OrderTrackingModal
+          order={trackingOrder}
+          isOpen={Boolean(trackingOrder)}
+          onClose={() => setTrackingOrder(null)}
+        />
+      )}
+
+      {/* MODAL: Recibo Térmico / Talão */}
+      {receiptOrder && (
+        <ThermalReceiptModal
+          order={receiptOrder}
+          isOpen={Boolean(receiptOrder)}
+          onClose={() => setReceiptOrder(null)}
+        />
+      )}
+
+      {/* MODAL: Histórico e Consulta por Telefone */}
+      <CustomerHistoryModal
+        isOpen={isCustomerHistoryOpen}
+        onClose={() => setIsCustomerHistoryOpen(false)}
+        onTrackOrder={(ord) => setTrackingOrder(ord)}
+      />
     </div>
   );
 };

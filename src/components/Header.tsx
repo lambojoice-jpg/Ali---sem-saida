@@ -1,17 +1,20 @@
 import React, { useState } from 'react';
 import {
   ShoppingBag,
-  MessageCircle,
   Phone,
   Sparkles,
-  Facebook,
-  Instagram,
-  Youtube,
-  Music,
   ShieldCheck,
+  Lock,
 } from 'lucide-react';
 import { STORE_CONFIG } from '../config/storeConfig';
 import { BrandLogo } from './BrandLogo';
+import {
+  TikTokIcon,
+  InstagramIcon,
+  YouTubeIcon,
+  FacebookIcon,
+  WhatsAppIcon,
+} from './SocialIcons';
 
 interface HeaderProps {
   cartCount: number;
@@ -48,12 +51,12 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header id="app-main-header" className="sticky top-0 z-40 bg-[#FFFFFF] border-b border-gray-100 shadow-xs">
+    <header id="app-main-header" className="sticky top-0 z-40 bg-white/85 backdrop-blur-xl border-b border-gray-100/80 shadow-[0_4px_25px_rgba(112,55,94,0.04)] transition-all">
       {/* Top micro bar with official delivery banner and official social networks */}
-      <div className="bg-[#70375E] text-white px-3 py-1.5 text-[11px] font-medium flex items-center justify-between gap-2">
+      <div className="bg-gradient-to-r from-[#70375E] via-[#5D2B4E] to-[#70375E] text-white px-3 py-1.5 text-[11px] font-medium flex items-center justify-between gap-2 border-b border-white/10">
         <div className="flex items-center gap-1.5 truncate">
-          <Sparkles className="w-3.5 h-3.5 text-[#ECA172] shrink-0" />
-          <span className="truncate">Entregas rápidas em Luanda • Morro Bento &amp; São Paulo</span>
+          <Sparkles className="w-3.5 h-3.5 text-[#ECA172] shrink-0 animate-pulse" />
+          <span className="truncate tracking-tight">Entregas rápidas em Luanda • Morro Bento &amp; São Paulo</span>
         </div>
 
         {/* Official Social Links (TikTok, YouTube, Instagram, Facebook) */}
@@ -68,12 +71,12 @@ export const Header: React.FC<HeaderProps> = ({
             href={STORE_CONFIG.tiktokUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="hover:text-[#ECA172] flex items-center gap-1 transition px-1.5 py-0.5 rounded hover:bg-white/10"
-            title={`TikTok: ${STORE_CONFIG.tiktok}`}
+            className="hover:text-white flex items-center gap-1.5 transition px-1.5 py-0.5 rounded hover:bg-white/10"
+            title={`TikTok Oficial: ${STORE_CONFIG.tiktok}`}
             aria-label="TikTok Oficial"
           >
-            <Music className="w-3 h-3 text-[#ECA172]" />
-            <span className="hidden sm:inline text-[10px] font-bold">TikTok</span>
+            <TikTokIcon className="w-3.5 h-3.5 drop-shadow-xs" />
+            <span className="hidden sm:inline text-[10px] font-bold tracking-tight">TikTok</span>
           </a>
 
           {/* Instagram */}
@@ -82,12 +85,12 @@ export const Header: React.FC<HeaderProps> = ({
             href={STORE_CONFIG.instagramUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="hover:text-[#ECA172] flex items-center gap-1 transition px-1.5 py-0.5 rounded hover:bg-white/10"
-            title={`Instagram: ${STORE_CONFIG.instagram}`}
+            className="hover:text-white flex items-center gap-1.5 transition px-1.5 py-0.5 rounded hover:bg-white/10"
+            title={`Instagram Oficial: ${STORE_CONFIG.instagram}`}
             aria-label="Instagram Oficial"
           >
-            <Instagram className="w-3 h-3 text-[#E27B88]" />
-            <span className="hidden sm:inline text-[10px] font-bold">Instagram</span>
+            <InstagramIcon className="w-3.5 h-3.5 rounded-sm shadow-2xs" />
+            <span className="hidden sm:inline text-[10px] font-bold tracking-tight">Instagram</span>
           </a>
 
           {/* YouTube */}
@@ -96,12 +99,12 @@ export const Header: React.FC<HeaderProps> = ({
             href={STORE_CONFIG.youtubeUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="hover:text-[#ECA172] flex items-center gap-1 transition px-1.5 py-0.5 rounded hover:bg-white/10"
+            className="hover:text-white flex items-center gap-1.5 transition px-1.5 py-0.5 rounded hover:bg-white/10"
             title="Canal Oficial Sem Saída no YouTube"
             aria-label="YouTube Oficial"
           >
-            <Youtube className="w-3 h-3 text-red-400" />
-            <span className="hidden sm:inline text-[10px] font-bold">YouTube</span>
+            <YouTubeIcon className="w-3.5 h-3.5 rounded-xs shadow-2xs" />
+            <span className="hidden sm:inline text-[10px] font-bold tracking-tight">YouTube</span>
           </a>
 
           {/* Facebook */}
@@ -110,12 +113,12 @@ export const Header: React.FC<HeaderProps> = ({
             href={STORE_CONFIG.facebookUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="hover:text-[#ECA172] flex items-center gap-1 transition px-1.5 py-0.5 rounded hover:bg-white/10"
+            className="hover:text-white flex items-center gap-1.5 transition px-1.5 py-0.5 rounded hover:bg-white/10"
             title="Facebook Oficial: Ali - Sem Saída"
             aria-label="Facebook Oficial"
           >
-            <Facebook className="w-3 h-3 text-[#1877F2]" />
-            <span className="hidden md:inline text-[10px] font-bold">Facebook</span>
+            <FacebookIcon className="w-3.5 h-3.5 shadow-2xs" />
+            <span className="hidden md:inline text-[10px] font-bold tracking-tight">Facebook</span>
           </a>
         </div>
       </div>
@@ -184,7 +187,7 @@ export const Header: React.FC<HeaderProps> = ({
             <Phone className="w-4 h-4 text-[#70375E]" />
           </a>
 
-          {/* Admin Access Button - ONLY shown if logged in as Admin */}
+          {/* Admin Access Button - ONLY shown if already logged in as Admin */}
           {isAdmin && onOpenAdmin && (
             <button
               id="header-admin-btn"
@@ -202,23 +205,24 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             id="header-whatsapp-btn"
             onClick={onOpenWhatsApp}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366]/10 text-[#075E54] hover:bg-[#25D366]/20 transition text-xs font-semibold"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366]/15 text-[#075E54] hover:bg-[#25D366]/25 transition text-xs font-bold"
             title="Falar no WhatsApp oficial"
           >
-            <MessageCircle className="w-4 h-4 text-[#25D366]" />
+            <WhatsAppIcon className="w-4 h-4 shrink-0" />
             <span className="hidden xs:inline">WhatsApp</span>
           </button>
 
-          {/* Cart trigger button */}
+          {/* Cart trigger button with magnetic luxury interaction */}
           <button
             id="header-cart-btn"
             onClick={onOpenCart}
-            className="relative p-2 rounded-lg text-[#70375E] hover:bg-gray-100 transition focus:outline-none"
+            data-magnetic="true"
+            className="relative p-2 rounded-xl text-[#70375E] hover:bg-white hover:shadow-md transition-all duration-200 focus:outline-none border border-transparent hover:border-gray-100"
             aria-label="Abrir Carrinho"
           >
-            <ShoppingBag className="w-6 h-6" />
+            <ShoppingBag className="w-6 h-6 transition-transform duration-200 group-hover:scale-110" />
             {cartCount > 0 && (
-              <span className="absolute -top-1 -right-1 bg-[#E27B88] text-white text-[11px] font-bold rounded-full w-5 h-5 flex items-center justify-center shadow-xs animate-in zoom-in-75">
+              <span className="absolute -top-1 -right-1 bg-gradient-to-r from-[#E27B88] to-[#d85868] text-white text-[11px] font-black rounded-full w-5 h-5 flex items-center justify-center shadow-md border-2 border-white animate-in zoom-in-75">
                 {cartCount > 99 ? '99+' : cartCount}
               </span>
             )}
