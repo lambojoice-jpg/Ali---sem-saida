@@ -11,12 +11,12 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png'],
+        includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png', 'logo.png'],
         manifest: {
           id: 'ao.semsaida.app',
           name: 'Sem Saída - Loja Online Angola',
           short_name: 'Sem Saída',
-          description: 'E-commerce oficial da Sem Saída em Luanda, Angola.',
+          description: 'E-commerce comercial Android e web da Sem Saída em Luanda, Angola.',
           theme_color: '#70375E',
           background_color: '#FFFFFF',
           display: 'standalone',
@@ -43,6 +43,13 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+        },
+        workbox: {
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+        },
+        devOptions: {
+          enabled: process.env.DISABLE_HMR !== 'true',
+          type: 'module',
         },
       }),
     ],

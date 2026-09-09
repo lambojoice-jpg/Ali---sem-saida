@@ -1,6 +1,35 @@
 <!doctype html>
 <html lang="pt-AO">
   <head>
+    <script>
+      (function () {
+        if (typeof window === 'undefined') return;
+        var originalError = console.error;
+        console.error = function () {
+          var msg = arguments[0] ? String(arguments[0]) : '';
+          if (
+            msg.indexOf('[vite]') !== -1 ||
+            msg.indexOf('failed to connect to websocket') !== -1 ||
+            msg.indexOf('WebSocket') !== -1 ||
+            msg.indexOf('vite-plugin-pwa') !== -1
+          ) {
+            return;
+          }
+          return originalError.apply(console, arguments);
+        };
+        var originalWarn = console.warn;
+        console.warn = function () {
+          var msg = arguments[0] ? String(arguments[0]) : '';
+          if (
+            msg.indexOf('[vite]') !== -1 ||
+            msg.indexOf('failed to connect to websocket') !== -1
+          ) {
+            return;
+          }
+          return originalWarn.apply(console, arguments);
+        };
+      })();
+    </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Sem Saída - Loja Online Angola</title>

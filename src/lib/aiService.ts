@@ -35,19 +35,28 @@ export async function askProductAI(
   chatHistory: ChatMessage[] = []
 ): Promise<AIResponse> {
   try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
+
+    const isDummyStore = product.id === 'loja-sem-saida';
+
     const response = await fetch('/api/ai/product-assistant', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
+      signal: controller.signal,
       body: JSON.stringify({
-        productName: product.name,
-        sku: product.sku,
-        category: product.category,
-        description: product.description,
-        features: product.features,
-        usageGuide: product.usageGuide,
-        troubleshootingTips: product.troubleshootingTips,
+        productName: isDummyStore ? undefined : product.name,
+        sku: isDummyStore ? undefined : product.sku,
+        category: isDummyStore ? undefined : product.category,
+        currentPrice: isDummyStore ? undefined : product.currentPrice,
+        originalPrice: isDummyStore ? undefined : product.originalPrice,
+        stock: isDummyStore ? undefined : product.stock,
+        description: isDummyStore ? undefined : product.description,
+        features: isDummyStore ? [] : product.features,
+        usageGuide: isDummyStore ? [] : product.usageGuide,
+        troubleshootingTips: isDummyStore ? [] : product.troubleshootingTips,
         question,
         chatHistory: chatHistory.map((m) => ({
           role: m.sender === 'user' ? 'user' : 'model',
@@ -55,6 +64,8 @@ export async function askProductAI(
         })),
       }),
     });
+
+    clearTimeout(timeoutId);
 
     if (response.ok) {
       const data = await response.json();

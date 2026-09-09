@@ -5,6 +5,7 @@ import {
   Sparkles,
   ShieldCheck,
   Lock,
+  Smartphone,
 } from 'lucide-react';
 import { STORE_CONFIG } from '../config/storeConfig';
 import { BrandLogo } from './BrandLogo';
@@ -24,6 +25,7 @@ interface HeaderProps {
   onOpenAIAssistant?: () => void;
   isAdmin?: boolean;
   onOpenAdmin?: () => void;
+  onOpenAPKModal?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -34,6 +36,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAIAssistant,
   isAdmin = false,
   onOpenAdmin,
+  onOpenAPKModal,
 }) => {
   const [logoClickCount, setLogoClickCount] = useState(0);
 
@@ -198,6 +201,23 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <ShieldCheck className="w-3.5 h-3.5 text-[#ECA172]" />
               <span className="hidden sm:inline">Painel Admin</span>
+            </button>
+          )}
+
+          {/* Botão Baixar APK / Instalar App */}
+          {onOpenAPKModal && (
+            <button
+              id="header-install-apk-btn"
+              type="button"
+              onClick={onOpenAPKModal}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#FAF6F8] hover:bg-[#F3EBF0] text-[#70375E] border border-[#70375E]/20 transition text-xs font-bold active:scale-95 shadow-2xs"
+              title="Instalar Aplicação Sem Saída (APK Brevemente)"
+            >
+              <Smartphone className="w-3.5 h-3.5 text-[#70375E] shrink-0" />
+              <span className="hidden sm:inline">App</span>
+              <span className="text-[9px] bg-[#ECA172] text-[#222222] px-1 py-0.2 rounded font-black uppercase">
+                APK Brevemente
+              </span>
             </button>
           )}
 

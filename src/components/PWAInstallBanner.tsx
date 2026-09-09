@@ -1,22 +1,30 @@
 import React, { useState } from 'react';
-import { Download, X, CheckCircle } from 'lucide-react';
+import { Download, X, CheckCircle, Smartphone, ExternalLink } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { BrandLogo } from './BrandLogo';
 
-export const PWAInstallBanner: React.FC = () => {
+interface PWAInstallBannerProps {
+  onOpenAPKModal?: () => void;
+}
+
+export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({ onOpenAPKModal }) => {
   const { isInstallable, isInstalled, install } = usePWAInstall();
   const [dismissed, setDismissed] = useState(false);
   const [installSuccess, setInstallSuccess] = useState(false);
 
-  if (isInstalled || dismissed || (!isInstallable && !installSuccess)) {
+  if (isInstalled || dismissed) {
     return null;
   }
 
   const handleInstallClick = async () => {
-    const success = await install();
-    if (success) {
-      setInstallSuccess(true);
-      setTimeout(() => setDismissed(true), 3000);
+    if (isInstallable) {
+      const success = await install();
+      if (success) {
+        setInstallSuccess(true);
+        setTimeout(() => setDismissed(true), 3000);
+      }
+    } else if (onOpenAPKModal) {
+      onOpenAPKModal();
     }
   };
 
@@ -34,24 +42,36 @@ export const PWAInstallBanner: React.FC = () => {
         <X className="w-4 h-4" />
       </button>
 
-      <div className="flex items-start sm:items-center gap-3 pr-6">
-        <BrandLogo size="md" shape="rounded" withRing withShadow className="shrink-0 p-0.5" />
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pr-6">
+        <div className="flex items-start sm:items-center gap-3">
+          <BrandLogo size="md" shape="rounded" withRing withShadow className="shrink-0 p-0.5" />
 
-        <div className="flex-1">
-          <div className="flex items-center gap-2">
-            <h4 className="text-sm font-black tracking-tight text-white">
-              Instalar App Sem Saída no seu Android
-            </h4>
-            <span className="bg-[#ECA172] text-[#222222] text-[9px] font-extrabold px-1.5 py-0.2 rounded uppercase">
-              APK / PWA
-            </span>
+          <div>
+            <div className="flex items-center gap-2">
+              <h4 className="text-sm font-black tracking-tight text-white">
+                Aplicativo Sem Saída para Android
+              </h4>
+              <span className="bg-[#ECA172] text-[#222222] text-[9px] font-black px-1.5 py-0.2 rounded uppercase">
+                APK Brevemente
+              </span>
+            </div>
+            <p className="text-xs text-white/80 mt-0.5 leading-snug">
+              Instale agora a aplicação com 1 toque no telemóvel. Ficheiro .APK direto brevemente.
+            </p>
           </div>
-          <p className="text-xs text-white/80 mt-0.5 leading-snug">
-            Acesso com 1 toque na tela inicial, compras mais rápidas e navegação fluida em Luanda.
-          </p>
         </div>
 
-        <div className="shrink-0 mt-2 sm:mt-0">
+        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+          {onOpenAPKModal && (
+            <button
+              type="button"
+              onClick={onOpenAPKModal}
+              className="text-xs text-[#ECA172] hover:text-white underline font-bold px-2 py-1 transition"
+            >
+              Gerar APK / Info
+            </button>
+          )}
+
           {installSuccess ? (
             <div className="flex items-center gap-1.5 bg-emerald-500 text-white text-xs font-bold px-3 py-2 rounded-xl">
               <CheckCircle className="w-4 h-4" />
@@ -64,8 +84,17 @@ export const PWAInstallBanner: React.FC = () => {
               onClick={handleInstallClick}
               className="bg-[#E27B88] hover:bg-[#d46a78] active:scale-95 text-white font-bold text-xs px-3.5 py-2 rounded-xl shadow-md flex items-center gap-1.5 transition"
             >
-              <Download className="w-3.5 h-3.5 stroke-[2.5]" />
-              <span>Instalar</span>
+              {isInstallable ? (
+                <>
+                  <Download className="w-3.5 h-3.5 stroke-[2.5]" />
+                  <span>Instalar App</span>
+                </>
+              ) : (
+                <>
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>Instalar / APK</span>
+                </>
+              )}
             </button>
           )}
         </div>

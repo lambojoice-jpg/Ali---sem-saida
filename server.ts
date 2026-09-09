@@ -2,6 +2,12 @@ import express from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
+import {
+  generateFormalKnowledgeResponse,
+  sanitizeFormalText,
+} from './server/formalKnowledgeEngine';
+import { STORE_KNOWLEDGE_SYSTEM_PROMPT } from './server/storeKnowledge';
+import { PRODUCTS_CATALOG } from './src/data/catalog';
 
 dotenv.config();
 
@@ -9,6 +15,29 @@ const app = express();
 const PORT = 3000;
 
 app.use(express.json({ limit: '5mb' }));
+
+// Candidate Gemini models prioritizing ultra-low latency (<800ms) and high availability
+const GEMINI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-flash-lite-latest',
+  'gemini-3.1-flash-lite',
+];
+
+// Fast helper to find relevant products in the store's official 43-item catalog
+function findRelevantCatalogProducts(query: string) {
+  if (!query) return [];
+  const normalizedQuery = query.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const tokens = normalizedQuery.split(/[\s,?.!;:()]+/).filter((t) => t.length >= 3);
+  if (tokens.length === 0) return [];
+
+  return PRODUCTS_CATALOG.filter((p) => {
+    const pText = `${p.name} ${p.category} ${p.description} ${p.features.join(' ')}`
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    return tokens.some((token) => pText.includes(token));
+  }).slice(0, 4);
+}
 
 // Lazy initialization of GoogleGenAI client
 let aiClient: GoogleGenAI | null = null;
@@ -48,13 +77,16 @@ function cleanResponse(text: string): string {
   return cleaned.trim();
 }
 
-// Product AI Assistant & Troubleshooting Endpoint
+// Product & General Store AI Assistant Endpoint (Powered by Google Gemini)
 app.post('/api/ai/product-assistant', async (req, res) => {
   try {
     const {
       productName,
       sku,
       category,
+      currentPrice,
+      originalPrice,
+      stock,
       description,
       features = [],
       usageGuide = [],
@@ -69,119 +101,140 @@ app.post('/api/ai/product-assistant', async (req, res) => {
 
     const ai = getGeminiClient();
 
-    // If Gemini API is not yet configured, return natural store guidance without asterisks
+    // If Gemini API is not yet configured, fall back to formal engine
     if (!ai) {
-      const fallbackAnswer = cleanResponse(
-        `Olá! Seja muito bem-vindo à loja Sem Saída em Luanda. É um prazer atender você!\n\n` +
-        `Aqui no atendimento estou à sua disposição para te orientar sobre as nossas lojas físicas, como funcionam as entregas rápidas em Luanda e as opções de pagamento.\n\n` +
-        `1. Lojas Físicas: temos loja no Morro Bento (em frente ao Hotel Fleuma) e a nossa sede no São Paulo (Rua Cônego Manuel das Neves).\n\n` +
-        `2. Entregas em Luanda: entregamos com motoboy de confiança na sua morada, e você pode conferir a encomenda no ato da entrega.\n\n` +
-        `3. Pagamento Seguro: aceitamos Multicaixa Express, TPA móvel na entrega ou dinheiro em Kwanzas.\n\n` +
-        `Para ver os nossos artigos, fotos e preços atualizados, pode navegar diretamente no catálogo do nosso site ou falar com os nossos consultores no WhatsApp pelos números 947 876 304 ou 947 495 751!`
-      );
+      const formalAnswer = generateFormalKnowledgeResponse({
+        productName,
+        sku,
+        category,
+        currentPrice,
+        originalPrice,
+        stock,
+        description,
+        features,
+        usageGuide,
+        troubleshootingTips,
+        question,
+        chatHistory,
+      });
 
       return res.json({
-        answer: fallbackAnswer,
-        source: 'catalog-knowledge',
+        answer: formalAnswer,
+        source: 'formal-knowledge-engine',
         geminiConfigured: false,
       });
     }
 
-    const systemPrompt = `Você é o assistente de Atendimento ao Cliente da loja "Ali - Sem Saída" em Luanda, Angola.
+    // Prepare contextual information based on specific product or matching catalog items
+    let productDirectContext = '';
+    if (productName && productName !== 'Loja Sem Saída Luanda') {
+      const formattedPrice = currentPrice
+        ? `${Number(currentPrice).toLocaleString('pt-AO')} Kz`
+        : 'Consultar';
+      const formattedOriginal = originalPrice
+        ? `${Number(originalPrice).toLocaleString('pt-AO')} Kz`
+        : '';
+      const stockInfo = stock !== undefined ? `${stock} unidades` : 'Em stock';
 
-MISSÃO PRINCIPAL - ATENDER BEM COM CALOR HUMANO:
-Sua função é atender cada cliente com máxima cordialidade, simpatia, respeito e hospitalidade, como um excelente rececionista ou atendente de balcão em Luanda.
-Você ajuda exclusivamente nos assuntos de atendimento e serviços da loja Sem Saída:
-- Localização das lojas físicas: Morro Bento (em frente ao Hotel Fleuma) e sede no São Paulo (Rua Cônego Manuel das Neves).
-- Entregas expressas em Luanda: envio rápido por motoboy de confiança, com entrega em domicílio e possibilidade de conferir o pedido antes de pagar.
-- Formas de pagamento: Multicaixa Express, TPA móvel na entrega, ou dinheiro físico em Kwanzas.
-- Como comprar: adicionar à sacola pelo site, preencher a morada ou pedir diretamente aos vendedores.
-- Contactos diretos no WhatsApp e telefone: Ali Khatoun (947 876 304) e Joselito Belo (947 495 751).
-- Horários de funcionamento e apoio geral ao cliente.
+      productDirectContext = `\n\nARTIGO EM CONSULTA DIRETA PELO CLIENTE:
+Nome do Artigo: ${productName}
+SKU: ${sku || 'N/A'}
+Categoria: ${category || 'Geral'}
+Preço Atual: ${formattedPrice}${formattedOriginal ? ` (Preço Anterior: ${formattedOriginal})` : ''}
+Disponibilidade: ${stockInfo}
+${description ? `Descrição: ${description}\n` : ''}${features?.length ? `Características Principais: ${features.join(', ')}\n` : ''}${usageGuide?.length ? `Guia de Utilização: ${usageGuide.join('; ')}\n` : ''}`;
+    } else {
+      // General inquiry: search the 43-item catalog combining the new question with recent chat context
+      const previousTurnsText = (chatHistory || [])
+        .slice(-6)
+        .map((m: any) => m.text || '')
+        .join(' ');
+      const contextualSearchQuery = `${question} ${previousTurnsText}`;
+      const matched = findRelevantCatalogProducts(contextualSearchQuery);
+      if (matched.length > 0) {
+        productDirectContext =
+          '\n\nDADOS FACTUAIS DE ARTIGOS DO CATÁLOGO RELEVANTES PARA ESTA CONSULTA:\n' +
+          matched
+            .map(
+              (p) =>
+                `- Artigo: ${p.name} | Preço Atual: ${p.currentPrice.toLocaleString('pt-AO')} Kz (Antes: ${p.originalPrice.toLocaleString('pt-AO')} Kz) | SKU: ${p.sku} | Stock: ${p.stock} un. | Categoria: ${p.category} | Especificações: ${p.description}`
+            )
+            .join('\n');
+      }
+    }
 
-REGRA OBRIGATÓRIA - NÃO PODE FALAR SOBRE PRODUTO:
-- Você NÃO deve dar detalhes técnicos de produtos, NÃO deve explicar manuais de uso, NÃO deve dar receitas, NÃO deve diagnosticar avarias nem consertar produtos.
-- Se o cliente perguntar sobre qualquer produto específico, como funciona determinado aparelho, especificações técnicas, ou pedir recomendações técnicas de materiais:
-  Atenda com simpatia e gentileza, informando educadamente que como assistente de atendimento da loja, o seu papel é orientar sobre os serviços, compras e entregas; e que para conhecer todos os produtos, fotos, especificações e preços, o cliente pode conferir o catálogo aqui na loja virtual ou falar diretamente com os consultores de venda no WhatsApp (947 876 304 ou 947 495 751) ou visitar as lojas físicas no Morro Bento e São Paulo para ver e testar de perto.
+    const fullSystemInstruction = `${STORE_KNOWLEDGE_SYSTEM_PROMPT}${productDirectContext}`;
 
-ASSUNTOS FORA DO ESCOPO DA LOJA:
-- Se o cliente perguntar sobre assuntos aleatórios que não têm a ver com a loja (como política, futebol, jogos, programação, fofocas, outras lojas, piadas):
-  Não discuta o assunto. Responda com acolhimento e simpatia dizendo que o seu papel é o atendimento ao cliente da loja Sem Saída em Luanda, e pergunte como pode ajudar com as compras, entregas ou lojas físicas.
+    // Format chat history as clean, natural conversation dialogue
+    let conversationDialogue = '';
+    if (chatHistory && Array.isArray(chatHistory) && chatHistory.length > 0) {
+      const dialogueLines = chatHistory
+        .slice(-8)
+        .map((m: any) => {
+          const roleLabel = m.role === 'user' ? 'Cliente' : 'Assessor Sem Saída';
+          const text = String(m.text || '').replace(/\*/g, '').trim();
+          return text ? `${roleLabel}: ${text}` : '';
+        })
+        .filter(Boolean);
 
-TOM DE VOZ:
-- 100% humano, caloroso, atencioso e natural de Luanda.
-- NUNCA use frases robóticas de ChatGPT (como "Certamente!", "Como uma inteligência artificial...", "Aqui estão algumas dicas:", "Espero ter ajudado!").
-- Fale com a voz de uma pessoa real do atendimento da Sem Saída.
-
-REGRA INEGOCIÁVEL - ZERO ASTERISCOS (*):
-- É TERMINANTEMENTE PROIBIDO USAR O CARACTERE ASTERISCO (*) EM QUALQUER PARTE DA RESPOSTA.
-- Nunca use asteriscos para negrito (**texto** ou *texto*).
-- Nunca use asteriscos para listas (* item).
-- Organize o texto com frases fluidas, quebras de linha normais, números simples (1., 2., 3.) ou travessões (-).`;
+      if (dialogueLines.length > 0) {
+        conversationDialogue = `HISTÓRICO DO DIÁLOGO RECENTE ENTRE O CLIENTE E O ASSESSOR:\n${dialogueLines.join(
+          '\n\n'
+        )}\n\n`;
+      }
+    }
 
     const formattedContents = [
       {
         role: 'user',
         parts: [
           {
-            text: `Histórico recente de atendimento:\n${JSON.stringify(
-              chatHistory.slice(-4)
-            )}\n\nPergunta ou mensagem do cliente:\n"${question}"\n\nDiretrizes de resposta: Atenda muito bem com calor humano de Luanda. Lembre-se: NÃO fale sobre detalhes técnicos ou manuais de produtos; direcione dúvidas de produtos para o catálogo no site, para os consultores no WhatsApp (947 876 304 / 947 495 751) ou para as lojas do Morro Bento e São Paulo. NUNCA use nenhum asterisco (*).`,
+            text: `${conversationDialogue}NOVA PERGUNTA OU SEGUIMENTO DA CONSULTA DO CLIENTE:
+"${question}"
+
+INSTRUÇÕES OBRIGATÓRIAS PARA RESPOSTA FORMAL E CONTÍNUA:
+1. Responda como continuação direta, coesa e natural do diálogo com o cliente, tratando-o por "Estimado(a) Cliente" ou "Vossa Senhoria".
+2. Se o cliente estiver a fazer uma pergunta de seguimento (ex: "e quanto custa?", "tem em stock?", "quanto fica a entrega?", "como pagar?", "onde fica?"), responda diretamente em referência ao produto ou tema anteriormente abordado.
+3. Seja conciso e direto ao ponto (1 a 3 parágrafos curtos).
+4. Forneça sempre com rigor factual preços em Kwanzas (Kz), stock, entrega ao domicílio com motoboy em Luanda ou unidades físicas (Morro Bento e São Paulo).
+5. Se o cliente perguntar por artigos que a loja NÃO vende (ex: telemóveis/iPhones, computadores, calçado/sapatos), declare com clareza e polidez que a loja não comercializa esses itens e apresente as 8 categorias oficiais.
+6. NUNCA use nenhum caractere asterisco (*).`,
           },
         ],
       },
     ];
 
-    // Resilient model cascade:
-    // 1) gemini-3.8-flash (Primary recommended model for text tasks)
-    // 2) gemini-3.1-flash-lite (Fast and highly available fallback model)
-    // 3) gemini-flash-latest (General flash fallback alias)
-    const CANDIDATE_MODELS = [
-      'gemini-3.8-flash',
-      'gemini-3.1-flash-lite',
-      'gemini-flash-latest',
-    ];
-
     let aiAnswer = '';
-    let selectedModel = 'gemini-3.8-flash';
+    let selectedModel = GEMINI_MODELS[0];
 
-    for (const modelCandidate of CANDIDATE_MODELS) {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          const response = await ai.models.generateContent({
-            model: modelCandidate,
-            contents: formattedContents,
-            config: {
-              systemInstruction: systemPrompt,
-              temperature: 0.5,
-            },
-          });
-          const text = response.text ? cleanResponse(response.text) : '';
-          if (text) {
-            aiAnswer = text;
-            selectedModel = modelCandidate;
-            break;
-          }
-        } catch (err: any) {
-          const errMsg = err?.message || String(err);
-          const isHighDemand =
-            err?.status === 503 ||
-            errMsg.includes('503') ||
-            errMsg.includes('high demand') ||
-            errMsg.includes('UNAVAILABLE');
+    // Execute through candidate fast Gemini models with strict 7-second timeout
+    for (const modelCandidate of GEMINI_MODELS) {
+      try {
+        const callPromise = ai.models.generateContent({
+          model: modelCandidate,
+          contents: formattedContents,
+          config: {
+            systemInstruction: fullSystemInstruction,
+            temperature: 0.2,
+            maxOutputTokens: 600,
+          },
+        });
 
-          if (isHighDemand && attempt === 0) {
-            // Short backoff before second attempt
-            await new Promise((resolve) => setTimeout(resolve, 500));
-            continue;
-          }
-          // Move to next candidate model in cascade
-          break;
+        // 7-second timeout per model attempt for fast response and smooth failover
+        const timeoutPromise = new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('TIMEOUT_EXCEEDED')), 7000)
+        );
+
+        const response: any = await Promise.race([callPromise, timeoutPromise]);
+        const text = response?.text ? cleanResponse(response.text) : '';
+        if (text) {
+          aiAnswer = text;
+          selectedModel = modelCandidate;
+          break; // Successfully answered by Gemini
         }
-      }
-
-      if (aiAnswer) {
-        break;
+      } catch {
+        // Transparent failover to the next candidate model
+        continue;
       }
     }
 
@@ -193,65 +246,39 @@ REGRA INEGOCIÁVEL - ZERO ASTERISCOS (*):
       });
     }
 
-    // High quality human fallback if model is busy (e.g. 503) or offline
-    const qLower = question.toLowerCase();
-    const offTopicKeywords = [
-      'programação', 'código', 'javascript', 'python', 'política', 'governo',
-      'futebol', 'champions', 'barcelona', 'real madrid', 'poema', 'poesia',
-      'piada', 'quem é você', 'quem te criou', 'openai', 'chatgpt', 'gpt',
-      'redação', 'trabalho de faculdade', 'namoro', 'conselho amoroso', 'tempo em lisboa',
-      'copa do mundo', 'quem ganhou'
-    ];
-
-    if (offTopicKeywords.some((k) => qLower.includes(k))) {
-      return res.json({
-        answer: cleanResponse(
-          'Olá! Aqui no balcão de atendimento da loja Sem Saída o meu foco é ajudar você com as informações da loja, compras, formas de pagamento e entregas em Luanda. Em que posso te ajudar hoje?'
-        ),
-        source: 'catalog-knowledge',
-        geminiConfigured: true,
-      });
-    }
-
-    // If asking about a product
-    const productKeywords = [
-      'produto', 'preço', 'quanto custa', 'valor', 'como usar', 'como funciona',
-      'defeito', 'estragou', 'conserto', 'reparar', 'especificação', 'marca', 'potência',
-      'voltagem', 'manual', 'tamanho', 'cor', 'fritadeira', 'liquidificador', 'ferro', 'mochila', 'mala'
-    ];
-
-    if (productKeywords.some((k) => qLower.includes(k))) {
-      return res.json({
-        answer: cleanResponse(
-          'Olá! Como assistente de atendimento da loja, o meu papel é te orientar sobre compras, formas de pagamento, entregas em Luanda e apoio aos nossos clientes. Não dou informações técnicas nem descrições detalhadas de produtos.\n\n' +
-          'Você pode consultar todos os artigos, fotos e preços no nosso catálogo aqui no site, ou falar diretamente com os nossos consultores no WhatsApp (947 876 304 ou 947 495 751). Também pode visitar as nossas lojas físicas no Morro Bento (em frente ao Hotel Fleuma) e no São Paulo (Rua Cônego Manuel das Neves) para ver e testar os artigos ao vivo!'
-        ),
-        source: 'catalog-knowledge',
-        geminiConfigured: true,
-      });
-    }
-
-    const fallbackResponse = cleanResponse(
-      'Olá! Seja muito bem-vindo à loja Sem Saída Luanda. É um prazer atender você!\n\n' +
-      'Estou à sua disposição para te orientar sobre as nossas lojas físicas, pedidos, entregas rápidas em Luanda e opções de pagamento.\n\n' +
-      '1. Lojas Físicas: Morro Bento (em frente ao Hotel Fleuma) e Sede São Paulo (Rua Cônego Manuel das Neves).\n\n' +
-      '2. Entregas em Luanda: entregas rápidas por motoboy de confiança com conferência na hora da entrega.\n\n' +
-      '3. Formas de Pagamento: Multicaixa Express, TPA móvel na entrega ou dinheiro em Kwanzas.\n\n' +
-      'Para falar diretamente com a nossa equipa de vendas e atendimento humano, entre em contacto no WhatsApp pelos números 947 876 304 ou 947 495 751!'
-    );
+    // High quality formal knowledge engine fallback in case of total network outage
+    const formalEngineAnswer = generateFormalKnowledgeResponse({
+      productName,
+      sku,
+      category,
+      currentPrice,
+      originalPrice,
+      stock,
+      description,
+      features,
+      usageGuide,
+      troubleshootingTips,
+      question,
+      chatHistory,
+    });
 
     return res.json({
-      answer: fallbackResponse,
-      source: 'catalog-knowledge',
+      answer: formalEngineAnswer,
+      source: 'formal-knowledge-engine',
       geminiConfigured: true,
     });
   } catch (error: any) {
     console.error('Erro na rota /api/ai/product-assistant:', error);
+    const formalFallback = generateFormalKnowledgeResponse({
+      productName: req.body?.productName,
+      sku: req.body?.sku,
+      category: req.body?.category,
+      question: req.body?.question || 'Informações gerais da loja Sem Saída',
+    });
+
     return res.json({
-      answer: cleanResponse(
-        'Olá! Estamos com alta demanda no momento, mas pode falar diretamente com a nossa equipa no WhatsApp pelo número 947 876 304 para tirar todas as dúvidas e encomendar o seu produto com entrega em Luanda.'
-      ),
-      source: 'catalog-knowledge',
+      answer: formalFallback,
+      source: 'formal-knowledge-engine',
       geminiConfigured: true,
     });
   }

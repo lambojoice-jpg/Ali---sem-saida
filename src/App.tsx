@@ -25,6 +25,7 @@ import { ProductFormModal } from './components/admin/ProductFormModal';
 import { BannerFormModal } from './components/admin/BannerFormModal';
 import { VideoFormModal } from './components/admin/VideoFormModal';
 import { OrderTrackingModal } from './components/OrderTrackingModal';
+import { APKInstallModal } from './components/APKInstallModal';
 import { getLocalOrders } from './lib/supabase';
 import { FlyingCartProvider } from './lib/FlyingCartContext';
 import { LuxuryMotionExperience } from './components/luxury/LuxuryMotionExperience';
@@ -35,6 +36,7 @@ export default function App() {
   const [selectedCategory, setSelectedCategory] = useState<ProductCategory | null>(null);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isAIAssistantOpen, setIsAIAssistantOpen] = useState(false);
+  const [isAPKModalOpen, setIsAPKModalOpen] = useState(false);
   const [directTrackOrder, setDirectTrackOrder] = useState<Order | null>(null);
 
   // Admin and Catalog Management
@@ -255,6 +257,7 @@ export default function App() {
         onOpenAIAssistant={() => setIsAIAssistantOpen(true)}
         isAdmin={adminAuth.isAdmin}
         onOpenAdmin={handleAdminTrigger}
+        onOpenAPKModal={() => setIsAPKModalOpen(true)}
       />
 
       {/* Main Content Area: Either Admin Dashboard or Store Tabs */}
@@ -312,6 +315,7 @@ export default function App() {
                 onOpenCart={() => setActiveTab('cart')}
                 onOpenSearch={() => setActiveTab('search')}
                 onOpenAIAssistant={() => setIsAIAssistantOpen(true)}
+                onOpenAPKModal={() => setIsAPKModalOpen(true)}
                 cartProductIds={cartProductIds}
               />
             )}
@@ -367,6 +371,7 @@ export default function App() {
                 isAdmin={adminAuth.isAdmin}
                 onOpenAdmin={handleAdminTrigger}
                 onOpenAdminLogin={() => setIsAdminLoginOpen(true)}
+                onOpenAPKModal={() => setIsAPKModalOpen(true)}
               />
             )}
           </>
@@ -547,6 +552,12 @@ export default function App() {
           onClose={() => setDirectTrackOrder(null)}
         />
       )}
+
+      {/* MODAL: Instalação PWA & Gerador de APK Android */}
+      <APKInstallModal
+        isOpen={isAPKModalOpen}
+        onClose={() => setIsAPKModalOpen(false)}
+      />
         </div>
       </LuxuryMotionExperience>
     </FlyingCartProvider>

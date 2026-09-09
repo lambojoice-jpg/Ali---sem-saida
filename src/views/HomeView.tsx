@@ -48,6 +48,7 @@ interface HomeViewProps {
   onOpenCart: () => void;
   onOpenSearch: () => void;
   onOpenAIAssistant?: () => void;
+  onOpenAPKModal?: () => void;
   cartProductIds: string[];
 }
 
@@ -62,6 +63,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSelectCategory,
   onOpenSearch,
   onOpenAIAssistant,
+  onOpenAPKModal,
   cartProductIds,
 }) => {
   const [selectedVideoToPlay, setSelectedVideoToPlay] = useState<PromoVideo | null>(null);
@@ -116,7 +118,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   return (
     <div id="home-view-container" className="pb-24 max-w-7xl mx-auto px-3 sm:px-6 pt-3 space-y-6">
       {/* PWA Install Banner */}
-      <PWAInstallBanner />
+      <PWAInstallBanner onOpenAPKModal={onOpenAPKModal} />
 
       {/* Storytelling - Cena 01: Descoberta */}
       <div className="flex items-center justify-between px-1">

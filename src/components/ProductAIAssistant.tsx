@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Send,
   Loader2,
@@ -8,6 +8,7 @@ import {
   CreditCard,
   MapPin,
   ShoppingBag,
+  Sparkles,
 } from 'lucide-react';
 import { WhatsAppIcon } from './SocialIcons';
 import { Product } from '../types';
@@ -22,14 +23,32 @@ interface ProductAIAssistantProps {
 export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product }) => {
   const [inputQuestion, setInputQuestion] = useState('');
   const [loading, setLoading] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome-msg',
       sender: 'assistant',
-      text: 'Olá! Seja bem-vindo à Sem Saída Luanda. Sou o assistente de atendimento da loja.\n\nEstou aqui para te orientar sobre compras, opções de entrega com motoboy em Luanda, pagamentos na entrega e localização das nossas lojas físicas.\n\nPara ver detalhes e modo de uso deste artigo, consulte as abas ao lado aqui na ficha do produto. Como posso te atender hoje?',
+      text: 'Estimado(a) Cliente,\n\nCumprimento respeitosamente Vossa Senhoria em nome da Sem Saída Luanda.\n\nEncontro-me ao vosso distinto dispor para esclarecer especificações, conformidade elétrica de 220V com a rede de Angola, garantia de conferência na receção, modalidades de expedição ao domicílio em Luanda e formas de pagamento.\n\nEm que poderei ser-lhe útil relativamente a este artigo?',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
+
+  // Auto-scroll to bottom whenever messages or loading state changes
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, loading]);
+
+  // Refocus input field once loading completes
+  useEffect(() => {
+    if (!loading) {
+      const timer = setTimeout(() => {
+        inputRef.current?.focus();
+      }, 100);
+      return () => clearTimeout(timer);
+    }
+  }, [loading]);
 
   const handleSend = async (questionText?: string) => {
     const q = (questionText || inputQuestion).trim();
@@ -42,12 +61,15 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
+    // Snapshot of previous messages to maintain multi-turn continuity
+    const currentHistory = [...messages];
+
     setMessages((prev) => [...prev, userMessage]);
     setInputQuestion('');
     setLoading(true);
 
     try {
-      const response = await askProductAI(product, q, messages);
+      const response = await askProductAI(product, q, currentHistory);
       const assistantMessage: ChatMessage = {
         id: `ai-${Date.now()}`,
         sender: 'assistant',
@@ -92,14 +114,14 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
           <div>
             <div className="flex items-center gap-1.5">
               <h4 className="text-xs sm:text-sm font-bold text-[#70375E]">
-                Atendimento Sem Saída
+                Atendimento IA Sem Saída
               </h4>
               <span className="text-[10px] font-semibold bg-[#70375E]/10 text-[#70375E] px-1.5 py-0.2 rounded-full">
-                Balcão Digital
+                Google Gemini
               </span>
             </div>
             <p className="text-[11px] text-gray-500">
-              Apoio sobre encomendas, entregas em Luanda e lojas físicas
+              Responde sobre este artigo, todo o catálogo, entregas em Luanda e lojas físicas
             </p>
           </div>
         </div>
@@ -112,7 +134,7 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
                 {
                   id: 'welcome-reset',
                   sender: 'assistant',
-                  text: 'Histórico limpo. Como posso ajudar com as informações da loja e entregas?',
+                  text: 'Estimado(a) Cliente, a sessão foi reinicializada com êxito. Permaneço à distinta disposição de Vossa Senhoria.',
                   timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
                 },
               ])
@@ -186,7 +208,11 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
               <div className="mt-2 pt-1.5 border-t border-gray-100 flex items-center justify-between text-[10px] text-gray-500">
                 <span className="flex items-center gap-1">
                   <Headphones className="w-3 h-3 text-[#70375E]" />
-                  Atendimento Sem Saída
+                  {msg.sender === 'user'
+                    ? 'Vossa Senhoria'
+                    : msg.source?.includes('gemini')
+                    ? 'Google Gemini AI'
+                    : 'Atendimento Sem Saída'}
                 </span>
                 <span>{msg.timestamp}</span>
               </div>
@@ -200,7 +226,48 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
             <span>A preparar a resposta de atendimento...</span>
           </div>
         )}
+
+        {/* Smooth auto-scroll anchor */}
+        <div ref={messagesEndRef} />
       </div>
+
+      {/* Dynamic Contextual Follow-up Chips for Product */}
+      {messages.length > 1 && !loading && (
+        <div className="pt-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <span className="text-[10px] font-bold text-[#70375E] uppercase tracking-wider shrink-0 flex items-center gap-1">
+            <Sparkles className="w-3 h-3 text-[#70375E]" />
+            Seguinte:
+          </span>
+          <button
+            type="button"
+            onClick={() => handleSend('Quanto custa a taxa de entrega deste artigo na minha morada em Luanda?')}
+            className="shrink-0 text-[11px] bg-white border border-[#E4D2E8] hover:border-[#70375E] text-[#552548] px-2.5 py-1 rounded-lg transition active:scale-95 shadow-2xs font-medium"
+          >
+            Quanto custa a entrega?
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSend('Este artigo está disponível para entrega hoje mesmo?')}
+            className="shrink-0 text-[11px] bg-white border border-[#E4D2E8] hover:border-[#70375E] text-[#552548] px-2.5 py-1 rounded-lg transition active:scale-95 shadow-2xs font-medium"
+          >
+            Tem stock para hoje?
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSend('Posso conferir o artigo antes de fazer o pagamento no ato da entrega?')}
+            className="shrink-0 text-[11px] bg-white border border-[#E4D2E8] hover:border-[#70375E] text-[#552548] px-2.5 py-1 rounded-lg transition active:scale-95 shadow-2xs font-medium"
+          >
+            Posso conferir na entrega?
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSend('Quais são as formas de pagamento disponíveis (Multicaixa Express, TPA, numerário)?')}
+            className="shrink-0 text-[11px] bg-white border border-[#E4D2E8] hover:border-[#70375E] text-[#552548] px-2.5 py-1 rounded-lg transition active:scale-95 shadow-2xs font-medium"
+          >
+            Formas de pagamento
+          </button>
+        </div>
+      )}
 
       {/* Input Field & Submit Button */}
       <form
@@ -212,10 +279,11 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
       >
         <div className="relative flex-1">
           <input
+            ref={inputRef}
             type="text"
             value={inputQuestion}
             onChange={(e) => setInputQuestion(e.target.value)}
-            placeholder="Dúvidas sobre entregas, pagamentos, lojas ou encomendas..."
+            placeholder="Apresente a sua consulta sobre este artigo ou expedição..."
             className="w-full bg-white border border-[#DCC7DF] focus:border-[#70375E] focus:ring-2 focus:ring-[#70375E]/15 rounded-xl px-3.5 py-2.5 text-xs text-[#222222] placeholder:text-gray-500 outline-none transition"
             disabled={loading}
           />
@@ -229,10 +297,10 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
               ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
               : 'bg-[#70375E] hover:bg-[#5a284a] active:scale-95 text-white shadow-xs'
           }`}
-          title="Enviar pergunta para o atendente"
+          title="Submeter consulta formal"
         >
           <Send className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Perguntar</span>
+          <span className="hidden sm:inline">Consultar</span>
         </button>
       </form>
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   X,
   Send,
@@ -11,6 +11,8 @@ import {
   CreditCard,
   ShoppingBag,
   Clock,
+  Sparkles,
+  ArrowRight,
 } from 'lucide-react';
 import { WhatsAppIcon } from './SocialIcons';
 import { Product } from '../types';
@@ -30,15 +32,34 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
 }) => {
   const [inputQuestion, setInputQuestion] = useState('');
   const [loading, setLoading] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome-general',
       sender: 'assistant',
-      text: 'Olá! Seja muito bem-vindo à Sem Saída Luanda. É um prazer atender você!\n\nSou o assistente do balcão de atendimento da loja. Estou aqui para te ajudar com informações sobre as nossas lojas físicas no Morro Bento e São Paulo, como funcionam as entregas em Luanda, formas de pagamento ou apoio ao cliente.\n\nComo posso te atender hoje?',
+      text: 'Estimado(a) Cliente,\n\nCumprimento respeitosamente Vossa Senhoria em nome da Sem Saída Luanda.\n\nNa qualidade de assessor institucional e comercial, encontro-me à sua distinta disposição para esclarecer qualquer questão respeitante aos artigos do nosso catálogo, às nossas unidades comerciais no Morro Bento e no Bairro São Paulo, aos procedimentos de expedição ao domicílio e às modalidades de liquidação financeira aceites.\n\nEm que assunto poderei ser-lhe útil no dia de hoje?',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
+
+  // Auto-scroll to the latest message or loading indicator
+  useEffect(() => {
+    if (isOpen) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages, loading, isOpen]);
+
+  // Auto-refocus input after assistant responds or modal opens
+  useEffect(() => {
+    if (isOpen && !loading) {
+      const timer = setTimeout(() => {
+        inputRef.current?.focus();
+      }, 100);
+      return () => clearTimeout(timer);
+    }
+  }, [isOpen, loading]);
 
   if (!isOpen) return null;
 
@@ -52,6 +73,9 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
       text: sanitizeAIText(q),
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
+
+    // Snapshot of previous conversation messages for the API call
+    const currentHistory = [...messages];
 
     setMessages((prev) => [...prev, userMessage]);
     setInputQuestion('');
@@ -76,7 +100,7 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
         updatedAt: new Date().toISOString(),
       };
 
-      const response = await askProductAI(dummyProduct, q, messages);
+      const response = await askProductAI(dummyProduct, q, currentHistory);
       const assistantMessage: ChatMessage = {
         id: `ai-${Date.now()}`,
         sender: 'assistant',
@@ -129,14 +153,14 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-base sm:text-lg font-black tracking-tight">
-                  Atendimento Sem Saída Luanda
+                  Atendimento IA Sem Saída
                 </h3>
                 <span className="text-[10px] font-bold bg-white/25 px-2 py-0.5 rounded-full uppercase tracking-wider">
-                  Balcão Digital
+                  Google Gemini
                 </span>
               </div>
               <p className="text-xs text-white/85">
-                Apoio ao cliente, compras, entregas rápidas e lojas físicas
+                Responde a qualquer questão da loja: produtos, preços, entregas em Luanda e lojas físicas
               </p>
             </div>
           </div>
@@ -171,11 +195,20 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
         <div className="px-4 pt-3 pb-2 flex flex-wrap gap-1.5 border-b border-gray-100">
           <button
             type="button"
-            onClick={() => handleSend('Onde ficam localizadas as vossas lojas físicas em Luanda?')}
+            onClick={() => handleSend('Qual o preço do fogão, da geleira duplex e da air fryer?')}
+            className="text-[11px] font-semibold bg-[#FAF4F9] border border-[#E9D6EA] hover:border-[#70375E] text-[#632953] px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 transition shadow-2xs active:scale-95"
+          >
+            <ShoppingBag className="w-3 h-3 text-[#70375E]" />
+            <span>Preços dos produtos</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSend('Onde ficam localizadas as vossas lojas físicas em Luanda e os contactos?')}
             className="text-[11px] font-semibold bg-[#FAF4F9] border border-[#E9D6EA] hover:border-[#70375E] text-[#632953] px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 transition shadow-2xs active:scale-95"
           >
             <MapPin className="w-3 h-3 text-[#70375E]" />
-            <span>Onde ficam as lojas?</span>
+            <span>Lojas físicas e contactos</span>
           </button>
 
           <button
@@ -184,7 +217,7 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
             className="text-[11px] font-semibold bg-[#FAF4F9] border border-[#E9D6EA] hover:border-[#70375E] text-[#632953] px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 transition shadow-2xs active:scale-95"
           >
             <Truck className="w-3 h-3 text-emerald-600" />
-            <span>Como funcionam as entregas?</span>
+            <span>Entregas com motoboy</span>
           </button>
 
           <button
@@ -194,15 +227,6 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
           >
             <CreditCard className="w-3 h-3 text-amber-600" />
             <span>Formas de pagamento</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleSend('Como posso fazer uma encomenda pelo site ou WhatsApp?')}
-            className="text-[11px] font-semibold bg-[#FAF4F9] border border-[#E9D6EA] hover:border-[#70375E] text-[#632953] px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 transition shadow-2xs active:scale-95"
-          >
-            <ShoppingBag className="w-3 h-3 text-[#70375E]" />
-            <span>Como fazer um pedido?</span>
           </button>
         </div>
 
@@ -227,7 +251,11 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
                 <div className="mt-2 pt-1.5 border-t border-gray-200/60 flex items-center justify-between text-[10px] text-gray-500">
                   <span className="flex items-center gap-1">
                     <Headphones className="w-3 h-3 text-[#70375E]" />
-                    Atendimento Sem Saída
+                    {msg.sender === 'user'
+                      ? 'Vossa Senhoria'
+                      : msg.source?.includes('gemini')
+                      ? 'Google Gemini AI'
+                      : 'Atendimento Sem Saída'}
                   </span>
                   <span>{msg.timestamp}</span>
                 </div>
@@ -241,7 +269,48 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
               <span>A preparar as informações do atendimento para você...</span>
             </div>
           )}
+
+          {/* Invisible target for smooth auto-scroll */}
+          <div ref={messagesEndRef} />
         </div>
+
+        {/* Dynamic Contextual Follow-up Chips when conversation has started */}
+        {messages.length > 1 && !loading && (
+          <div className="px-3.5 py-1.5 bg-[#FAF4F9]/70 border-t border-[#EEDCEF] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <span className="text-[10px] font-bold text-[#70375E] uppercase tracking-wider shrink-0 flex items-center gap-1">
+              <Sparkles className="w-3 h-3 text-[#70375E]" />
+              Seguinte:
+            </span>
+            <button
+              type="button"
+              onClick={() => handleSend('E quanto custa a entrega ao domicílio por motoboy?')}
+              className="shrink-0 text-[11px] bg-white border border-[#E4D2E8] hover:border-[#70375E] text-[#552548] px-2.5 py-1 rounded-lg transition active:scale-95 shadow-2xs font-medium"
+            >
+              Quanto custa a entrega?
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSend('Quais são as formas de pagamento aceites?')}
+              className="shrink-0 text-[11px] bg-white border border-[#E4D2E8] hover:border-[#70375E] text-[#552548] px-2.5 py-1 rounded-lg transition active:scale-95 shadow-2xs font-medium"
+            >
+              Formas de pagamento
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSend('Onde ficam localizadas as vossas lojas físicas?')}
+              className="shrink-0 text-[11px] bg-white border border-[#E4D2E8] hover:border-[#70375E] text-[#552548] px-2.5 py-1 rounded-lg transition active:scale-95 shadow-2xs font-medium"
+            >
+              Onde ficam as lojas?
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSend('Como faço para fechar o pedido e receber hoje?')}
+              className="shrink-0 text-[11px] bg-white border border-[#E4D2E8] hover:border-[#70375E] text-[#552548] px-2.5 py-1 rounded-lg transition active:scale-95 shadow-2xs font-medium"
+            >
+              Como encomendar?
+            </button>
+          </div>
+        )}
 
         {/* Input Form Footer */}
         <div className="border-t border-gray-100 p-3 bg-white space-y-2">
@@ -253,10 +322,11 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
             className="flex items-center gap-2"
           >
             <input
+              ref={inputRef}
               type="text"
               value={inputQuestion}
               onChange={(e) => setInputQuestion(e.target.value)}
-              placeholder="Digite a sua dúvida sobre compras, entregas, pagamentos ou lojas..."
+              placeholder="Apresente a sua consulta ou pergunta de seguimento aqui..."
               className="flex-1 bg-gray-50 border border-gray-200 focus:border-[#70375E] focus:ring-2 focus:ring-[#70375E]/15 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-[#222222] placeholder:text-gray-400 outline-none transition"
               disabled={loading}
             />
@@ -271,7 +341,7 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
               }`}
             >
               <Send className="w-4 h-4" />
-              <span className="hidden sm:inline">Perguntar</span>
+              <span className="hidden sm:inline">Consultar</span>
             </button>
           </form>
 
@@ -283,7 +353,7 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
                   {
                     id: 'welcome-reset',
                     sender: 'assistant',
-                    text: 'Histórico limpo. Como posso te ajudar com o atendimento da loja Sem Saída?',
+                    text: 'Estimado(a) Cliente, a sessão foi reinicializada com sucesso. Encontro-me à inteira disposição de Vossa Senhoria para qualquer esclarecimento.',
                     timestamp: new Date().toLocaleTimeString([], {
                       hour: '2-digit',
                       minute: '2-digit',
@@ -294,7 +364,7 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
               className="hover:text-[#70375E] flex items-center gap-1 text-gray-500 hover:underline"
             >
               <RotateCcw className="w-3 h-3" />
-              <span>Limpar conversa</span>
+              <span>Limpar sessão</span>
             </button>
 
             <button

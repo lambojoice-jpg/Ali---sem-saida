@@ -6,6 +6,7 @@ import {
   MapPin,
   Building,
   Smartphone,
+  Download,
   ExternalLink,
   ChevronRight,
   Database,
@@ -45,6 +46,7 @@ interface MoreViewProps {
   isAdmin?: boolean;
   onOpenAdmin?: () => void;
   onOpenAdminLogin?: () => void;
+  onOpenAPKModal?: () => void;
 }
 
 type SubSection = 'menu' | 'orders' | 'favorites' | 'locations' | 'about' | 'android' | 'supabase';
@@ -59,6 +61,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
   isAdmin = false,
   onOpenAdmin,
   onOpenAdminLogin,
+  onOpenAPKModal,
 }) => {
   const [activeSubSection, setActiveSubSection] = useState<SubSection>('menu');
   const [orders, setOrders] = useState<Order[]>(() => getLocalOrders());
@@ -459,7 +462,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
               </div>
             </div>
 
-            {isInstallable && !isInstalled && (
+            {isInstallable && !isInstalled ? (
               <button
                 type="button"
                 onClick={install}
@@ -467,6 +470,17 @@ export const MoreView: React.FC<MoreViewProps> = ({
               >
                 <Smartphone className="w-4 h-4" />
                 <span>Instalar Agora no Android (1 Toque)</span>
+              </button>
+            ) : null}
+
+            {onOpenAPKModal && (
+              <button
+                type="button"
+                onClick={onOpenAPKModal}
+                className="w-full py-2.5 px-4 bg-white border-2 border-[#70375E] text-[#70375E] hover:bg-[#FAF6F8] font-bold text-xs rounded-xl shadow-xs flex items-center justify-center gap-2 active:scale-98 transition"
+              >
+                <Download className="w-4 h-4" />
+                <span>Gerar Ficheiro .APK Oficial &amp; Guia Completo</span>
               </button>
             )}
 
@@ -843,8 +857,13 @@ export const MoreView: React.FC<MoreViewProps> = ({
                   <Smartphone className="w-5 h-5" />
                 </div>
                 <div>
-                  <span className="font-bold text-gray-900 block">Instalação Android &amp; Google Play</span>
-                  <span className="text-xs text-gray-500">Instale como APK/PWA no seu smartphone</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-gray-900 block">Aplicação Android</span>
+                    <span className="text-[9px] bg-[#ECA172] text-[#222222] font-black px-1.5 py-0.2 rounded uppercase">
+                      APK Brevemente
+                    </span>
+                  </div>
+                  <span className="text-xs text-gray-500">Instalação imediata em 1 toque no telemóvel</span>
                 </div>
               </div>
               <ChevronRight className="w-5 h-5 text-gray-400" />

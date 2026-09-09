@@ -292,17 +292,18 @@ export const CATEGORY_GUIDANCE: Record<ProductCategory, CategoryGuidance> = {
 };
 
 /**
- * Generates an instant, warm customer service response for the store
- * strictly focused on customer service (not speaking about product details),
- * completely free of asterisks, with a warm, polite human voice.
+ * Gera esclarecimento institucional e comercial formal da Sem Saída Luanda,
+ * pautado pelo mais elevado rigor protocolar em Língua Portuguesa (Estimado(a) Cliente, Vossa Senhoria),
+ * estritamente isento de asteriscos, com esclarecimentos completos sobre artigos, logística em Luanda e pagamentos.
  */
 export function generateLocalProductAdvice(
   product: Product,
   question: string
 ): { answer: string; relatedTips: string[]; source: 'offline-expert' | 'instant-guide' } {
   const q = question.toLowerCase().trim();
+  const prodName = product.name && product.name !== 'Loja Sem Saída Luanda' ? product.name : '';
 
-  // 1. Off-topic filter: Check if user is asking unrelated general questions
+  // 1. Filtro de assuntos alheios à atividade corporativa
   const offTopicKeywords = [
     'programação', 'código', 'javascript', 'python', 'política', 'governo',
     'futebol', 'champions', 'barcelona', 'real madrid', 'poema', 'poesia',
@@ -314,18 +315,76 @@ export function generateLocalProductAdvice(
   const isOffTopic = offTopicKeywords.some((keyword) => q.includes(keyword));
   if (isOffTopic) {
     return {
-      answer: 'Olá! Aqui no balcão de atendimento da loja Sem Saída o meu papel é dar apoio exclusivo aos nossos clientes com informações da loja, formas de compra, opções de pagamento e entregas rápidas em Luanda.\n\nComo posso te ajudar em relação ao atendimento da nossa loja?',
+      answer:
+        'Estimado(a) Cliente,\n\n' +
+        'Cumprimento respeitosamente Vossa Senhoria. Cumpre-me informar que a minha missão institucional circunscreve-se com exclusividade ao atendimento comercial da empresa Sem Saída em Luanda, prestando apoio sobre artigos do catálogo, expedição ao domicílio e condições de liquidação financeira.\n\n' +
+        'Pelo exposto, não me é lícito pronunciar-me sobre temáticas alheias ao escopo corporativo. Permaneço à sua nobre disposição para qualquer esclarecimento relativo aos nossos artigos e serviços comerciais.',
       relatedTips: [
-        'Onde ficam as lojas em Luanda?',
-        'Como funcionam as entregas?',
-        'Quais são as formas de pagamento?',
-        'Como falar no WhatsApp?',
+        'Localização das lojas em Luanda',
+        'Prazos e modalidades de entrega',
+        'Formas de pagamento aceites',
+        'Contactar a Direção Comercial',
       ],
       source: 'offline-expert',
     };
   }
 
-  // 2. Store locations, deliveries, payments, ordering and contacts
+  // 2. Consulta de artigos específicos (Voltagem, especificações, garantia, modo de uso)
+  if (
+    prodName &&
+    (q.includes('este produto') ||
+      q.includes('este artigo') ||
+      q.includes('voltagem') ||
+      q.includes('volts') ||
+      q.includes('220') ||
+      q.includes('110') ||
+      q.includes('garantia') ||
+      q.includes('como funciona') ||
+      q.includes('preço') ||
+      q.includes('valor') ||
+      q.includes('qualidade') ||
+      q.includes('característica') ||
+      q.includes('especificação'))
+  ) {
+    let electricalNote = '';
+    if (
+      q.includes('voltagem') ||
+      q.includes('volts') ||
+      q.includes('220') ||
+      q.includes('110') ||
+      q.includes('elétr') ||
+      product.category === 'eletrodomesticos' ||
+      product.category === 'variedades-utilidades' ||
+      product.category === 'pequenos-eletronicos'
+    ) {
+      electricalNote =
+        '\n\nConformidade Elétrica:\n' +
+        'Todos os equipamentos eletrodomésticos e aparelhos eletrónicos comercializados pela Sem Saída são plenamente compatíveis com a tensão de 220V a 240V / 50Hz da rede de energia de Angola, garantindo funcionamento seguro e elevada longevidade.';
+    }
+
+    return {
+      answer:
+        `Estimado(a) Cliente,\n\n` +
+        `Tenho a distinta honra de esclarecer a sua consulta sobre o artigo "${product.name}" (Ref. SKU: ${product.sku}).\n\n` +
+        `Descrição do Artigo:\n${product.description}` +
+        electricalNote +
+        `\n\nGarantia e Conferência na Entrega:\n` +
+        `O(A) Senhor(a) dispõe do direito de examinar o artigo no ato da receção pelo estafeta em Luanda antes de proceder à liquidação do montante apurado.\n\n` +
+        `Para encomendas imediatas ou esclarecimentos complementares, poderá contactar a Direção Comercial:\n` +
+        `- Sr. Ali Khatoun: +244 947 876 304\n` +
+        `- Sr. Joselito Belo: +244 947 495 751\n\n` +
+        `Apresento a Vossa Senhoria os meus mais distintos protestos de estima.`,
+      relatedTips: [
+        'Como funciona a entrega deste artigo?',
+        'Pagamento por Multicaixa Express',
+        'Garantia e conferência na receção',
+        'Contactar via WhatsApp',
+      ],
+      source: 'instant-guide',
+    };
+  }
+
+  // 3. Informações sobre Lojas, Entregas, Pagamentos e Encomendas
   if (
     q.includes('onde fica') ||
     q.includes('endereço') ||
@@ -348,27 +407,41 @@ export function generateLocalProductAdvice(
     q.includes('pedido')
   ) {
     return {
-      answer: 'Com certeza! É um prazer te atender e explicar como funcionam os nossos serviços em Luanda:\n\n1. Lojas Físicas: temos loja no Morro Bento (em frente ao Hotel Fleuma, contacto 947 876 304) e a nossa sede no São Paulo (Rua Cônego Manuel das Neves, contacto 947 495 751).\n\n2. Entregas em Luanda: fazemos entregas rápidas com motoboy de confiança em toda a província de Luanda (Morro Bento, São Paulo, Maianga, Talatona, Kilamba, etc.). Você pode conferir a encomenda no momento em que receber.\n\n3. Pagamento Fácil: aceitamos Multicaixa Express, TPA móvel no momento da entrega ou dinheiro em Kwanzas.\n\nSe quiser fazer um pedido direto ou falar com os nossos atendentes humanos, chame agora no WhatsApp pelos números 947 876 304 ou 947 495 751!',
+      answer:
+        'Estimado(a) Cliente,\n\n' +
+        'Cumpre-me fornecer-lhe todos os esclarecimentos protocolares relativos ao funcionamento da empresa Sem Saída em Luanda:\n\n' +
+        '1. Estabelecimentos Comerciais Físicos:\n' +
+        '- Unidade Morro Bento: defronte ao Hotel Fleuma, Luanda (+244 947 876 304).\n' +
+        '- Sede Bairro São Paulo: Rua Cônego Manuel das Neves, Luanda (+244 947 495 751).\n' +
+        '- Horário de Expediente: Segunda a Sábado, das 08h00 às 17h30.\n\n' +
+        '2. Logística de Expedição e Entrega:\n' +
+        'Dispomos de estafetas motorizados credenciados para entregas ao domicílio em toda a província de Luanda (Morro Bento, Maianga, Talatona, Kilamba, Benfica, Viana, Cazenga, etc.), conferindo-se ao cliente a faculdade de inspecionar a encomenda antes da respetiva liquidação.\n\n' +
+        '3. Modalidades de Liquidação:\n' +
+        'Aceitamos Multicaixa Express (MCX), Terminal TPA móvel no ato da receção e numerário em Kwanzas (AOA).\n\n' +
+        'Permanecemos ao seu nobre e inteiro dispor para formalização de encomendas imediatas.',
       relatedTips: [
-        'Como funcionam as entregas em Luanda?',
-        'Quais são as formas de pagamento?',
-        'Onde fica a loja do Morro Bento?',
-        'Falar no WhatsApp com atendente',
+        'Como solicitar entrega em Luanda?',
+        'Pagamento no ato da entrega com TPA',
+        'Localização exata no Morro Bento',
+        'Falar com a Direção Comercial',
       ],
       source: 'instant-guide',
     };
   }
 
-  // 3. Product questions (Rule: Não pode falar sobre produto)
-  // When user asks about products, specs, manual, troubleshooting, or advice on products
+  // 4. Resposta padrão formal
   return {
-    answer: 'Olá! Seja muito bem-vindo à Sem Saída Luanda. Como assistente de atendimento da loja, o meu papel é te orientar sobre compras, opções de pagamento, entregas em Luanda e informações gerais da loja. Não dou informações técnicas nem descrições detalhadas de produtos.\n\nPara consultar todos os artigos, fotos e preços atualizados, pode navegar diretamente no nosso catálogo aqui no site, ou falar com a nossa equipa de vendas no WhatsApp pelos números 947 876 304 ou 947 495 751. Se preferir ver e testar de perto, teremos muito gosto em recebê-lo nas nossas lojas físicas no Morro Bento (em frente ao Hotel Fleuma) ou no São Paulo (Rua Cônego Manuel das Neves)!',
+    answer:
+      'Estimado(a) Cliente,\n\n' +
+      'Acuso com especial deferência a receção da sua consulta. Na qualidade de assessor de atendimento institucional da Sem Saída Luanda, encontro-me à sua distinta disposição para orientar Vossa Senhoria acerca do nosso catálogo de artigos, processos de encomenda, rotas de expedição e opções de pagamento.\n\n' +
+      'Poderá navegar pelo nosso portal digital para aceder aos artigos em catálogo com fotografias e preços oficiais em Kwanzas, ou comunicar diretamente com a nossa Direção Comercial através dos números +244 947 876 304 (Sr. Ali Khatoun) ou +244 947 495 751 (Sr. Joselito Belo).\n\n' +
+      'Com os meus melhores cumprimentos, subscrevo-me com estima.',
     relatedTips: [
       'Onde ficam as lojas físicas?',
-      'Como funcionam as entregas?',
+      'Como funcionam as entregas rápidas?',
       'Formas de pagamento aceites',
-      'Falar no WhatsApp da loja',
+      'Contactar a Direção Comercial',
     ],
-    source: 'offline-expert',
+    source: 'instant-guide',
   };
 }
