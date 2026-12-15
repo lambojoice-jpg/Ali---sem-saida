@@ -8,6 +8,7 @@ import { useFavorites } from './hooks/useFavorites';
 import { useAdminAuth } from './hooks/useAdminAuth';
 import { useCatalogManagement } from './hooks/useCatalogManagement';
 import { Header } from './components/Header';
+import { CampaignBanner } from './components/CampaignBanner';
 import { BottomNav, NavTab } from './components/BottomNav';
 import { OfflineBadge } from './components/OfflineBadge';
 import { ProductDetailModal } from './components/ProductDetailModal';
@@ -61,22 +62,8 @@ export default function App() {
   const cart = useCart();
   const favorites = useFavorites();
 
-  // Listen for direct link access, URL query parameters, and admin keyboard shortcut
+  // Listen for order tracking links and Ctrl+Shift+A admin shortcut (primary trigger is 10 clicks on logo)
   useEffect(() => {
-    if (adminAuth.hasDirectLinkAccess || adminAuth.isAdmin) {
-      if (typeof window !== 'undefined') {
-        const url = new URL(window.location.href);
-        if (
-          url.searchParams.has('admin') ||
-          url.searchParams.has('painel') ||
-          url.searchParams.has('adminToken') ||
-          window.location.hash === '#admin'
-        ) {
-          setIsAdminDashboardOpen(true);
-        }
-      }
-    }
-
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
 
@@ -99,7 +86,6 @@ export default function App() {
         if (matched) {
           setDirectTrackOrder(matched);
         } else {
-          // Constrói pedido virtual caso aberto em outro navegador
           setDirectTrackOrder({
             id: `track_${cleanTrack}`,
             orderNumber: formatted,
@@ -116,44 +102,13 @@ export default function App() {
             deliveryFee: 0,
             total: 0,
             status: 'A_CAMINHO',
-            courier: {
-              name: 'Estafeta Sem Saída',
-              phone: '947 876 304',
-              vehicle: 'Mota TVS Apache',
-            },
+            approved: false,
             createdAt: new Date().toISOString(),
           });
         }
       }
 
-      const hasAdminQuery =
-        url.searchParams.has('admin') ||
-        url.searchParams.has('painel') ||
-        url.searchParams.has('adminToken') ||
-        window.location.hash === '#admin';
-
-      if (hasAdminQuery) {
-        if (adminAuth.isAdmin) {
-          setIsAdminDashboardOpen(true);
-        } else {
-          // Tenta validação imediata se for token
-          const token =
-            url.searchParams.get('adminToken') ||
-            url.searchParams.get('admin') ||
-            url.searchParams.get('token');
-
-          if (token && token !== 'true') {
-            const res = adminAuth.loginWithDirectToken(token);
-            if (res.success) {
-              setIsAdminDashboardOpen(true);
-              return;
-            }
-          }
-          setIsAdminLoginOpen(true);
-        }
-      }
-
-      // Shortcut: Ctrl + Shift + A to open admin
+      // Shortcut: Ctrl + Shift + A to open admin login
       const handleKeyDown = (e: KeyboardEvent) => {
         if (e.ctrlKey && e.shiftKey && (e.key === 'A' || e.key === 'a')) {
           e.preventDefault();
@@ -168,7 +123,7 @@ export default function App() {
       window.addEventListener('keydown', handleKeyDown);
       return () => window.removeEventListener('keydown', handleKeyDown);
     }
-  }, [adminAuth.hasDirectLinkAccess, adminAuth.isAdmin, adminAuth.loginWithDirectToken]);
+  }, [adminAuth.isAdmin]);
 
   const handleSelectCategoryFromHome = (catId: ProductCategory) => {
     setSelectedCategory(catId);
@@ -260,6 +215,11 @@ export default function App() {
         onOpenAPKModal={() => setIsAPKModalOpen(true)}
       />
 
+      {/* Animated Campaign Marquee (Active promo, Natal, Black Friday, flyers & videos) */}
+      {!isAdminDashboardOpen && (
+        <CampaignBanner campaigns={catalog.campaigns} />
+      )}
+
       {/* Main Content Area: Either Admin Dashboard or Store Tabs */}
       <main className="flex-1">
         {isAdminDashboardOpen && adminAuth.isAdmin ? (
@@ -267,8 +227,11 @@ export default function App() {
             products={catalog.products}
             banners={catalog.banners}
             videos={catalog.videos}
+            campaigns={catalog.campaigns}
             deliveryZones={catalog.deliveryZones}
             customLogo={catalog.customLogo}
+            adminUser={adminAuth.adminUser}
+            isMasterAdmin={adminAuth.isMasterAdmin}
             onAddProduct={catalog.addProduct}
             onUpdateProduct={catalog.updateProduct}
             onDeleteProduct={catalog.deleteProduct}
@@ -280,6 +243,9 @@ export default function App() {
             onAddVideo={catalog.addVideo}
             onUpdateVideo={catalog.updateVideo}
             onDeleteVideo={catalog.deleteVideo}
+            onAddCampaign={catalog.addCampaign}
+            onUpdateCampaign={catalog.updateCampaign}
+            onDeleteCampaign={catalog.deleteCampaign}
             onAddDeliveryZone={catalog.addDeliveryZone}
             onUpdateDeliveryZone={catalog.updateDeliveryZone}
             onUpdateDeliveryZoneFee={catalog.updateDeliveryZoneFee}
@@ -471,14 +437,16 @@ export default function App() {
         }}
       />
 
-      {/* MODAL: Admin Login Modal */}
+      {/* MODAL: Admin Login Modal (3 Layers + Optional Layer 4 Google Authenticator) */}
       {isAdminLoginOpen && (
         <AdminLoginModal
           isOpen={isAdminLoginOpen}
           onClose={() => setIsAdminLoginOpen(false)}
-          loginFn={adminAuth.login}
-          loginWithGoogleFn={adminAuth.loginWithGoogle}
-          loginWithDirectTokenFn={adminAuth.loginWithDirectToken}
+          loginThreeLayersFn={adminAuth.loginThreeLayers}
+          enterAsJuniorFn={adminAuth.enterAsJunior}
+          verifyTotpLayerFn={adminAuth.verifyTotpLayer}
+          startInitialMasterTotpFn={adminAuth.startInitialMasterTotpSetup}
+          confirmInitialMasterTotpFn={adminAuth.confirmInitialMasterTotp}
           onSuccessLogin={() => {
             setIsAdminLoginOpen(false);
             setIsAdminDashboardOpen(true);

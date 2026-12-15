@@ -41,9 +41,7 @@ export const VideoFormModal: React.FC<VideoFormModalProps> = ({
   const [title, setTitle] = useState(videoToEdit?.title || '');
   const [description, setDescription] = useState(videoToEdit?.description || '');
   const [badge, setBadge] = useState(videoToEdit?.badge || '');
-  const [videoUrl, setVideoUrl] = useState(
-    videoToEdit?.videoUrl || 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
-  );
+  const [videoUrl, setVideoUrl] = useState(videoToEdit?.videoUrl || '');
   const [thumbnailUrl, setThumbnailUrl] = useState(
     videoToEdit?.thumbnailUrl ||
       'https://images.unsplash.com/photo-1555421689-491a97ff2040?w=800&q=80'

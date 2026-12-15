@@ -42,17 +42,9 @@ import {
   FileDown,
 } from 'lucide-react';
 import { WhatsAppIcon } from '../components/SocialIcons';
-import { Product, ProductCategory, AdBanner, PromoVideo, DeliveryZone, Order, OrderStatus } from '../types';
+import { Product, ProductCategory, AdBanner, Campaign, PromoVideo, DeliveryZone, Order, OrderStatus, AdminUser } from '../types';
 import { CATEGORIES } from '../data/catalog';
 import { formatKwanza, STORE_CONFIG } from '../config/storeConfig';
-import {
-  PRIMARY_ADMIN_EMAIL,
-  SECONDARY_ADMIN_EMAIL,
-  AUTHORIZED_ADMIN_EMAILS,
-  ADMIN_DIRECT_SECRET_TOKEN,
-  getAuthorizedAdminRecords,
-  EVENT_ADMINS_UPDATED,
-} from '../config/adminConfig';
 import {
   exportOrdersAccountingCSV,
   exportCatalogInventoryCSV,
@@ -60,18 +52,22 @@ import {
 } from '../utils/exportUtils';
 import {
   getLocalOrders,
-  updateLocalOrderStatus,
-  deleteLocalOrder,
+  fetchAdminOrders,
+  approveOrderServer,
+  updateOrderStatusServer,
+  deleteOrderServer,
   resetDemoOrders,
   EVENT_ORDERS_UPDATED,
 } from '../lib/supabase';
 import { ThermalReceiptModal } from '../components/admin/ThermalReceiptModal';
 import { ProductFormModal } from '../components/admin/ProductFormModal';
 import { BannerFormModal } from '../components/admin/BannerFormModal';
+import { CampaignFormModal } from '../components/admin/CampaignFormModal';
 import { VideoFormModal } from '../components/admin/VideoFormModal';
 import { DeliveryZoneFormModal } from '../components/admin/DeliveryZoneFormModal';
 import { LogoUploadModal } from '../components/admin/LogoUploadModal';
 import { AdminUsersManager } from '../components/admin/AdminUsersManager';
+import { OfflineSyncPanel } from '../components/admin/OfflineSyncPanel';
 import { BrandLogo } from '../components/BrandLogo';
 import { getEmbedVideoUrl, getYouTubeThumbnail } from '../lib/productsStore';
 
@@ -79,8 +75,11 @@ interface AdminDashboardViewProps {
   products: Product[];
   banners: AdBanner[];
   videos: PromoVideo[];
+  campaigns: Campaign[];
   deliveryZones: DeliveryZone[];
   customLogo?: string | null;
+  adminUser?: AdminUser | null;
+  isMasterAdmin?: boolean;
   onAddProduct: (product: Product) => void;
   onUpdateProduct: (product: Product) => void;
   onDeleteProduct: (productId: string) => void;
@@ -92,6 +91,9 @@ interface AdminDashboardViewProps {
   onAddVideo: (video: PromoVideo) => void;
   onUpdateVideo: (video: PromoVideo) => void;
   onDeleteVideo: (videoId: string) => void;
+  onAddCampaign: (campaign: Campaign) => void;
+  onUpdateCampaign: (campaign: Campaign) => void;
+  onDeleteCampaign: (campaignId: string) => void;
   onAddDeliveryZone: (zone: DeliveryZone) => void;
   onUpdateDeliveryZone: (zone: DeliveryZone) => void;
   onUpdateDeliveryZoneFee: (zoneId: string, newFee: number, newTime?: string) => void;
@@ -105,14 +107,17 @@ interface AdminDashboardViewProps {
   onSelectProductPreview: (product: Product) => void;
 }
 
-type AdminTab = 'orders' | 'products' | 'delivery' | 'banners' | 'videos' | 'admins' | 'settings';
+type AdminTab = 'orders' | 'products' | 'delivery' | 'banners' | 'campaigns' | 'videos' | 'admins' | 'settings';
 
 export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   products,
   banners,
   videos,
+  campaigns,
   deliveryZones,
   customLogo,
+  adminUser,
+  isMasterAdmin = false,
   onAddProduct,
   onUpdateProduct,
   onDeleteProduct,
@@ -124,6 +129,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onAddVideo,
   onUpdateVideo,
   onDeleteVideo,
+  onAddCampaign,
+  onUpdateCampaign,
+  onDeleteCampaign,
   onAddDeliveryZone,
   onUpdateDeliveryZone,
   onUpdateDeliveryZoneFee,
@@ -156,6 +164,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [isBannerModalOpen, setIsBannerModalOpen] = useState(false);
   const [bannerEditing, setBannerEditing] = useState<AdBanner | null>(null);
 
+  const [isCampaignModalOpen, setIsCampaignModalOpen] = useState(false);
+  const [campaignEditing, setCampaignEditing] = useState<Campaign | null>(null);
+
   const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
   const [videoEditing, setVideoEditing] = useState<PromoVideo | null>(null);
 
@@ -174,25 +185,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
   const [deliverySearch, setDeliverySearch] = useState('');
 
-  // Contagem dinâmica de administradores
-  const [adminRecordsCount, setAdminRecordsCount] = useState<number>(() => getAuthorizedAdminRecords().length);
+  const resolvedIsMaster = isMasterAdmin || adminUser?.role === 'MASTER_ADMIN';
+
+  // Sincronização em tempo real das encomendas a partir do servidor
+  const loadServerOrders = async () => {
+    const serverOrders = await fetchAdminOrders();
+    setOrders(serverOrders);
+  };
 
   useEffect(() => {
-    const handleSyncAdminCount = () => {
-      setAdminRecordsCount(getAuthorizedAdminRecords().length);
-    };
-    window.addEventListener(EVENT_ADMINS_UPDATED, handleSyncAdminCount);
-    window.addEventListener('storage', handleSyncAdminCount);
-    return () => {
-      window.removeEventListener(EVENT_ADMINS_UPDATED, handleSyncAdminCount);
-      window.removeEventListener('storage', handleSyncAdminCount);
-    };
-  }, []);
-
-  // Sincronização em tempo real das encomendas
-  useEffect(() => {
+    loadServerOrders();
     const handleSyncOrders = () => {
-      setOrders(getLocalOrders());
+      loadServerOrders();
     };
     window.addEventListener(EVENT_ORDERS_UPDATED, handleSyncOrders);
     window.addEventListener('storage', handleSyncOrders);
@@ -256,16 +260,38 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     return matchesStatus && matchesSearch;
   });
 
-  // Ações de Encomendas
-  const handleUpdateOrderStatus = (orderId: string, newStatus: OrderStatus) => {
-    updateLocalOrderStatus(orderId, newStatus);
-    showNotification(`Status do pedido atualizado para "${newStatus}"!`);
+  // Ações de Encomendas (validadas e persistidas no servidor)
+  const handleApproveOrder = async (orderId: string, orderNumber: string) => {
+    const result = await approveOrderServer(orderId);
+    if (result.success && result.order) {
+      await loadServerOrders();
+      setSelectedOrderForReceipt(result.order);
+      showNotification(
+        result.message ||
+          `Venda ${orderNumber} aprovada! Fatura e Recibo emitidos com sucesso.`
+      );
+    } else {
+      showNotification(result.message || 'Erro ao aprovar venda.');
+    }
   };
 
-  const handleDeleteOrder = (orderId: string, orderNumber: string) => {
+  const handleUpdateOrderStatus = async (orderId: string, newStatus: OrderStatus) => {
+    const res = await updateOrderStatusServer(orderId, newStatus);
+    if (res.success) {
+      await loadServerOrders();
+      showNotification(`Status do pedido atualizado para "${newStatus}"!`);
+    } else {
+      showNotification('Erro ao atualizar status no servidor.');
+    }
+  };
+
+  const handleDeleteOrder = async (orderId: string, orderNumber: string) => {
     if (window.confirm(`Tem a certeza que deseja eliminar o registo do pedido ${orderNumber}?`)) {
-      deleteLocalOrder(orderId);
-      showNotification(`Pedido ${orderNumber} removido.`);
+      const ok = await deleteOrderServer(orderId);
+      if (ok) {
+        await loadServerOrders();
+        showNotification(`Pedido ${orderNumber} removido.`);
+      }
     }
   };
 
@@ -403,9 +429,22 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               <h1 className="text-xl sm:text-2xl font-black text-white mt-1">
                 Administração &amp; Catálogo da Loja
               </h1>
-              <p className="text-xs text-white/85">
-                Sessão autenticada como:{' '}
-                <strong className="text-[#ECA172] font-mono">{PRIMARY_ADMIN_EMAIL}</strong>
+              <p className="text-xs text-white/85 flex items-center gap-2 flex-wrap">
+                <span>
+                  Sessão protegida:{' '}
+                  <strong className="text-[#ECA172] font-mono">
+                    {adminUser?.name || (resolvedIsMaster ? 'Master Admin' : 'Gestor Júnior')}
+                  </strong>
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                    resolvedIsMaster
+                      ? 'bg-[#ECA172] text-[#2D1429]'
+                      : 'bg-sky-200 text-sky-950'
+                  }`}
+                >
+                  {resolvedIsMaster ? 'MASTER ADMIN • 4ª Camada' : 'GESTOR JÚNIOR'}
+                </span>
               </p>
             </div>
           </div>
@@ -647,6 +686,19 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
           <button
             type="button"
+            onClick={() => setActiveTab('campaigns')}
+            className={`flex-1 py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-2 whitespace-nowrap ${
+              activeTab === 'campaigns'
+                ? 'bg-[#70375E] text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+            }`}
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>Campanhas ({campaigns.length})</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('videos')}
             className={`flex-1 py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-2 whitespace-nowrap ${
               activeTab === 'videos'
@@ -658,18 +710,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             <span>Vídeos ({videos.length})</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('admins')}
-            className={`flex-1 py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-2 whitespace-nowrap ${
-              activeTab === 'admins'
-                ? 'bg-[#70375E] text-white shadow-xs'
-                : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-            }`}
-          >
-            <UserCheck className="w-4 h-4" />
-            <span>Admins ({adminRecordsCount})</span>
-          </button>
+          {resolvedIsMaster && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('admins')}
+              className={`flex-1 py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-2 whitespace-nowrap ${
+                activeTab === 'admins'
+                  ? 'bg-[#70375E] text-white shadow-xs'
+                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+              }`}
+            >
+              <UserCheck className="w-4 h-4" />
+              <span>Gestores &amp; Excel</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -730,33 +784,37 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   </select>
                 </div>
 
-                {/* BOTÃO EXPORTAÇÃO EXCEL (CSV CONTÁBIL) */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    exportOrdersAccountingCSV(orders);
-                    showNotification('Relatório Contábil exportado para Excel (CSV) com sucesso!');
-                  }}
-                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
-                  title="Exportar todas as vendas e faturamento para análise contábil no Excel"
-                >
-                  <FileSpreadsheet className="w-4 h-4" />
-                  <span>Exportar Vendas (Excel CSV)</span>
-                </button>
+                {resolvedIsMaster && (
+                  <>
+                    {/* BOTÃO EXPORTAÇÃO EXCEL (CSV CONTÁBIL) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportOrdersAccountingCSV(orders);
+                        showNotification('Relatório Contábil exportado para Excel (CSV) com sucesso!');
+                      }}
+                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
+                      title="Exportar todas as vendas e faturamento para análise contábil no Excel"
+                    >
+                      <FileSpreadsheet className="w-4 h-4" />
+                      <span>Exportar Vendas (Excel CSV)</span>
+                    </button>
 
-                {/* BOTÃO MAIS VENDIDOS */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    exportTopSellingProductsCSV(orders, products);
-                    showNotification('Ranking de Artigos Mais Vendidos exportado para Excel!');
-                  }}
-                  className="px-3 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
-                  title="Exportar ranking de produtos mais vendidos para o Excel"
-                >
-                  <TrendingUp className="w-3.5 h-3.5 text-purple-600" />
-                  <span>Mais Vendidos</span>
-                </button>
+                    {/* BOTÃO MAIS VENDIDOS */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportTopSellingProductsCSV(orders, products);
+                        showNotification('Ranking de Artigos Mais Vendidos exportado para Excel!');
+                      }}
+                      className="px-3 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                      title="Exportar ranking de produtos mais vendidos para o Excel"
+                    >
+                      <TrendingUp className="w-3.5 h-3.5 text-purple-600" />
+                      <span>Mais Vendidos</span>
+                    </button>
+                  </>
+                )}
 
                 {/* Reset / Demo Orders */}
                 <button
@@ -901,16 +959,28 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                             {/* Ações e Guias Térmicas */}
                             <td className="p-3.5 text-right">
                               <div className="flex items-center justify-end gap-1.5">
-                                {/* BOTÃO DE GUIA TÉRMICA (58mm / 80mm) */}
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedOrderForReceipt(order)}
-                                  className="px-2.5 py-1.5 bg-[#70375E] hover:bg-[#582749] text-white rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer active:scale-95"
-                                  title="Imprimir Guia do Entregador (Bobina Térmica 58mm/80mm ou Recibo PDF)"
-                                >
-                                  <Printer className="w-3.5 h-3.5" />
-                                  <span className="hidden sm:inline">Guia Térmica</span>
-                                </button>
+                                {/* APROVAÇÃO DE VENDA PARA EMITIR FATURA E RECIBO */}
+                                {!order.approved ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApproveOrder(order.id, order.orderNumber)}
+                                    className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer active:scale-95"
+                                    title="Aprovar venda e emitir Fatura e Recibo de Pagamento oficiais"
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    <span className="hidden sm:inline">Aprovar &amp; Faturar</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedOrderForReceipt(order)}
+                                    className="px-2.5 py-1.5 bg-[#70375E] hover:bg-[#582749] text-white rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer active:scale-95"
+                                    title={`Ver Fatura ${order.invoiceNumber} e Recibo ${order.receiptNumber}`}
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                    <span className="hidden sm:inline">Fatura / Recibo</span>
+                                  </button>
+                                )}
 
                                 {/* WhatsApp direto */}
                                 {cleanPhone && (
@@ -996,18 +1066,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     <span>{stockRuptureFilter === 'critical' ? 'Mostrar Todos' : 'Ver Artigos Críticos'}</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      exportCatalogInventoryCSV(products);
-                      showNotification('Inventário exportado para Excel (CSV)!');
-                    }}
-                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs"
-                    title="Exportar dados de inventário para o Excel"
-                  >
-                    <FileSpreadsheet className="w-3.5 h-3.5" />
-                    <span>Exportar Excel</span>
-                  </button>
+                  {resolvedIsMaster && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportCatalogInventoryCSV(products);
+                        showNotification('Inventário exportado para Excel (CSV)!');
+                      }}
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs"
+                      title="Exportar dados de inventário para o Excel"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      <span>Exportar Excel</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -1075,19 +1147,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   </select>
                 </div>
 
-                {/* EXPORTAR INVENTÁRIO CSV */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    exportCatalogInventoryCSV(products);
-                    showNotification('Inventário completo exportado para Excel (CSV)!');
-                  }}
-                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 shadow-xs cursor-pointer active:scale-95"
-                  title="Exportar inventário de produtos e stock para análise no Excel"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>Exportar Excel</span>
-                </button>
+                {resolvedIsMaster && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportCatalogInventoryCSV(products);
+                      showNotification('Inventário completo exportado para Excel (CSV)!');
+                    }}
+                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 shadow-xs cursor-pointer active:scale-95"
+                    title="Exportar inventário de produtos e stock para análise no Excel"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>Exportar Excel</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -1635,6 +1708,114 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
         )}
 
+        {/* TAB: CAMPANHAS, PROMOÇÕES & ÉPOCAS FESTIVAS */}
+        {activeTab === 'campaigns' && (
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 sm:p-5 rounded-3xl border border-gray-100 shadow-xs">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="p-1.5 rounded-lg bg-[#FAF0F5] text-[#70375E]">
+                    <Sparkles className="w-4 h-4" />
+                  </span>
+                  <h3 className="text-base font-black text-gray-900">
+                    Campanhas, Promoções &amp; Épocas Festivas
+                  </h3>
+                </div>
+                <p className="text-xs text-gray-600 mt-1">
+                  Ative anúncios animados (Black Friday, Natal, Promoções) com texto deslizante, flyer ou vídeo.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCampaignEditing(null);
+                  setIsCampaignModalOpen(true);
+                }}
+                className="px-4 py-2.5 bg-[#70375E] hover:bg-[#582749] text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-xs shrink-0 active:scale-95"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Nova Campanha</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {campaigns.map((c) => (
+                <div
+                  key={c.id}
+                  className="bg-white rounded-3xl border border-gray-200 shadow-xs overflow-hidden flex flex-col"
+                >
+                  <div
+                    className="h-10 flex items-center overflow-hidden px-3"
+                    style={{ backgroundColor: c.bgColor || '#70375E', color: c.textColor || '#FFFFFF' }}
+                  >
+                    <div className="animate-semsaida-marquee text-xs font-bold">
+                      <span className="px-4">{c.marqueeText}</span>
+                      <span className="px-4">{c.marqueeText}</span>
+                    </div>
+                  </div>
+                  {c.mediaType === 'image' && c.mediaUrl && (
+                    <img src={c.mediaUrl} alt={c.title} className="w-full h-36 object-cover bg-gray-100" />
+                  )}
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#FAF0F5] text-[#70375E]">
+                          {c.season.replace('_', ' ')}
+                        </span>
+                        <span
+                          className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                            c.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'
+                          }`}
+                        >
+                          {c.isActive ? 'ATIVA NA LOJA' : 'INATIVA'}
+                        </span>
+                      </div>
+                      <h4 className="font-black text-gray-900 text-sm">{c.title}</h4>
+                      <p className="text-xs text-gray-600 line-clamp-2 mt-1">{c.marqueeText}</p>
+                    </div>
+                    <div className="pt-2 border-t border-gray-100 flex items-center justify-between text-xs">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateCampaign({ ...c, isActive: !c.isActive })}
+                        className="font-bold text-[#70375E] hover:underline flex items-center gap-1"
+                      >
+                        {c.isActive ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        <span>{c.isActive ? 'Desativar' : 'Ativar Agora'}</span>
+                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCampaignEditing(c);
+                            setIsCampaignModalOpen(true);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-xs flex items-center gap-1"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Editar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`Deseja apagar a campanha "${c.title}"?`)) {
+                              onDeleteCampaign(c.id);
+                              showNotification('Campanha removida com sucesso.');
+                            }
+                          }}
+                          className="p-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700"
+                          title="Eliminar campanha"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* TAB 4: VÍDEOS DE DEMONSTRAÇÃO & APRESENTAÇÃO */}
         {activeTab === 'videos' && (
           <div className="space-y-4">
@@ -1796,11 +1977,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
         )}
 
-        {/* TAB: GESTÃO DE ADMINISTRADORES */}
-        {activeTab === 'admins' && (
-          <div className="space-y-5 max-w-4xl">
+        {/* TAB: GESTÃO DE GESTORES, AUDITORIA & EXCEL (MASTER ADMIN) */}
+        {activeTab === 'admins' && resolvedIsMaster && (
+          <div className="space-y-5 max-w-5xl">
             <AdminUsersManager
               showNotification={showNotification}
+              orders={orders}
+              products={products}
+              isMasterAdmin={resolvedIsMaster}
               onLogout={onLogout}
             />
           </div>
@@ -1809,56 +1993,32 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         {/* TAB: ADMINISTRADOR & SEGURANÇA */}
         {activeTab === 'settings' && (
           <div className="space-y-5 max-w-3xl">
-            {/* Box: Link Único de Acesso Direto */}
+            {/* Box: Acesso Secreto por 10 Cliques na Logo */}
             <div className="bg-gradient-to-br from-[#70375E] to-[#401633] text-white rounded-3xl p-6 shadow-md space-y-4">
               <div className="flex items-start justify-between gap-4">
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
-                    <Link2 className="w-6 h-6 text-[#ECA172]" />
+                    <ShieldCheck className="w-6 h-6 text-[#ECA172]" />
                   </div>
                   <div>
                     <span className="text-[10px] font-black uppercase tracking-widest text-[#ECA172] bg-white/10 px-2.5 py-0.5 rounded-full">
-                      Acesso Exclusivo da Gerência
+                      Acesso Protegido da Gerência
                     </span>
                     <h3 className="text-lg font-black text-white mt-1">
-                      Link Único de Acesso Direto
+                      10 Cliques na Logo + 3 Camadas + Google Authenticator
                     </h3>
                   </div>
                 </div>
               </div>
 
               <p className="text-xs text-white/90 leading-relaxed">
-                Este link único permite que você aceda diretamente ao Painel de Administração a partir de qualquer telemóvel ou computador, sem necessidade de digitar códigos.
-                <strong className="block text-white mt-1">
-                  Guarde este link nos seus favoritos ou bloco de notas privado. O painel permanece 100% invisível para os clientes normais.
-                </strong>
+                Os antigos e-mails e links diretos foram totalmente removidos por segurança. Para abrir o ecrã de autenticação da administração, clique <strong>10 vezes consecutivas</strong> no logótipo oficial da loja.
               </p>
 
-              {/* URL Display & Copy */}
-              <div className="bg-black/30 border border-white/15 rounded-2xl p-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-                <div className="font-mono text-xs text-[#ECA172] break-all px-2 select-all">
-                  {typeof window !== 'undefined'
-                    ? `${window.location.origin}${window.location.pathname}?adminToken=${ADMIN_DIRECT_SECRET_TOKEN}`
-                    : `?adminToken=${ADMIN_DIRECT_SECRET_TOKEN}`}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const fullUrl = `${window.location.origin}${window.location.pathname}?adminToken=${ADMIN_DIRECT_SECRET_TOKEN}`;
-                    navigator.clipboard.writeText(fullUrl);
-                    showNotification('Link Único copiado com sucesso para a área de transferência!');
-                  }}
-                  className="px-4 py-2 rounded-xl bg-[#E27B88] hover:bg-[#d86f7c] text-white text-xs font-black transition flex items-center justify-center gap-1.5 shrink-0 shadow-xs active:scale-95"
-                  title="Copiar link secreto"
-                >
-                  <Copy className="w-4 h-4" />
-                  <span>Copiar Link Único</span>
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2 pt-1 text-[11px] text-white/70">
-                <Key className="w-3.5 h-3.5 text-[#ECA172]" />
-                <span>Token Secreto: <strong className="font-mono text-white">{ADMIN_DIRECT_SECRET_TOKEN}</strong></span>
+              <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-white/85">
+                <span className="px-2.5 py-1 rounded-full bg-white/10 font-bold">✓ Sem e-mail</span>
+                <span className="px-2.5 py-1 rounded-full bg-white/10 font-bold">✓ 3 senhas validadas no servidor</span>
+                <span className="px-2.5 py-1 rounded-full bg-white/10 font-bold">✓ 4ª camada Google Authenticator abaixo</span>
               </div>
             </div>
 
@@ -1931,9 +2091,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </div>
             </div>
 
-            {/* Box: Gestão Completa de Administradores */}
+            {/* Box: Autonomia Offline-First, Sincronização & Backups */}
+            <OfflineSyncPanel showNotification={showNotification} />
+
+            {/* Box: Gestão Completa de Gestores e 4ª Camada */}
             <AdminUsersManager
               showNotification={showNotification}
+              orders={orders}
+              products={products}
+              isMasterAdmin={resolvedIsMaster}
               onLogout={onLogout}
             />
           </div>
@@ -1997,6 +2163,27 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             } else {
               onAddBanner(saved);
               showNotification(`Nova publicidade criada com sucesso!`);
+            }
+          }}
+        />
+      )}
+
+      {/* MODAL: Formulário de Campanha */}
+      {isCampaignModalOpen && (
+        <CampaignFormModal
+          isOpen={isCampaignModalOpen}
+          onClose={() => {
+            setIsCampaignModalOpen(false);
+            setCampaignEditing(null);
+          }}
+          campaignToEdit={campaignEditing}
+          onSave={(saved) => {
+            if (campaignEditing) {
+              onUpdateCampaign(saved);
+              showNotification(`Campanha "${saved.title}" atualizada com sucesso!`);
+            } else {
+              onAddCampaign(saved);
+              showNotification(`Nova campanha "${saved.title}" publicada com sucesso!`);
             }
           }}
         />

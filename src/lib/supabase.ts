@@ -1,10 +1,11 @@
 import { Order, OrderStatus } from '../types';
-import { SAMPLE_LUANDA_ORDERS } from '../data/sampleOrders';
 import { sendOrderSystemNotification } from '../utils/soundNotification';
 import { saveCustomerProfile } from '../utils/customerHistory';
+import { getAdminAuthHeaders } from '../hooks/useAdminAuth';
+import { localDb, saveOrderToLocalDb } from './localDb';
+import { enqueueSyncOperation } from './syncEngine';
 
-const STORAGE_KEY_ORDERS = 'semsaida_orders_v1';
-const STORAGE_KEY_SEQ = 'semsaida_order_seq_v1';
+const STORAGE_KEY_ORDERS = 'semsaida_orders_client_v2';
 export const EVENT_ORDERS_UPDATED = 'semsaida:orders_updated';
 
 function notifyOrdersUpdated() {
@@ -13,152 +14,270 @@ function notifyOrdersUpdated() {
   }
 }
 
-export interface SupabaseConfig {
-  url: string;
-  anonKey: string;
-  isConfigured: boolean;
+export interface ServerDbStatus {
+  engine: string;
+  connected: boolean;
+  catalogVersion: number;
+  totalProducts: number;
+  totalOrders: number;
 }
 
-export function getSupabaseConfig(): SupabaseConfig {
-  const url = import.meta.env.VITE_SUPABASE_URL || '';
-  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
-  return {
-    url,
-    anonKey,
-    isConfigured: Boolean(url && anonKey && url.startsWith('http')),
-  };
-}
-
-// Gera o número sequencial do pedido no formato oficial #LS-XXXXXX
-export function generateNextOrderNumber(): string {
+export async function fetchServerDbStatus(): Promise<ServerDbStatus | null> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_SEQ);
-    let seq = raw ? parseInt(raw, 10) : 123;
-    if (isNaN(seq) || seq < 1) seq = 123;
-    seq += 1;
-    localStorage.setItem(STORAGE_KEY_SEQ, seq.toString());
-    const padded = String(seq).padStart(6, '0');
-    return `#LS-${padded}`;
+    const res = await fetch('/api/store-status');
+    if (!res.ok) return null;
+    return await res.json();
   } catch {
-    const random = Math.floor(100000 + Math.random() * 900000);
-    return `#LS-${random}`;
+    return null;
   }
 }
 
-// Salva o pedido localmente (histórico do dispositivo)
+// Local device order history (persisted in both localStorage mirror & IndexedDB)
 export function saveOrderLocally(order: Order): void {
   try {
     saveCustomerProfile(order.customer);
     const existing = getLocalOrders();
     const filtered = existing.filter((o) => o.id !== order.id);
-    const updated = [order, ...filtered];
+    const updated = [order, ...filtered].slice(0, 200);
     localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(updated));
+    void saveOrderToLocalDb(order);
     notifyOrdersUpdated();
-  } catch (error) {
-    console.warn('Erro ao salvar pedido localmente:', error);
+  } catch {
+    // ignore storage errors
   }
 }
 
-// Recupera os pedidos salvos no dispositivo (com fallback inicial para pedidos reais de Luanda)
 export function getLocalOrders(): Order[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_ORDERS);
-    if (!raw) {
-      // Inicializa com dados de Luanda para relatórios e guias estarem prontos de fábrica
-      localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(SAMPLE_LUANDA_ORDERS));
-      return SAMPLE_LUANDA_ORDERS;
-    }
+    if (!raw) return [];
     const parsed = JSON.parse(raw) as Order[];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return SAMPLE_LUANDA_ORDERS;
+    return [];
   }
 }
 
-// Apaga um pedido do registo local
-export function deleteLocalOrder(orderId: string): void {
-  try {
-    const orders = getLocalOrders();
-    const updated = orders.filter((o) => o.id !== orderId);
-    localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(updated));
-    notifyOrdersUpdated();
-  } catch (error) {
-    console.warn('Erro ao remover pedido:', error);
-  }
+// Generates a temporary local preview number only if server is unreachable offline
+export function generateNextOrderNumber(): string {
+  const random = Math.floor(100000 + Math.random() * 900000);
+  return `#LS-${random}`;
 }
 
-// Restaura os pedidos de demonstração de Luanda
-export function resetDemoOrders(): void {
-  try {
-    localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(SAMPLE_LUANDA_ORDERS));
-    notifyOrdersUpdated();
-  } catch (error) {
-    console.warn('Erro ao restaurar pedidos demo:', error);
-  }
-}
-
-// Atualiza o estado de um pedido local (ex: PENDENTE, EM_PREPARACAO, etc.)
-export function updateLocalOrderStatus(orderId: string, status: OrderStatus): void {
-  try {
-    const orders = getLocalOrders();
-    const updated = orders.map((o) => (o.id === orderId ? { ...o, status } : o));
-    localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(updated));
-    notifyOrdersUpdated();
-  } catch (error) {
-    console.warn('Erro ao atualizar status do pedido:', error);
-  }
-}
-
-// Registra o pedido no Supabase (com fallback e resiliência offline)
-export async function registerOrder(order: Order): Promise<{ success: boolean; id: string; error?: string }> {
-  // Salva de imediato no armazenamento local robusto para não perder nenhum dado
-  saveOrderLocally(order);
-
-  // Toca campainha da caixa registradora e dispara notificação push se permitido
+// Customer submits order to backend server (Invoice & Receipt are NOT issued until Admin approves!)
+// If offline or server fails, order is saved to IndexedDB AND queued with an idempotency key for safe sync.
+export async function registerOrder(
+  order: Order
+): Promise<{ success: boolean; id: string; order?: Order; error?: string; offlineQueued?: boolean }> {
   try {
     sendOrderSystemNotification(order);
-  } catch (soundErr) {
-    console.warn('Erro ao tocar notificação sonora:', soundErr);
+  } catch {
+    // ignore sound errors
   }
 
-  const config = getSupabaseConfig();
+  // Always enforce unapproved state on client creation
+  const safeOrder: Order = {
+    ...order,
+    approved: false,
+    invoiceNumber: undefined,
+    receiptNumber: undefined,
+  };
 
-  // Se o Supabase estiver configurado no .env, envia para a tabela 'orders'
-  if (config.isConfigured) {
-    try {
-      const response = await fetch(`${config.url}/rest/v1/orders`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: config.anonKey,
-          Authorization: `Bearer ${config.anonKey}`,
-          Prefer: 'return=representation',
-        },
-        body: JSON.stringify({
-          id: order.id,
-          order_number: order.orderNumber,
-          customer_name: order.customer.name,
-          customer_phone: order.customer.phone,
-          delivery_zone: order.customer.zoneName,
-          address: order.customer.address,
-          reference_point: order.customer.reference,
-          notes: order.customer.notes || '',
-          subtotal: order.subtotal,
-          delivery_fee: order.deliveryFee,
-          total: order.total,
-          status: order.status,
-          items: order.items,
-          created_at: order.createdAt,
-        }),
-      });
+  try {
+    const res = await fetch('/api/orders', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Idempotency-Key': safeOrder.id,
+      },
+      body: JSON.stringify({ ...safeOrder, idempotencyKey: safeOrder.id }),
+    });
 
-      if (!response.ok) {
-        console.warn('Resposta Supabase não-200:', response.statusText);
-      }
-    } catch (apiError) {
-      console.warn('Conexão Supabase temporariamente indisponível (salvo localmente com sucesso):', apiError);
+    if (res.ok) {
+      const data = await res.json();
+      const serverOrder: Order = data.order;
+      saveOrderLocally(serverOrder);
+      return { success: true, id: serverOrder.id, order: serverOrder, offlineQueued: false };
     }
+  } catch {
+    // Fall through to resilient offline queue below
   }
 
-  return { success: true, id: order.id };
+  // Offline-first fallback: save locally AND enqueue for idempotent sync when connection returns
+  saveOrderLocally(safeOrder);
+  await enqueueSyncOperation({
+    entity: 'order',
+    action: 'UPSERT',
+    entityId: safeOrder.id,
+    payload: safeOrder,
+    idempotencyKey: `order:UPSERT:${safeOrder.id}`,
+  });
+
+  return { success: true, id: safeOrder.id, order: safeOrder, offlineQueued: true };
+}
+
+export async function trackOrderPublic(orderNumber: string): Promise<Partial<Order> | null> {
+  try {
+    const res = await fetch(`/api/orders/track/${encodeURIComponent(orderNumber)}`);
+    if (res.ok) {
+      const data = await res.json();
+      return data.order || null;
+    }
+  } catch {
+    // fallback to local device lookup
+  }
+
+  const localMatch = getLocalOrders().find(
+    (o) => o.orderNumber.toUpperCase() === orderNumber.trim().toUpperCase()
+  );
+  return localMatch || null;
+}
+
+/* =====================================================================
+   Admin-Protected Server Order Management & Approval-Gated Invoicing
+   ===================================================================== */
+
+export async function fetchAdminOrders(): Promise<Order[]> {
+  try {
+    const res = await fetch('/api/admin/orders', {
+      headers: getAdminAuthHeaders(),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const serverOrders: Order[] = Array.isArray(data.orders) ? data.orders : [];
+      // Mirror server orders locally so admin can consult reports offline
+      try {
+        localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(serverOrders.slice(0, 200)));
+        if (serverOrders.length > 0) {
+          void localDb.orders.bulkPut(serverOrders);
+        }
+      } catch {
+        // ignore cache errors
+      }
+      return serverOrders;
+    }
+  } catch {
+    // offline fallback below
+  }
+  return getLocalOrders();
+}
+
+export async function approveOrderServer(
+  orderId: string
+): Promise<{ success: boolean; order?: Order; message?: string }> {
+  // Security rule: offline operations must NEVER be treated as confirmed payments or issued invoices.
+  try {
+    const res = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/approve`, {
+      method: 'POST',
+      headers: getAdminAuthHeaders(),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      return { success: false, message: data.error || 'Erro ao aprovar venda.' };
+    }
+    if (data.order) {
+      saveOrderLocally(data.order);
+    }
+    notifyOrdersUpdated();
+    return { success: true, order: data.order, message: data.message };
+  } catch {
+    return {
+      success: false,
+      message:
+        'Aprovação de pagamento e emissão de fatura/recibo exigem ligação ao servidor para garantir integridade fiscal.',
+    };
+  }
+}
+
+export async function updateOrderStatusServer(
+  orderId: string,
+  status: OrderStatus
+): Promise<{ success: boolean; order?: Order; offlineQueued?: boolean }> {
+  // Optimistic local update
+  updateLocalOrderStatus(orderId, status);
+
+  try {
+    const res = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/status`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAdminAuthHeaders(),
+      },
+      body: JSON.stringify({ status }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.order) saveOrderLocally(data.order);
+      notifyOrdersUpdated();
+      return { success: true, order: data.order, offlineQueued: false };
+    }
+  } catch {
+    // fall through to sync queue
+  }
+
+  await enqueueSyncOperation({
+    entity: 'order',
+    action: 'UPDATE_STATUS',
+    entityId: orderId,
+    payload: { status },
+  });
+  return { success: true, offlineQueued: true };
+}
+
+export async function deleteOrderServer(orderId: string): Promise<boolean> {
+  deleteLocalOrder(orderId);
+  try {
+    const res = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
+      method: 'DELETE',
+      headers: getAdminAuthHeaders(),
+    });
+    if (res.ok) {
+      notifyOrdersUpdated();
+      return true;
+    }
+  } catch {
+    // fall through to queue
+  }
+
+  await enqueueSyncOperation({
+    entity: 'order',
+    action: 'DELETE',
+    entityId: orderId,
+    payload: { id: orderId },
+  });
+  return true;
+}
+
+// Local helpers kept safe so existing imports don't break
+export function deleteLocalOrder(orderId: string): void {
+  try {
+    const updated = getLocalOrders().filter((o) => o.id !== orderId);
+    localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(updated));
+    void localDb.orders.delete(orderId);
+    notifyOrdersUpdated();
+  } catch {
+    // ignore
+  }
+}
+
+export function updateLocalOrderStatus(orderId: string, status: OrderStatus): void {
+  try {
+    const updated = getLocalOrders().map((o) => (o.id === orderId ? { ...o, status } : o));
+    localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(updated));
+    const target = updated.find((o) => o.id === orderId);
+    if (target) void localDb.orders.put(target);
+    notifyOrdersUpdated();
+  } catch {
+    // ignore
+  }
+}
+
+export function resetDemoOrders(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEY_ORDERS);
+    void localDb.orders.clear();
+    notifyOrdersUpdated();
+  } catch {
+    // ignore
+  }
 }

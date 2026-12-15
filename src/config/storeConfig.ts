@@ -10,7 +10,6 @@ export const STORE_CONFIG: StoreConfig = {
   addressReference: 'Em frente ao Hotel Fleuma',
   addressBranch: 'Rua Cônego Manuel das Neves, Bairro São Paulo, Luanda, Angola',
   phonePrimary: '+244947876304',
-  phoneSecondary: '+244947495751',
   tiktok: '@alikhatoun13',
   tiktokUrl: 'https://www.tiktok.com/@alikhatoun13',
   instagram: '@ali.semsaida',
@@ -30,7 +29,7 @@ export const STORE_CONFIG: StoreConfig = {
       bankName: 'Banco BFA',
       iban: 'AO06.0006.0000.5840.1234.1018.9',
       accountHolder: 'Azenide - Comércio e Serviços (SU), LDA',
-      mcxPhone: '947 495 751',
+      mcxPhone: '947 876 304',
     },
   ],
 };

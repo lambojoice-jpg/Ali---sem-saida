@@ -1,6 +1,5 @@
 import React from 'react';
 import { ShieldCheck, Plus, Megaphone, Video, LogOut, LayoutDashboard, Truck } from 'lucide-react';
-import { PRIMARY_ADMIN_EMAIL } from '../../config/adminConfig';
 
 interface AdminBarProps {
   onOpenDashboard: () => void;
@@ -35,7 +34,7 @@ export const AdminBar: React.FC<AdminBarProps> = ({
             <ShieldCheck className="w-4 h-4 text-[#ECA172]" />
             <span className="hidden sm:inline text-white/90">Sessão de Administrador:</span>
             <span className="text-[#ECA172] font-mono text-[11px] sm:text-xs">
-              {PRIMARY_ADMIN_EMAIL}
+              Gerência Sem Saída (3+ Camadas)
             </span>
           </div>
         </div>

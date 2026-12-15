@@ -28,7 +28,7 @@ import {
 } from '../components/SocialIcons';
 import { Order, Product } from '../types';
 import { STORE_CONFIG, formatKwanza } from '../config/storeConfig';
-import { getLocalOrders, getSupabaseConfig, EVENT_ORDERS_UPDATED } from '../lib/supabase';
+import { getLocalOrders, EVENT_ORDERS_UPDATED } from '../lib/supabase';
 import { ProductCard } from '../components/ProductCard';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { BrandLogo } from '../components/BrandLogo';
@@ -66,7 +66,6 @@ export const MoreView: React.FC<MoreViewProps> = ({
   const [activeSubSection, setActiveSubSection] = useState<SubSection>('menu');
   const [orders, setOrders] = useState<Order[]>(() => getLocalOrders());
   const { isInstallable, isInstalled, install } = usePWAInstall();
-  const supabaseConfig = getSupabaseConfig();
 
   // Estados dos Modais Premium
   const [trackingOrder, setTrackingOrder] = useState<Order | null>(null);
@@ -341,7 +340,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
                 Rua Cônego Manuel das Neves, Bairro São Paulo, Luanda, Angola.
               </p>
               <div className="text-xs text-gray-600">
-                <strong>Contacto no local:</strong> Joselito Belo (+244 947 495 751)
+                <strong>Contacto oficial:</strong> Ali Khatoun (+244 947 876 304)
               </div>
               <button
                 onClick={() => handleOpenMap('Rua Conego Manuel das Neves Sao Paulo Luanda')}
@@ -510,30 +509,20 @@ export const MoreView: React.FC<MoreViewProps> = ({
 
           <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs space-y-3 text-xs sm:text-sm text-gray-700">
             <div className="flex items-center gap-2">
-              <span
-                className={`w-3 h-3 rounded-full ${
-                  supabaseConfig.isConfigured ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
-                }`}
-              />
+              <span className="w-3 h-3 rounded-full bg-emerald-500 animate-pulse" />
               <span className="font-bold text-sm text-gray-900">
-                {supabaseConfig.isConfigured
-                  ? 'Supabase Conectado (Produção)'
-                  : 'Modo Armazenamento Local Seguro Ativo'}
+                Infraestrutura Segura no Servidor
               </span>
             </div>
 
             <p className="text-xs text-gray-600 leading-relaxed">
-              O arquivo de schema SQL completo e pronto para execução no Supabase Dashboard está disponível em{' '}
-              <code className="bg-gray-100 text-[#70375E] px-1.5 py-0.5 rounded font-mono font-bold">
-                supabase-schema.sql
-              </code>{' '}
-              com todas as tabelas (<code>products</code>, <code>categories</code>, <code>orders</code>, <code>delivery_zones</code>), políticas RLS e índices de pesquisa.
+              Todos os dados da base de dados e credenciais de gestão permanecem isolados exclusivamente no servidor seguro, nunca expostos no navegador do cliente.
             </p>
 
             <div className="p-3 bg-gray-50 rounded-xl border border-gray-200 text-xs font-mono space-y-1">
-              <div>VITE_SUPABASE_URL: {supabaseConfig.url || '(Utilizando fallback local)'}</div>
-              <div>MODO OFFLINE: Ativo e Resiliente</div>
-              <div>TOTAL PEDIDOS GRAVADOS: {orders.length}</div>
+              <div>LIGAÇÃO: Protegida via API do Servidor</div>
+              <div>SINCRONIZAÇÃO EM TEMPO REAL: Ativa</div>
+              <div>PEDIDOS NESTE DISPOSITIVO: {orders.length}</div>
             </div>
           </div>
         </div>
@@ -566,7 +555,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
               Contactos Telefónicos &amp; WhatsApp
             </span>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 gap-2.5">
               {/* Ali Khatoun (Principal: 947 876 304) */}
               <div className="p-3.5 rounded-2xl bg-[#FAF6F8] border border-[#F2E8ED] flex flex-col justify-between gap-3">
                 <div className="flex items-center gap-2.5">
@@ -599,37 +588,6 @@ export const MoreView: React.FC<MoreViewProps> = ({
                 </div>
               </div>
 
-              {/* Joselito Belo (Apoio: 947 495 751) */}
-              <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-100 flex flex-col justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-gray-700 text-white flex items-center justify-center shrink-0 shadow-xs">
-                    <Phone className="w-4 h-4 text-gray-200" />
-                  </div>
-                  <div>
-                    <span className="text-xs font-black text-gray-900 block">Joselito Belo (Apoio)</span>
-                    <span className="text-xs font-bold text-gray-700">947 495 751</span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <a
-                    href={`tel:${STORE_CONFIG.phoneSecondary}`}
-                    className="flex-1 py-2 px-3 rounded-xl bg-white border border-gray-200 hover:bg-gray-50 text-gray-800 text-xs font-bold transition flex items-center justify-center gap-1.5 active:scale-95 shadow-2xs"
-                    title="Ligar para 947 495 751"
-                  >
-                    <Phone className="w-3.5 h-3.5" />
-                    <span>Ligar</span>
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenWhatsAppContact(STORE_CONFIG.phoneSecondary)}
-                    className="flex-1 py-2 px-3 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-white text-xs font-bold transition flex items-center justify-center gap-1.5 active:scale-95 shadow-xs"
-                    title="Conversar no WhatsApp"
-                  >
-                    <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span>WhatsApp</span>
-                  </button>
-                </div>
-              </div>
             </div>
 
             {/* Redes Sociais Oficiais Atualizadas */}

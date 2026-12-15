@@ -760,21 +760,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
               <div className="flex items-center gap-2 pt-2 border-t border-gray-100">
                 <a
-                  href={`tel:${STORE_CONFIG.phoneSecondary}`}
+                  href={`tel:${STORE_CONFIG.phonePrimary}`}
                   data-magnetic="true"
                   className="px-3 py-1.5 rounded-lg bg-gray-50 hover:bg-gray-100 text-gray-800 border border-gray-200 font-bold inline-flex items-center gap-1.5 text-[11px] transition active:scale-95"
-                  title="Ligar para 947 495 751"
+                  title="Ligar para 947 876 304"
                 >
                   <Phone className="w-3.5 h-3.5 text-gray-600" />
-                  <span>947 495 751</span>
+                  <span>947 876 304</span>
                 </a>
                 <a
-                  href={`https://wa.me/${STORE_CONFIG.phoneSecondary.replace(/[^0-9]/g, '')}`}
+                  href={`https://wa.me/${STORE_CONFIG.phonePrimary.replace(/[^0-9]/g, '')}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   data-magnetic="true"
                   className="px-3 py-1.5 rounded-lg bg-[#25D366]/15 hover:bg-[#25D366]/25 text-[#075E54] font-bold inline-flex items-center gap-1.5 text-[11px] transition active:scale-95 border border-[#25D366]/20"
-                  title="WhatsApp Joselito Belo"
+                  title="WhatsApp Sem Saída"
                 >
                   <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
                   <span>WhatsApp</span>

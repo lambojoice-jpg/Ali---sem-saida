@@ -371,8 +371,7 @@ export function generateLocalProductAdvice(
         `\n\nGarantia e Conferência na Entrega:\n` +
         `O(A) Senhor(a) dispõe do direito de examinar o artigo no ato da receção pelo estafeta em Luanda antes de proceder à liquidação do montante apurado.\n\n` +
         `Para encomendas imediatas ou esclarecimentos complementares, poderá contactar a Direção Comercial:\n` +
-        `- Sr. Ali Khatoun: +244 947 876 304\n` +
-        `- Sr. Joselito Belo: +244 947 495 751\n\n` +
+        `- Sr. Ali Khatoun: +244 947 876 304\n\n` +
         `Apresento a Vossa Senhoria os meus mais distintos protestos de estima.`,
       relatedTips: [
         'Como funciona a entrega deste artigo?',
@@ -412,7 +411,7 @@ export function generateLocalProductAdvice(
         'Cumpre-me fornecer-lhe todos os esclarecimentos protocolares relativos ao funcionamento da empresa Sem Saída em Luanda:\n\n' +
         '1. Estabelecimentos Comerciais Físicos:\n' +
         '- Unidade Morro Bento: defronte ao Hotel Fleuma, Luanda (+244 947 876 304).\n' +
-        '- Sede Bairro São Paulo: Rua Cônego Manuel das Neves, Luanda (+244 947 495 751).\n' +
+        '- Sede Bairro São Paulo: Rua Cônego Manuel das Neves, Luanda (+244 947 876 304).\n' +
         '- Horário de Expediente: Segunda a Sábado, das 08h00 às 17h30.\n\n' +
         '2. Logística de Expedição e Entrega:\n' +
         'Dispomos de estafetas motorizados credenciados para entregas ao domicílio em toda a província de Luanda (Morro Bento, Maianga, Talatona, Kilamba, Benfica, Viana, Cazenga, etc.), conferindo-se ao cliente a faculdade de inspecionar a encomenda antes da respetiva liquidação.\n\n' +
@@ -434,7 +433,7 @@ export function generateLocalProductAdvice(
     answer:
       'Estimado(a) Cliente,\n\n' +
       'Acuso com especial deferência a receção da sua consulta. Na qualidade de assessor de atendimento institucional da Sem Saída Luanda, encontro-me à sua distinta disposição para orientar Vossa Senhoria acerca do nosso catálogo de artigos, processos de encomenda, rotas de expedição e opções de pagamento.\n\n' +
-      'Poderá navegar pelo nosso portal digital para aceder aos artigos em catálogo com fotografias e preços oficiais em Kwanzas, ou comunicar diretamente com a nossa Direção Comercial através dos números +244 947 876 304 (Sr. Ali Khatoun) ou +244 947 495 751 (Sr. Joselito Belo).\n\n' +
+      'Poderá navegar pelo nosso portal digital para aceder aos artigos em catálogo com fotografias e preços oficiais em Kwanzas, ou comunicar diretamente com a nossa Direção Comercial através do número +244 947 876 304 (Sr. Ali Khatoun).\n\n' +
       'Com os meus melhores cumprimentos, subscrevo-me com estima.',
     relatedTips: [
       'Onde ficam as lojas físicas?',

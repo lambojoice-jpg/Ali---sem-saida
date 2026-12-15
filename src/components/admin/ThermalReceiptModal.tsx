@@ -184,20 +184,47 @@ Notas: ${order.customer.notes || 'Sem observações'}`;
               </div>
               <div className="text-[10px]">NIF: {STORE_CONFIG.nif}</div>
               <div className="text-[10px]">Morro Bento • São Paulo | Luanda</div>
-              <div className="text-[10px]">Tel: {STORE_CONFIG.phonePrimary} / {STORE_CONFIG.phoneSecondary}</div>
+              <div className="text-[10px]">Tel: {STORE_CONFIG.phonePrimary}</div>
             </div>
 
-            {/* TÍTULO DA GUIA */}
+            {/* TÍTULO DA GUIA / FATURA */}
             <div className="py-2.5 text-center border-b border-black">
-              <div className="font-black text-sm uppercase">
-                {format === 'a4' ? 'RECIBO PROFORMA / GUIA DE ENTREGA' : 'GUIA DO ENTREGADOR (ESTAFETA)'}
-              </div>
-              <div className="text-[11px] font-bold mt-0.5">
-                ENCOMENDA: {order.orderNumber}
-              </div>
-              <div className="text-[9.5px] text-gray-700">
-                Emitido em: {formattedDate}
-              </div>
+              {order.approved ? (
+                <>
+                  <div className="font-black text-sm uppercase">
+                    {format === 'a4' ? 'FATURA / RECIBO OFICIAL' : 'FATURA-RECIBO OFICIAL'}
+                  </div>
+                  <div className="text-[11px] font-bold mt-0.5">
+                    FATURA: {order.invoiceNumber}
+                  </div>
+                  <div className="text-[11px] font-bold">
+                    RECIBO: {order.receiptNumber}
+                  </div>
+                  <div className="text-[9.5px] text-gray-700">
+                    ENCOMENDA: {order.orderNumber}
+                  </div>
+                  <div className="text-[9.5px] text-gray-700">
+                    Aprovado em: {order.approvedAt ? new Date(order.approvedAt).toLocaleString('pt-AO') : formattedDate}
+                  </div>
+                  {order.verificationHash && (
+                    <div className="text-[9px] text-gray-600 mt-0.5">
+                      Cód. Verificação: {order.verificationHash}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="font-black text-xs uppercase text-amber-800">
+                    PEDIDO PENDENTE DE APROVAÇÃO
+                  </div>
+                  <div className="text-[11px] font-bold mt-0.5">
+                    ENCOMENDA: {order.orderNumber}
+                  </div>
+                  <div className="text-[9px] text-gray-700 mt-1 border border-dashed border-gray-500 p-1">
+                    A Fatura e o Recibo de Pagamento só serão emitidos após aprovação da venda pelo Administrador.
+                  </div>
+                </>
+              )}
             </div>
 
             {/* DADOS DO CLIENTE E ENTREGA */}

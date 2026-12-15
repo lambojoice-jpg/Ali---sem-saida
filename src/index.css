@@ -144,6 +144,28 @@ body {
   animation: loaderProgress 1.4s infinite ease-in-out;
 }
 
+/* Campaign Animated Marquee (slides smoothly from one side to the other) */
+@keyframes semsaidaMarquee {
+  0% {
+    transform: translate3d(0%, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-semsaida-marquee {
+  display: inline-flex;
+  width: max-content;
+  white-space: nowrap;
+  will-change: transform;
+  animation: semsaidaMarquee 22s linear infinite;
+}
+
+.animate-semsaida-marquee:hover {
+  animation-play-state: paused;
+}
+
 /* 3D Real Card Perspective */
 .perspective-container {
   perspective: 1000px;

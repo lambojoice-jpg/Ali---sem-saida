@@ -1,4 +1,4 @@
-import { Order, Product } from '../types';
+import { Order, Product, AdminAuditEvent, JuniorManagerRecord } from '../types';
 import { STORE_CONFIG } from '../config/storeConfig';
 
 /**
@@ -263,3 +263,68 @@ export function exportTopSellingProductsCSV(orders: Order[], products: Product[]
   const filename = `SemSaida_Produtos_Mais_Vendidos_${now.toISOString().slice(0, 10)}.csv`;
   downloadFile(filename, lines.join('\r\n'));
 }
+
+/**
+ * Exporta o relatório de Gestores Juniores, estados e histórico de atividade (Auditoria) para Excel (.csv)
+ */
+export function exportAuditLogCSV(
+  auditLogs: AdminAuditEvent[],
+  managers: JuniorManagerRecord[]
+): void {
+  const now = new Date();
+  const dateFormatted = now.toLocaleDateString('pt-AO', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  const lines: string[] = [];
+  lines.push(`${escapeCSV('RELATÓRIO DE GESTORES E AUDITORIA DE ATIVIDADE')};${escapeCSV(STORE_CONFIG.brandName)}`);
+  lines.push(`${escapeCSV('Data de Extração')};${escapeCSV(dateFormatted)}`);
+  lines.push('');
+
+  lines.push(`${escapeCSV('--- GESTORES JUNIORES REGISTADOS ---')}`);
+  lines.push(
+    ['Nome do Gestor', 'Estado da Conta', 'Online Agora', 'Último Login', 'Atualizado Em', 'Criado Em']
+      .map(escapeCSV)
+      .join(';')
+  );
+  managers.forEach((m) => {
+    lines.push(
+      [
+        m.name,
+        m.active ? 'ATIVO' : 'DESATIVADO',
+        m.isOnline ? 'SIM' : 'NÃO',
+        m.lastLoginAt ? new Date(m.lastLoginAt).toLocaleString('pt-AO') : 'Nunca',
+        m.updatedAt ? new Date(m.updatedAt).toLocaleString('pt-AO') : '',
+        m.createdAt ? new Date(m.createdAt).toLocaleString('pt-AO') : '',
+      ]
+        .map(escapeCSV)
+        .join(';')
+    );
+  });
+
+  lines.push('');
+  lines.push(`${escapeCSV('--- HISTÓRICO DE ATIVIDADE E ACESSOS ---')}`);
+  lines.push(['Data/Hora', 'Utilizador', 'Perfil', 'Ação', 'Detalhes'].map(escapeCSV).join(';'));
+
+  auditLogs.forEach((log) => {
+    lines.push(
+      [
+        new Date(log.timestamp).toLocaleString('pt-AO'),
+        log.managerName,
+        log.role === 'MASTER_ADMIN' ? 'MASTER ADMIN' : 'GESTOR JÚNIOR',
+        log.action,
+        log.details || '',
+      ]
+        .map(escapeCSV)
+        .join(';')
+    );
+  });
+
+  const filename = `SemSaida_Auditoria_Gestores_${now.toISOString().slice(0, 10)}.csv`;
+  downloadFile(filename, lines.join('\r\n'));
+}
+

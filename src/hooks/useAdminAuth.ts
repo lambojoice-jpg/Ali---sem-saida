@@ -1,204 +1,249 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { AdminUser } from '../types';
-import {
-  PRIMARY_ADMIN_EMAIL,
-  AUTHORIZED_ADMIN_EMAILS,
-  ADMIN_DIRECT_SECRET_TOKEN,
-  isAuthorizedAdmin,
-  validateAdminLogin,
-  validateGoogleAdminLogin,
-  validateAdminDirectToken,
-} from '../config/adminConfig';
 
-const STORAGE_KEY_ADMIN = 'semsaida_admin_session_v3';
+/**
+ * Autenticação RBAC em 2 níveis:
+ * - Gestor Júnior: 3 camadas de senha
+ * - Master Admin: 3 camadas de senha + 4ª camada (Google Authenticator)
+ * O token Bearer é mantido EXCLUSIVAMENTE em memória React (nunca em localStorage).
+ */
+
+let memoryAdminToken: string | null = null;
+
+export function getAdminBearerToken(): string | null {
+  return memoryAdminToken;
+}
+
+export function getAdminAuthHeaders(): Record<string, string> {
+  if (!memoryAdminToken) return {};
+  return { Authorization: `Bearer ${memoryAdminToken}` };
+}
+
+export interface LoginStepResult {
+  success: boolean;
+  chooseRole?: boolean;
+  totpEnabled?: boolean;
+  managerName?: string;
+  challengeToken?: string;
+  message: string;
+}
+
+export interface InitialTotpSetupResult {
+  success: boolean;
+  qrDataUrl?: string;
+  secret?: string;
+  error?: string;
+}
 
 export function useAdminAuth() {
-  const [adminUser, setAdminUser] = useState<AdminUser | null>(() => {
-    if (typeof window === 'undefined') return null;
+  const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
+  const [totpEnabled, setTotpEnabled] = useState<boolean>(false);
+
+  useEffect(() => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY_ADMIN);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && isAuthorizedAdmin(parsed.email)) {
-          return parsed;
-        } else {
-          localStorage.removeItem(STORAGE_KEY_ADMIN);
-        }
-      }
-    } catch {
-      // Ignora erro de parse
-    }
-    return null;
-  });
-
-  const [hasDirectLinkAccess, setHasDirectLinkAccess] = useState(false);
-
-  const isAuthenticated = Boolean(adminUser && isAuthorizedAdmin(adminUser.email));
-
-  const saveAdminSession = (user: AdminUser) => {
-    setAdminUser(user);
-    try {
-      localStorage.setItem(STORAGE_KEY_ADMIN, JSON.stringify(user));
-    } catch (e) {
-      console.error('Erro ao guardar sessão de administrador:', e);
-    }
-  };
-
-  const login = useCallback((email: string, passOrPin?: string) => {
-    const validation = validateAdminLogin(email, passOrPin);
-    if (!validation.success) {
-      return { success: false, message: validation.message };
-    }
-
-    const cleanEmail = (email || '').trim().toLowerCase();
-    const effectiveEmail = isAuthorizedAdmin(cleanEmail) ? cleanEmail : PRIMARY_ADMIN_EMAIL;
-
-    const user: AdminUser = {
-      email: effectiveEmail,
-      name: validation.adminName || 'Joice Lambo (Administrador Chefe)',
-      role: 'ADMINISTRADOR_CHEFE',
-      loginAt: new Date().toISOString(),
-    };
-
-    saveAdminSession(user);
-
-    return {
-      success: true,
-      message: `Bem-vindo(a) de volta, ${user.name}!`,
-    };
-  }, []);
-
-  const loginWithGoogle = useCallback((email: string) => {
-    const validation = validateGoogleAdminLogin(email);
-    if (!validation.success) {
-      return { success: false, message: validation.message };
-    }
-
-    const cleanEmail = email.trim().toLowerCase();
-    const user: AdminUser = {
-      email: cleanEmail,
-      name: validation.adminName || 'Joice Lambo (Administrador Chefe)',
-      role: 'ADMINISTRADOR_CHEFE',
-      loginAt: new Date().toISOString(),
-    };
-
-    saveAdminSession(user);
-
-    return {
-      success: true,
-      message: `Acesso Concedido via Google! Bem-vindo(a), ${user.name}.`,
-    };
-  }, []);
-
-  const loginWithDirectToken = useCallback((token: string) => {
-    if (!validateAdminDirectToken(token)) {
-      return {
-        success: false,
-        message: 'Link Único Inválido ou Chave de Acesso Expirada.',
-      };
-    }
-
-    const user: AdminUser = {
-      email: PRIMARY_ADMIN_EMAIL,
-      name: 'Joice Lambo (Acesso Direto Seguro)',
-      role: 'ADMINISTRADOR_CHEFE',
-      loginAt: new Date().toISOString(),
-    };
-
-    saveAdminSession(user);
-
-    return {
-      success: true,
-      message: 'Acesso Seguro Ativado com Sucesso via Link Único do Administrador!',
-    };
-  }, []);
-
-  const logout = useCallback(() => {
-    setAdminUser(null);
-    setHasDirectLinkAccess(false);
-    try {
-      localStorage.removeItem(STORAGE_KEY_ADMIN);
-      // Remove parâmetros de admin da URL para segurança após logout
-      if (typeof window !== 'undefined' && window.history) {
-        const url = new URL(window.location.href);
-        url.searchParams.delete('admin');
-        url.searchParams.delete('adminToken');
-        url.searchParams.delete('token');
-        window.history.replaceState({}, '', url.toString());
-      }
+      localStorage.removeItem('semsaida_admin_session_v3');
+      localStorage.removeItem('semsaida_authorized_admins_v2');
     } catch {
       // ignore
     }
   }, []);
 
-  // Gera a URL única e segura de acesso direto
-  const generateDirectAccessLink = useCallback(() => {
-    if (typeof window === 'undefined') return `/?adminToken=${ADMIN_DIRECT_SECRET_TOKEN}`;
-    const base = window.location.origin + window.location.pathname;
-    return `${base}?adminToken=${ADMIN_DIRECT_SECRET_TOKEN}`;
-  }, []);
+  const loginThreeLayers = useCallback(
+    async (layer1: string, layer2: string, layer3: string): Promise<LoginStepResult> => {
+      try {
+        const res = await fetch('/api/admin/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ layer1, layer2, layer3 }),
+        });
+        const data = await res.json();
 
-  // Verificação automática de parâmetros na URL ao carregar o aplicativo
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    try {
-      const url = new URL(window.location.href);
-      const searchParams = url.searchParams;
-
-      // Verifica token direto (ex: ?adminToken=semsaida2026 ou ?admin=semsaida2026)
-      const token =
-        searchParams.get('adminToken') ||
-        searchParams.get('token') ||
-        searchParams.get('adminKey');
-
-      const adminParam = searchParams.get('admin');
-
-      if (token && validateAdminDirectToken(token)) {
-        loginWithDirectToken(token);
-        setHasDirectLinkAccess(true);
-      } else if (adminParam && validateAdminDirectToken(adminParam)) {
-        loginWithDirectToken(adminParam);
-        setHasDirectLinkAccess(true);
-      }
-    } catch {
-      // Ignore
-    }
-  }, [loginWithDirectToken]);
-
-  // Escuta mudanças de storage entre abas
-  useEffect(() => {
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY_ADMIN) {
-        try {
-          if (e.newValue) {
-            const parsed = JSON.parse(e.newValue);
-            if (parsed && isAuthorizedAdmin(parsed.email)) {
-              setAdminUser(parsed);
-              return;
-            }
-          }
-          setAdminUser(null);
-        } catch {
-          setAdminUser(null);
+        if (!res.ok || !data.success) {
+          return {
+            success: false,
+            message: data.error || 'Uma ou mais das 3 camadas de senha estão incorretas.',
+          };
         }
+
+        return {
+          success: true,
+          chooseRole: true,
+          challengeToken: data.challengeToken,
+          managerName: data.managerName,
+          totpEnabled: Boolean(data.totpEnabled),
+          message:
+            data.message ||
+            '3 camadas confirmadas! Escolha entrar como Gestor Júnior ou Master Admin.',
+        };
+      } catch {
+        return {
+          success: false,
+          message: 'Erro de ligação ao servidor de autenticação.',
+        };
       }
-    };
-    window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
+    },
+    []
+  );
+
+  const enterAsJunior = useCallback(async (challengeToken: string): Promise<LoginStepResult> => {
+    try {
+      const res = await fetch('/api/admin/auth/enter-junior', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeToken }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        return {
+          success: false,
+          message: data.error || 'Sessão expirada. Introduza novamente as 3 senhas.',
+        };
+      }
+      memoryAdminToken = data.token;
+      setAdminUser(data.admin);
+      setTotpEnabled(Boolean(data.admin?.totpEnabled));
+      return {
+        success: true,
+        message: data.message || 'Sessão iniciada como Gestor Júnior!',
+      };
+    } catch {
+      return {
+        success: false,
+        message: 'Erro de ligação ao servidor.',
+      };
+    }
   }, []);
+
+  const verifyTotpLayer = useCallback(
+    async (challengeToken: string, code: string): Promise<LoginStepResult> => {
+      try {
+        const res = await fetch('/api/admin/auth/verify-totp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ challengeToken, code }),
+        });
+        const data = await res.json();
+
+        if (!res.ok || !data.success) {
+          return {
+            success: false,
+            message: data.error || 'Código do Google Authenticator inválido ou expirado.',
+          };
+        }
+
+        memoryAdminToken = data.token;
+        setAdminUser(data.admin);
+        setTotpEnabled(true);
+
+        return {
+          success: true,
+          message: data.message || 'Bem-vindo(a), Master Admin!',
+        };
+      } catch {
+        return {
+          success: false,
+          message: 'Erro de ligação ao servidor ao validar código.',
+        };
+      }
+    },
+    []
+  );
+
+  const startInitialMasterTotpSetup = useCallback(
+    async (challengeToken: string): Promise<InitialTotpSetupResult> => {
+      try {
+        const res = await fetch('/api/admin/auth/setup-totp-initial', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ challengeToken }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          return { success: false, error: data.error || 'Não foi possível gerar o QR Code.' };
+        }
+        return { success: true, qrDataUrl: data.qrDataUrl, secret: data.secret };
+      } catch {
+        return { success: false, error: 'Erro de ligação ao servidor.' };
+      }
+    },
+    []
+  );
+
+  const confirmInitialMasterTotp = useCallback(
+    async (challengeToken: string, code: string): Promise<LoginStepResult> => {
+      try {
+        const res = await fetch('/api/admin/auth/confirm-totp-initial', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ challengeToken, code }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          return { success: false, message: data.error || 'Código inválido.' };
+        }
+        memoryAdminToken = data.token;
+        setAdminUser(data.admin);
+        setTotpEnabled(true);
+        return {
+          success: true,
+          message: data.message || 'Master Admin ativado com sucesso!',
+        };
+      } catch {
+        return { success: false, message: 'Erro de ligação ao servidor.' };
+      }
+    },
+    []
+  );
+
+  const logout = useCallback(async () => {
+    const token = memoryAdminToken;
+    memoryAdminToken = null;
+    setAdminUser(null);
+    setTotpEnabled(false);
+
+    if (token) {
+      try {
+        await fetch('/api/admin/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch {
+        // ignore network error on logout
+      }
+    }
+  }, []);
+
+  const refreshTotpStatus = useCallback(async () => {
+    if (!memoryAdminToken) return false;
+    try {
+      const res = await fetch('/api/admin/totp/status', {
+        headers: getAdminAuthHeaders(),
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      setTotpEnabled(Boolean(data.enabled));
+      return Boolean(data.enabled);
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const isAuthenticated = Boolean(adminUser && memoryAdminToken);
+  const isMasterAdmin = isAuthenticated && adminUser?.role === 'MASTER_ADMIN';
 
   return {
     isAuthenticated,
     isAdmin: isAuthenticated,
+    isMasterAdmin,
     adminUser,
-    hasDirectLinkAccess,
-    login,
-    loginWithGoogle,
-    loginWithDirectToken,
+    totpEnabled,
+    setTotpEnabled,
+    loginThreeLayers,
+    enterAsJunior,
+    verifyTotpLayer,
+    startInitialMasterTotpSetup,
+    confirmInitialMasterTotp,
     logout,
-    generateDirectAccessLink,
-    primaryAdminEmail: PRIMARY_ADMIN_EMAIL,
-    authorizedEmails: AUTHORIZED_ADMIN_EMAILS,
+    refreshTotpStatus,
   };
 }

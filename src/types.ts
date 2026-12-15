@@ -102,6 +102,12 @@ export interface Order {
   estimatedDeliveryMinutes?: number;
   createdAt: string;
   whatsappSentAt?: string;
+  approved?: boolean;
+  approvedAt?: string;
+  approvedBy?: string;
+  invoiceNumber?: string;
+  receiptNumber?: string;
+  verificationHash?: string;
 }
 
 export interface BankAccountDetails {
@@ -121,7 +127,7 @@ export interface StoreConfig {
   addressReference: string;
   addressBranch: string;
   phonePrimary: string;
-  phoneSecondary: string;
+  phoneSecondary?: string;
   tiktok: string;
   tiktokUrl: string;
   instagram: string;
@@ -161,9 +167,55 @@ export interface PromoVideo {
   createdAt: string;
 }
 
+export type CampaignSeason =
+  | 'PROMOCAO'
+  | 'NATAL'
+  | 'BLACK_FRIDAY'
+  | 'ANO_NOVO'
+  | 'CAMPANHA'
+  | 'ANUNCIO';
+
+export interface Campaign {
+  id: string;
+  title: string;
+  marqueeText: string;
+  season: CampaignSeason;
+  mediaType: 'image' | 'video' | 'none';
+  mediaUrl?: string;
+  linkUrl?: string;
+  bgColor?: string;
+  textColor?: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type AdminRole = 'MASTER_ADMIN' | 'GESTOR_JUNIOR';
+
 export interface AdminUser {
-  email: string;
+  id: string;
   name: string;
-  role: 'ADMINISTRADOR_CHEFE';
+  role: AdminRole;
   loginAt: string;
+  totpEnabled?: boolean;
+}
+
+export interface JuniorManagerRecord {
+  id: string;
+  name: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt?: string | null;
+  isOnline?: boolean;
+}
+
+export interface AdminAuditEvent {
+  id: string;
+  managerId: string;
+  managerName: string;
+  role: AdminRole;
+  action: string;
+  details?: string;
+  timestamp: string;
 }

@@ -1,13 +1,14 @@
 // Gestão Centralizada de Produtos, Preços, Banners de Publicidade e Vídeos
-// Permite que o administrador (aliancadedeuslambo@gmail.com) adicione, edite e remova dados com persistência local
+// Sincronizado com o servidor seguro para atualização imediata em todo o domínio
 
-import { AdBanner, DeliveryZone, Product, PromoVideo } from '../types';
+import { AdBanner, Campaign, DeliveryZone, Product, PromoVideo } from '../types';
 import { PRODUCTS_CATALOG } from '../data/catalog';
 import { INITIAL_DELIVERY_ZONES } from '../config/storeConfig';
 
 const STORAGE_KEY_PRODUCTS = 'semsaida_catalog_products_v3';
 const STORAGE_KEY_BANNERS = 'semsaida_catalog_banners_v3';
 const STORAGE_KEY_VIDEOS = 'semsaida_catalog_videos_v4';
+const STORAGE_KEY_CAMPAIGNS = 'semsaida_catalog_campaigns_v1';
 const STORAGE_KEY_DELIVERY = 'semsaida_delivery_zones_v3';
 const STORAGE_KEY_LOGO = 'semsaida_store_logo_v2';
 const EVENT_CATALOG_UPDATED = 'semsaida:catalog_updated';
@@ -313,6 +314,87 @@ export function deleteVideo(videoId: string): PromoVideo[] {
   const current = getStoredVideos();
   const updated = current.filter((v) => v.id !== videoId);
   saveVideos(updated);
+  return updated;
+}
+
+/* ========================================================
+   CAMPANHAS, PROMOÇÕES & ÉPOCAS FESTIVAS (NATAL / BLACK FRIDAY)
+   ======================================================== */
+
+export const INITIAL_CAMPAIGNS: Campaign[] = [
+  {
+    id: 'campaign-black-friday',
+    title: 'Black Friday Sem Saída',
+    marqueeText: 'BLACK FRIDAY SEM SAÍDA: Descontos imperdíveis em eletrodomésticos, cozinha e utilidades em Luanda! Aproveite já no Morro Bento e São Paulo.',
+    season: 'BLACK_FRIDAY',
+    mediaType: 'image',
+    mediaUrl: 'https://images.unsplash.com/photo-1607083206968-13611e3d76db?w=1200&q=80',
+    bgColor: '#111827',
+    textColor: '#FBBF24',
+    isActive: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'campaign-natal',
+    title: 'Especial de Natal Sem Saída',
+    marqueeText: 'FELIZ NATAL COM A SEM SAÍDA: Ofertas festivas para a sua casa, presentes e eletrodomésticos com entrega rápida em toda Luanda!',
+    season: 'NATAL',
+    mediaType: 'image',
+    mediaUrl: 'https://images.unsplash.com/photo-1512389142860-9c449e58a543?w=1200&q=80',
+    bgColor: '#991B1B',
+    textColor: '#FEF3C7',
+    isActive: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+export function getStoredCampaigns(): Campaign[] {
+  if (typeof window === 'undefined') return INITIAL_CAMPAIGNS;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_CAMPAIGNS);
+    if (!raw) {
+      localStorage.setItem(STORAGE_KEY_CAMPAIGNS, JSON.stringify(INITIAL_CAMPAIGNS));
+      return INITIAL_CAMPAIGNS;
+    }
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed;
+    return INITIAL_CAMPAIGNS;
+  } catch {
+    return INITIAL_CAMPAIGNS;
+  }
+}
+
+export function saveCampaigns(campaigns: Campaign[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_KEY_CAMPAIGNS, JSON.stringify(campaigns));
+    notifyCatalogUpdated();
+  } catch (err) {
+    console.error('Erro ao guardar campanhas:', err);
+  }
+}
+
+export function addCampaign(campaign: Campaign): Campaign[] {
+  const current = getStoredCampaigns();
+  const updated = [campaign, ...current.filter((c) => c.id !== campaign.id)];
+  saveCampaigns(updated);
+  return updated;
+}
+
+export function updateCampaign(campaign: Campaign): Campaign[] {
+  const current = getStoredCampaigns();
+  const exists = current.some((c) => c.id === campaign.id);
+  const updated = exists
+    ? current.map((c) => (c.id === campaign.id ? campaign : c))
+    : [campaign, ...current];
+  saveCampaigns(updated);
+  return updated;
+}
+
+export function deleteCampaign(campaignId: string): Campaign[] {
+  const current = getStoredCampaigns();
+  const updated = current.filter((c) => c.id !== campaignId);
+  saveCampaigns(updated);
   return updated;
 }
 

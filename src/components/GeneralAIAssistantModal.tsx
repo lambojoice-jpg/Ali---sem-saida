@@ -39,7 +39,7 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
     {
       id: 'welcome-general',
       sender: 'assistant',
-      text: 'Estimado(a) Cliente,\n\nCumprimento respeitosamente Vossa Senhoria em nome da Sem Saída Luanda.\n\nNa qualidade de assessor institucional e comercial, encontro-me à sua distinta disposição para esclarecer qualquer questão respeitante aos artigos do nosso catálogo, às nossas unidades comerciais no Morro Bento e no Bairro São Paulo, aos procedimentos de expedição ao domicílio e às modalidades de liquidação financeira aceites.\n\nEm que assunto poderei ser-lhe útil no dia de hoje?',
+      text: 'Olá! Seja bem-vindo(a) à Sem Saída Luanda.\n\nEstou aqui para conversar consigo e ajudar com tudo sobre a nossa loja: ver se temos um produto em stock, preços atualizados, promoções, entregas na sua zona, pagamentos e lojas físicas.\n\nEm que posso ajudar hoje?',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
@@ -113,7 +113,7 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
       const fallbackMessage: ChatMessage = {
         id: `ai-err-${Date.now()}`,
         sender: 'assistant',
-        text: 'Não foi possível completar a resposta no momento. Por favor, tente novamente ou fale diretamente com a nossa equipa no WhatsApp pelos números 947 876 304 ou 947 495 751.',
+        text: 'Não foi possível completar a resposta no momento. Por favor, tente novamente ou fale diretamente com a nossa equipa no WhatsApp pelo número 947 876 304.',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, fallbackMessage]);
@@ -252,7 +252,7 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
                   <span className="flex items-center gap-1">
                     <Headphones className="w-3 h-3 text-[#70375E]" />
                     {msg.sender === 'user'
-                      ? 'Vossa Senhoria'
+                      ? 'Você'
                       : msg.source?.includes('gemini')
                       ? 'Google Gemini AI'
                       : 'Atendimento Sem Saída'}
@@ -326,7 +326,7 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
               type="text"
               value={inputQuestion}
               onChange={(e) => setInputQuestion(e.target.value)}
-              placeholder="Apresente a sua consulta ou pergunta de seguimento aqui..."
+              placeholder="Escreva a sua mensagem ou pergunta..."
               className="flex-1 bg-gray-50 border border-gray-200 focus:border-[#70375E] focus:ring-2 focus:ring-[#70375E]/15 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-[#222222] placeholder:text-gray-400 outline-none transition"
               disabled={loading}
             />
@@ -353,7 +353,7 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
                   {
                     id: 'welcome-reset',
                     sender: 'assistant',
-                    text: 'Estimado(a) Cliente, a sessão foi reinicializada com sucesso. Encontro-me à inteira disposição de Vossa Senhoria para qualquer esclarecimento.',
+                    text: 'Conversa reiniciada! Olá novamente, em que posso ajudar com a loja Sem Saída?',
                     timestamp: new Date().toLocaleTimeString([], {
                       hour: '2-digit',
                       minute: '2-digit',

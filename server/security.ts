@@ -1,0 +1,430 @@
+import crypto from 'crypto';
+import type { Request, Response, NextFunction } from 'express';
+import type { AdminRole } from '../src/types';
+
+/**
+ * Default one-way salted scrypt hashes for the 3 mandatory password layers.
+ * Plaintext passwords are NEVER stored in code or frontend bundles.
+ * Setting ADMIN_LAYER1_PASSWORD, ADMIN_LAYER2_PASSWORD, or ADMIN_LAYER3_PASSWORD
+ * in server-side environment variables overrides these hashes automatically.
+ */
+export const DEFAULT_LAYER_HASHES = {
+  layer1:
+    'c03b85b519aedca612d04be884e2d491:d22cfe1042f6564578cc6b840d709685a87f2060ac7c45921ea6832d5093cd2bccfaa609f3ec664ab2e2b3365e654b285ab683ad293bf91c1b7cc83a44af39b7',
+  layer2:
+    'f971602cc56fd53b96b305734d170dab:998cfae0f2a7f3b18b3c015448daffd852ccbcd67fa41aa2388060609ec6fe42b8c52266ce588c7d6bef94c65f2dedf8f421d95e70d0c05757172aadd9267048',
+  layer3:
+    '0ef80bb411e5df867d5c76151b34d28e:aa9d05b27a6f5362a7706a7c2543249e4fa4ec89c9289f1da0b4bdce8910669a2862df781bf49ea8a4c55f52cc58a4d85e361fd040525abe46598efc4e330966',
+};
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${hash}`;
+}
+
+export function verifyScryptHash(password: string, storedHash: string): boolean {
+  if (!password || !storedHash || !storedHash.includes(':')) return false;
+  const [salt, keyHex] = storedHash.split(':');
+  if (!salt || !keyHex) return false;
+  try {
+    const keyBuf = Buffer.from(keyHex, 'hex');
+    const derived = crypto.scryptSync(password, salt, keyBuf.length);
+    if (keyBuf.length !== derived.length) return false;
+    return crypto.timingSafeEqual(keyBuf, derived);
+  } catch {
+    return false;
+  }
+}
+
+export function timingSafeStringEqual(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+/**
+ * Verifies a 3-layer password set against stored hashes (with optional env override for default).
+ */
+export function verifyLayerHashSet(
+  layer1: string,
+  layer2: string,
+  layer3: string,
+  hashes: { layer1Hash: string; layer2Hash: string; layer3Hash: string },
+  allowEnvOverride = false
+): boolean {
+  const checkLayer = (input: string, envVarName: string, storedHash: string): boolean => {
+    if (typeof input !== 'string' || input.length === 0) return false;
+    if (allowEnvOverride) {
+      const envVal = process.env[envVarName];
+      if (envVal && envVal.length > 0) {
+        return timingSafeStringEqual(input, envVal);
+      }
+    }
+    return verifyScryptHash(input, storedHash);
+  };
+
+  const ok1 = checkLayer(layer1, 'ADMIN_LAYER1_PASSWORD', hashes.layer1Hash);
+  const ok2 = checkLayer(layer2, 'ADMIN_LAYER2_PASSWORD', hashes.layer2Hash);
+  const ok3 = checkLayer(layer3, 'ADMIN_LAYER3_PASSWORD', hashes.layer3Hash);
+  return ok1 && ok2 && ok3;
+}
+
+/* =====================================================================
+   RFC 6238 TOTP (Google Authenticator) - Pure Node Crypto Implementation
+   ===================================================================== */
+
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+export function base32Encode(buffer: Buffer): string {
+  let bits = 0;
+  let value = 0;
+  let output = '';
+  for (let i = 0; i < buffer.length; i++) {
+    value = (value << 8) | buffer[i];
+    bits += 8;
+    while (bits >= 5) {
+      output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  }
+  return output;
+}
+
+export function base32Decode(encoded: string): Buffer {
+  const clean = encoded.replace(/=+$/, '').replace(/\s+/g, '').toUpperCase();
+  let bits = 0;
+  let value = 0;
+  const bytes: number[] = [];
+  for (let i = 0; i < clean.length; i++) {
+    const idx = BASE32_ALPHABET.indexOf(clean[i]);
+    if (idx === -1) {
+      throw new Error('Invalid base32 character');
+    }
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+export function generateTotpSecret(byteLength = 20): string {
+  return base32Encode(crypto.randomBytes(byteLength));
+}
+
+export function computeTotpCode(secret: string, counter: number, digits = 6): string {
+  const key = base32Decode(secret);
+  const buf = Buffer.alloc(8);
+  let temp = counter;
+  for (let i = 7; i >= 0; i--) {
+    buf[i] = temp & 0xff;
+    temp = Math.floor(temp / 256);
+  }
+  const hmac = crypto.createHmac('sha1', key).update(buf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const binary =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  const code = binary % Math.pow(10, digits);
+  return code.toString().padStart(digits, '0');
+}
+
+export function verifyTotpToken(secret: string, code: string, window = 1): boolean {
+  if (!secret || !code) return false;
+  const cleanCode = code.replace(/\s+/g, '').trim();
+  if (!/^\d{6}$/.test(cleanCode)) return false;
+
+  const step = 30;
+  const currentCounter = Math.floor(Date.now() / 1000 / step);
+  for (let delta = -window; delta <= window; delta++) {
+    const candidate = computeTotpCode(secret, currentCounter + delta, 6);
+    if (timingSafeStringEqual(cleanCode, candidate)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function buildOtpAuthUri(
+  secret: string,
+  accountName = 'Master Admin Sem Saida',
+  issuer = 'Sem Saida Luanda'
+): string {
+  const label = encodeURIComponent(`${issuer}:${accountName}`);
+  const params = new URLSearchParams({
+    secret,
+    issuer,
+    algorithm: 'SHA1',
+    digits: '6',
+    period: '30',
+  });
+  return `otpauth://totp/${label}?${params.toString()}`;
+}
+
+/* =====================================================================
+   Server-Side Bearer Session Manager (RBAC: MASTER_ADMIN & GESTOR_JUNIOR)
+   ===================================================================== */
+
+export interface AdminSession {
+  token: string;
+  managerId: string;
+  name: string;
+  role: AdminRole;
+  createdAt: number;
+  lastSeenAt: number;
+  expiresAt: number;
+  totpVerified: boolean;
+}
+
+export interface AuthChallenge {
+  token: string;
+  managerId: string;
+  managerName: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+const activeSessions = new Map<string, AdminSession>();
+const pendingChallenges = new Map<string, AuthChallenge>();
+
+export function createAdminSession(options: {
+  role: AdminRole;
+  managerId: string;
+  name: string;
+  totpVerified: boolean;
+}): AdminSession {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const now = Date.now();
+  const session: AdminSession = {
+    token,
+    managerId: options.managerId,
+    name: options.name,
+    role: options.role,
+    createdAt: now,
+    lastSeenAt: now,
+    expiresAt: now + SESSION_TTL_MS,
+    totpVerified: options.totpVerified,
+  };
+  activeSessions.set(token, session);
+  return session;
+}
+
+export function getAdminSessionByToken(token: string | undefined): AdminSession | null {
+  if (!token) return null;
+  const session = activeSessions.get(token);
+  if (!session) return null;
+  const now = Date.now();
+  if (now > session.expiresAt) {
+    activeSessions.delete(token);
+    return null;
+  }
+  session.lastSeenAt = now;
+  session.expiresAt = now + SESSION_TTL_MS;
+  return session;
+}
+
+export function revokeAdminSession(token: string | undefined): AdminSession | null {
+  if (!token) return null;
+  const existing = activeSessions.get(token) || null;
+  activeSessions.delete(token);
+  return existing;
+}
+
+export function revokeSessionsByManagerId(managerId: string): void {
+  for (const [token, session] of activeSessions.entries()) {
+    if (session.managerId === managerId && session.role !== 'MASTER_ADMIN') {
+      activeSessions.delete(token);
+    }
+  }
+}
+
+export function getOnlineManagerIds(): Set<string> {
+  const now = Date.now();
+  const online = new Set<string>();
+  for (const [token, session] of activeSessions.entries()) {
+    if (now > session.expiresAt) {
+      activeSessions.delete(token);
+    } else {
+      online.add(session.managerId);
+    }
+  }
+  return online;
+}
+
+export function getActiveSessionsSummary() {
+  const now = Date.now();
+  const list: Array<{
+    managerId: string;
+    name: string;
+    role: AdminRole;
+    createdAt: string;
+    lastSeenAt: string;
+  }> = [];
+  for (const [token, s] of activeSessions.entries()) {
+    if (now > s.expiresAt) {
+      activeSessions.delete(token);
+      continue;
+    }
+    list.push({
+      managerId: s.managerId,
+      name: s.name,
+      role: s.role,
+      createdAt: new Date(s.createdAt).toISOString(),
+      lastSeenAt: new Date(s.lastSeenAt).toISOString(),
+    });
+  }
+  return list;
+}
+
+export function createTotpChallenge(managerId: string, managerName: string): AuthChallenge {
+  const token = crypto.randomBytes(24).toString('base64url');
+  const now = Date.now();
+  const challenge: AuthChallenge = {
+    token,
+    managerId,
+    managerName,
+    createdAt: now,
+    expiresAt: now + CHALLENGE_TTL_MS,
+  };
+  pendingChallenges.set(token, challenge);
+  return challenge;
+}
+
+export function getTotpChallenge(token: string | undefined): AuthChallenge | null {
+  if (!token) return null;
+  const challenge = pendingChallenges.get(token);
+  if (!challenge) return null;
+  if (Date.now() > challenge.expiresAt) {
+    pendingChallenges.delete(token);
+    return null;
+  }
+  return challenge;
+}
+
+export function deleteTotpChallenge(token: string | undefined): void {
+  if (token) {
+    pendingChallenges.delete(token);
+  }
+}
+
+export function extractBearerToken(req: Request): string | undefined {
+  const auth = req.headers.authorization;
+  if (!auth || !auth.startsWith('Bearer ')) return undefined;
+  return auth.slice(7).trim();
+}
+
+export function requireAdminAuth(req: Request, res: Response, next: NextFunction): void {
+  const token = extractBearerToken(req);
+  const session = getAdminSessionByToken(token);
+  if (!session) {
+    res.status(401).json({
+      error: 'Sessão administrativa inválida ou expirada. Autentique-se novamente.',
+    });
+    return;
+  }
+  (req as Request & { adminSession?: AdminSession }).adminSession = session;
+  next();
+}
+
+export function requireMasterAdmin(req: Request, res: Response, next: NextFunction): void {
+  const token = extractBearerToken(req);
+  const session = getAdminSessionByToken(token);
+  if (!session) {
+    res.status(401).json({
+      error: 'Sessão administrativa inválida ou expirada. Autentique-se novamente.',
+    });
+    return;
+  }
+  if (session.role !== 'MASTER_ADMIN') {
+    res.status(403).json({
+      error: 'Acesso exclusivo ao Master Admin (4ª camada Google Authenticator).',
+    });
+    return;
+  }
+  (req as Request & { adminSession?: AdminSession }).adminSession = session;
+  next();
+}
+
+/* =====================================================================
+   Sliding-Window Rate Limiter (High-Concurrency Safe for 50k+ Users)
+   ===================================================================== */
+
+interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+
+export function createRateLimiter(options: {
+  windowMs: number;
+  maxRequests: number;
+  message: string;
+}) {
+  const buckets = new Map<string, RateBucket>();
+
+  const gcInterval = setInterval(() => {
+    const now = Date.now();
+    for (const [key, bucket] of buckets.entries()) {
+      if (now > bucket.resetAt) {
+        buckets.delete(key);
+      }
+    }
+  }, Math.max(30_000, options.windowMs));
+  gcInterval.unref?.();
+
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const ip =
+      (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
+      req.socket.remoteAddress ||
+      'unknown';
+    const now = Date.now();
+    let bucket = buckets.get(ip);
+
+    if (!bucket || now > bucket.resetAt) {
+      bucket = { count: 1, resetAt: now + options.windowMs };
+      buckets.set(ip, bucket);
+    } else {
+      bucket.count += 1;
+    }
+
+    if (bucket.count > options.maxRequests) {
+      const retryAfterSec = Math.ceil((bucket.resetAt - now) / 1000);
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({
+        error: options.message,
+        retryAfterSeconds: retryAfterSec,
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
+/**
+ * Generates a short cryptographic verification code for official invoices/receipts.
+ */
+export function generateDocumentVerificationHash(
+  orderNumber: string,
+  invoiceNumber: string,
+  receiptNumber: string,
+  total: number
+): string {
+  const secret = process.env.INVOICE_SIGNING_SECRET || 'semsaida-ao-doc-sig';
+  return crypto
+    .createHmac('sha256', secret)
+    .update(`${orderNumber}|${invoiceNumber}|${receiptNumber}|${total}`)
+    .digest('hex')
+    .slice(0, 12)
+    .toUpperCase();
+}

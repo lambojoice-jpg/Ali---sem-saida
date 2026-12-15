@@ -1,347 +1,1085 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   ShieldCheck,
-  UserPlus,
-  Trash2,
-  AlertCircle,
+  Smartphone,
+  QrCode,
   CheckCircle2,
-  AlertTriangle,
-  Mail,
-  User,
-  Shield,
-  Clock,
-  Sparkles,
+  AlertCircle,
+  Loader2,
   Lock,
+  Copy,
+  Power,
+  Users,
+  UserPlus,
+  KeyRound,
+  Trash2,
+  RefreshCw,
+  FileSpreadsheet,
+  TrendingUp,
+  Package,
+  ClipboardList,
+  Activity,
+  Crown,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
+import { getAdminAuthHeaders } from '../../hooks/useAdminAuth';
+import { AdminAuditEvent, JuniorManagerRecord, Order, Product } from '../../types';
 import {
-  PRIMARY_ADMIN_EMAIL,
-  getAuthorizedAdminRecords,
-  addAuthorizedAdminEmail,
-  removeAuthorizedAdminEmail,
-  AdminUserRecord,
-  EVENT_ADMINS_UPDATED,
-} from '../../config/adminConfig';
+  exportOrdersAccountingCSV,
+  exportCatalogInventoryCSV,
+  exportTopSellingProductsCSV,
+  exportAuditLogCSV,
+} from '../../utils/exportUtils';
+
+interface ActiveSessionSummary {
+  managerId: string;
+  name: string;
+  role: 'MASTER_ADMIN' | 'GESTOR_JUNIOR';
+  lastSeenAt: number;
+}
 
 interface AdminUsersManagerProps {
-  showNotification: (msg: string) => void;
+  showNotification: (msg: string, type?: 'success' | 'info' | 'warning') => void;
+  orders?: Order[];
+  products?: Product[];
+  isMasterAdmin?: boolean;
   onLogout?: () => void;
 }
 
+const ACTION_LABELS: Record<string, string> = {
+  LOGIN_JUNIOR: 'Entrou como Gestor Júnior',
+  LOGIN_MASTER: 'Entrou como Master Admin',
+  LOGOUT: 'Terminou sessão',
+  CREATE_MANAGER: 'Criou Gestor Júnior',
+  UPDATE_MANAGER: 'Atualizou Gestor Júnior',
+  ROTATE_PASSWORDS: 'Alterou as 3 senhas',
+  DELETE_MANAGER: 'Eliminou Gestor Júnior',
+  TOTP_ENABLED: 'Ativou 4ª camada (Authenticator)',
+  TOTP_DISABLED: 'Desativou 4ª camada',
+};
+
 export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
   showNotification,
-  onLogout,
+  orders = [],
+  products = [],
+  isMasterAdmin = false,
 }) => {
-  const [adminRecords, setAdminRecords] = useState<AdminUserRecord[]>(() =>
-    getAuthorizedAdminRecords()
-  );
-  const [newEmail, setNewEmail] = useState('');
+  // TOTP State (Layer 4 - Master Admin)
+  const [totpEnabled, setTotpEnabled] = useState(false);
+  const [enabledAt, setEnabledAt] = useState<string | null>(null);
+  const [totpLoading, setTotpLoading] = useState(true);
+  const [totpActionLoading, setTotpActionLoading] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [secretKey, setSecretKey] = useState<string | null>(null);
+  const [verifyCode, setVerifyCode] = useState('');
+  const [disableCode, setDisableCode] = useState('');
+  const [showDisableForm, setShowDisableForm] = useState(false);
+  const [totpError, setTotpError] = useState<string | null>(null);
+
+  // Junior Managers & Audit State
+  const [managers, setManagers] = useState<JuniorManagerRecord[]>([]);
+  const [activeSessions, setActiveSessions] = useState<ActiveSessionSummary[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AdminAuditEvent[]>([]);
+  const [managersLoading, setManagersLoading] = useState(false);
+  const [managersError, setManagersError] = useState<string | null>(null);
+
+  // Create Manager Form
+  const [showCreateForm, setShowCreateForm] = useState(false);
   const [newName, setNewName] = useState('');
-  const [newRole, setNewRole] = useState<'ADMINISTRADOR_CHEFE' | 'GESTOR_LOJA'>('GESTOR_LOJA');
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [newLayer1, setNewLayer1] = useState('');
+  const [newLayer2, setNewLayer2] = useState('');
+  const [newLayer3, setNewLayer3] = useState('');
+  const [showNewPasswords, setShowNewPasswords] = useState(false);
+  const [creating, setCreating] = useState(false);
+
+  // Rotate Passwords Inline Form
+  const [rotatingManagerId, setRotatingManagerId] = useState<string | null>(null);
+  const [rotLayer1, setRotLayer1] = useState('');
+  const [rotLayer2, setRotLayer2] = useState('');
+  const [rotLayer3, setRotLayer3] = useState('');
+  const [showRotPasswords, setShowRotPasswords] = useState(false);
+  const [rotating, setRotating] = useState(false);
+
+  const loadTotpStatus = useCallback(async () => {
+    if (!isMasterAdmin) {
+      setTotpLoading(false);
+      return;
+    }
+    setTotpLoading(true);
+    try {
+      const res = await fetch('/api/admin/totp/status', {
+        headers: getAdminAuthHeaders(),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setTotpEnabled(Boolean(data.enabled));
+        setEnabledAt(data.enabledAt || null);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setTotpLoading(false);
+    }
+  }, [isMasterAdmin]);
+
+  const loadManagers = useCallback(async () => {
+    if (!isMasterAdmin) return;
+    setManagersLoading(true);
+    setManagersError(null);
+    try {
+      const res = await fetch('/api/admin/managers', {
+        headers: getAdminAuthHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setManagersError(data.error || 'Sem permissão para carregar gestores.');
+        return;
+      }
+      setManagers(Array.isArray(data.managers) ? data.managers : []);
+      setActiveSessions(Array.isArray(data.activeSessions) ? data.activeSessions : []);
+      setAuditLogs(Array.isArray(data.auditLogs) ? data.auditLogs : []);
+    } catch {
+      setManagersError('Erro de ligação ao servidor.');
+    } finally {
+      setManagersLoading(false);
+    }
+  }, [isMasterAdmin]);
 
   useEffect(() => {
-    const handleSync = () => {
-      setAdminRecords(getAuthorizedAdminRecords());
-    };
-    window.addEventListener(EVENT_ADMINS_UPDATED, handleSync);
-    window.addEventListener('storage', handleSync);
-    return () => {
-      window.removeEventListener(EVENT_ADMINS_UPDATED, handleSync);
-      window.removeEventListener('storage', handleSync);
-    };
-  }, []);
+    loadTotpStatus();
+    loadManagers();
+  }, [loadTotpStatus, loadManagers]);
 
-  const handleAddAdmin = (e: React.FormEvent) => {
+  if (!isMasterAdmin) {
+    return (
+      <div className="bg-white rounded-3xl p-6 border border-amber-200 shadow-xs flex items-start gap-3">
+        <div className="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+          <Lock className="w-5 h-5" />
+        </div>
+        <div>
+          <h3 className="text-base font-black text-gray-900">
+            Área Exclusiva do Master Admin (4ª Camada)
+          </h3>
+          <p className="text-xs text-gray-600 mt-1 leading-relaxed">
+            Está autenticado como <strong>Gestor Júnior</strong>. A criação de gestores, alteração das 3 camadas de senha, auditoria de atividade, configuração do Google Authenticator e exportação total em Excel pertencem exclusivamente ao <strong>Master Admin</strong>.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const handleStartSetup = async () => {
+    setTotpError(null);
+    setTotpActionLoading(true);
+    try {
+      const res = await fetch('/api/admin/totp/setup', {
+        method: 'POST',
+        headers: getAdminAuthHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setTotpError(data.error || 'Não foi possível gerar o QR Code.');
+        return;
+      }
+      setQrDataUrl(data.qrDataUrl);
+      setSecretKey(data.secret);
+      setVerifyCode('');
+    } catch {
+      setTotpError('Erro de ligação ao servidor.');
+    } finally {
+      setTotpActionLoading(false);
+    }
+  };
+
+  const handleConfirmSetup = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
-    setSuccessMsg(null);
-
-    const cleanEmail = newEmail.trim().toLowerCase();
-    if (!cleanEmail) {
-      setErrorMsg('Por favor, introduza o endereço Gmail do novo administrador.');
-      return;
+    setTotpError(null);
+    setTotpActionLoading(true);
+    try {
+      const res = await fetch('/api/admin/totp/confirm', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAdminAuthHeaders(),
+        },
+        body: JSON.stringify({ code: verifyCode }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setTotpError(data.error || 'Código inválido.');
+        return;
+      }
+      setTotpEnabled(true);
+      setEnabledAt(new Date().toISOString());
+      setQrDataUrl(null);
+      setSecretKey(null);
+      setVerifyCode('');
+      showNotification(
+        '4ª camada ativada! O acesso Master Admin exige o código do Google Authenticator.',
+        'success'
+      );
+      loadManagers();
+    } catch {
+      setTotpError('Erro de ligação ao servidor.');
+    } finally {
+      setTotpActionLoading(false);
     }
-
-    if (!cleanEmail.includes('@') || !cleanEmail.includes('.')) {
-      setErrorMsg('Endereço de e-mail inválido. Por favor forneça uma conta válida (ex: exemplo@gmail.com).');
-      return;
-    }
-
-    const res = addAuthorizedAdminEmail(
-      cleanEmail,
-      newName.trim() || undefined,
-      newRole
-    );
-
-    if (!res.success) {
-      setErrorMsg(res.message);
-      return;
-    }
-
-    setNewEmail('');
-    setNewName('');
-    setSuccessMsg(res.message);
-    showNotification(`Administrador ${cleanEmail} adicionado com sucesso!`);
-    setAdminRecords(getAuthorizedAdminRecords());
   };
 
-  const handleRemove = (targetEmail: string, adminName: string) => {
-    const confirmed = window.confirm(
-      `Confirma que deseja revogar o acesso do administrador ${adminName} (${targetEmail})? Esta conta perderá imediatamente o acesso ao painel de gerência.`
-    );
-    if (!confirmed) return;
+  const handleDisableTotp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTotpError(null);
+    setTotpActionLoading(true);
+    try {
+      const res = await fetch('/api/admin/totp/disable', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAdminAuthHeaders(),
+        },
+        body: JSON.stringify({ code: disableCode }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setTotpError(data.error || 'Código incorreto.');
+        return;
+      }
+      setTotpEnabled(false);
+      setEnabledAt(null);
+      setDisableCode('');
+      setShowDisableForm(false);
+      showNotification('4ª camada (Google Authenticator) desativada.', 'info');
+      loadManagers();
+    } catch {
+      setTotpError('Erro de ligação ao servidor.');
+    } finally {
+      setTotpActionLoading(false);
+    }
+  };
 
-    const res = removeAuthorizedAdminEmail(targetEmail);
-    if (!res.success) {
-      setErrorMsg(res.message);
+  const handleCreateManager = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setManagersError(null);
+    setCreating(true);
+    try {
+      const res = await fetch('/api/admin/managers', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAdminAuthHeaders(),
+        },
+        body: JSON.stringify({
+          name: newName.trim(),
+          layer1: newLayer1,
+          layer2: newLayer2,
+          layer3: newLayer3,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setManagersError(data.error || 'Não foi possível criar o Gestor Júnior.');
+        return;
+      }
+      setNewName('');
+      setNewLayer1('');
+      setNewLayer2('');
+      setNewLayer3('');
+      setShowCreateForm(false);
+      showNotification(`Gestor Júnior "${data.manager?.name || ''}" criado com sucesso!`, 'success');
+      loadManagers();
+    } catch {
+      setManagersError('Erro de ligação ao servidor.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleToggleManagerActive = async (manager: JuniorManagerRecord) => {
+    setManagersError(null);
+    try {
+      const res = await fetch(`/api/admin/managers/${manager.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAdminAuthHeaders(),
+        },
+        body: JSON.stringify({ active: !manager.active }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setManagersError(data.error || 'Erro ao atualizar estado do gestor.');
+        return;
+      }
+      showNotification(
+        `${manager.name} ${!manager.active ? 'ativado' : 'desativado'} com sucesso.`,
+        'success'
+      );
+      loadManagers();
+    } catch {
+      setManagersError('Erro de ligação ao servidor.');
+    }
+  };
+
+  const handleRotatePasswords = async (e: React.FormEvent, manager: JuniorManagerRecord) => {
+    e.preventDefault();
+    setManagersError(null);
+    setRotating(true);
+    try {
+      const res = await fetch(`/api/admin/managers/${manager.id}/passwords`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAdminAuthHeaders(),
+        },
+        body: JSON.stringify({
+          layer1: rotLayer1,
+          layer2: rotLayer2,
+          layer3: rotLayer3,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setManagersError(data.error || 'Erro ao atualizar as 3 senhas.');
+        return;
+      }
+      setRotatingManagerId(null);
+      setRotLayer1('');
+      setRotLayer2('');
+      setRotLayer3('');
+      showNotification(
+        data.message || `Senhas de "${manager.name}" alteradas com sucesso! Sessões antigas foram terminadas.`,
+        'success'
+      );
+      loadManagers();
+    } catch {
+      setManagersError('Erro de ligação ao servidor.');
+    } finally {
+      setRotating(false);
+    }
+  };
+
+  const handleDeleteManager = async (manager: JuniorManagerRecord) => {
+    if (
+      !window.confirm(
+        `Tem a certeza que deseja eliminar o Gestor Júnior "${manager.name}"? Esta ação revoga imediatamente o acesso dele.`
+      )
+    ) {
       return;
     }
-
-    showNotification(`Acesso de ${targetEmail} removido com sucesso.`);
-    setSuccessMsg(`O administrador ${targetEmail} foi desautorizado.`);
-    setAdminRecords(getAuthorizedAdminRecords());
+    setManagersError(null);
+    try {
+      const res = await fetch(`/api/admin/managers/${manager.id}`, {
+        method: 'DELETE',
+        headers: getAdminAuthHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setManagersError(data.error || 'Não foi possível eliminar o gestor.');
+        return;
+      }
+      showNotification(`Gestor Júnior "${manager.name}" eliminado.`, 'info');
+      loadManagers();
+    } catch {
+      setManagersError('Erro de ligação ao servidor.');
+    }
   };
+
+  const onlineCount = managers.filter((m) => m.isOnline).length;
 
   return (
-    <div id="admin-users-manager-root" className="space-y-6">
-      {/* Box: Gestão e Adição de Administradores */}
-      <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200 shadow-xs space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-gray-100">
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-[#70375E]/10 text-[#70375E] flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-6 h-6 text-[#70375E]" />
+    <div className="space-y-5">
+      {/* Master Admin Banner */}
+      <div className="bg-gradient-to-r from-[#2D1429] via-[#5A2548] to-[#70375E] text-white rounded-3xl p-5 sm:p-6 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-2xl bg-[#ECA172]/20 border border-[#ECA172]/50 text-[#ECA172] flex items-center justify-center shrink-0">
+            <Crown className="w-6 h-6" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[10px] font-black uppercase tracking-widest bg-[#ECA172] text-[#2D1429] px-2.5 py-0.5 rounded-full">
+                Exclusivo Master Admin
+              </span>
+              <span className="text-[11px] text-white/80 font-mono">
+                {activeSessions.length} sessão(ões) ativa(s)
+              </span>
+            </div>
+            <h3 className="text-lg font-black mt-1">
+              Controlo Total de Gestores, Auditoria &amp; Excel
+            </h3>
+            <p className="text-xs text-white/80">
+              Crie gestores juniores, troque as 3 senhas, veja quem está online agora e exporte todo o histórico em Excel.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={loadManagers}
+          disabled={managersLoading}
+          className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white text-xs font-bold flex items-center justify-center gap-2 transition shrink-0"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${managersLoading ? 'animate-spin' : ''}`} />
+          <span>Atualizar Estado</span>
+        </button>
+      </div>
+
+      {/* Central de Relatórios Excel (Exclusivo Master Admin) */}
+      <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+            <FileSpreadsheet className="w-5 h-5" />
+          </div>
+          <div>
+            <h4 className="text-base font-black text-gray-900">
+              Central de Relatórios Excel (Exclusivo Master Admin)
+            </h4>
+            <p className="text-xs text-gray-500">
+              Ficheiros CSV UTF-8 prontos para abrir diretamente no Microsoft Excel sem erros de acentuação.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              exportOrdersAccountingCSV(orders);
+              showNotification('Relatório total de vendas exportado para Excel!', 'success');
+            }}
+            className="p-4 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-left transition flex flex-col gap-1.5"
+          >
+            <div className="flex items-center justify-between text-emerald-700">
+              <FileSpreadsheet className="w-5 h-5" />
+              <span className="text-[10px] font-black uppercase">Excel</span>
+            </div>
+            <span className="text-xs font-black text-gray-900">Vendas Totais</span>
+            <span className="text-[11px] text-gray-600">{orders.length} encomenda(s)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              exportCatalogInventoryCSV(products);
+              showNotification('Inventário completo exportado para Excel!', 'success');
+            }}
+            className="p-4 rounded-2xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-left transition flex flex-col gap-1.5"
+          >
+            <div className="flex items-center justify-between text-sky-700">
+              <Package className="w-5 h-5" />
+              <span className="text-[10px] font-black uppercase">Excel</span>
+            </div>
+            <span className="text-xs font-black text-gray-900">Inventário &amp; Stock</span>
+            <span className="text-[11px] text-gray-600">{products.length} produto(s)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              exportTopSellingProductsCSV(orders, products);
+              showNotification('Ranking de mais vendidos exportado para Excel!', 'success');
+            }}
+            className="p-4 rounded-2xl bg-purple-50 hover:bg-purple-100 border border-purple-200 text-left transition flex flex-col gap-1.5"
+          >
+            <div className="flex items-center justify-between text-purple-700">
+              <TrendingUp className="w-5 h-5" />
+              <span className="text-[10px] font-black uppercase">Excel</span>
+            </div>
+            <span className="text-xs font-black text-gray-900">Mais Vendidos</span>
+            <span className="text-[11px] text-gray-600">Ranking por receita</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              exportAuditLogCSV(auditLogs, managers);
+              showNotification('Relatório de gestores e auditoria exportado para Excel!', 'success');
+            }}
+            className="p-4 rounded-2xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-left transition flex flex-col gap-1.5"
+          >
+            <div className="flex items-center justify-between text-amber-700">
+              <ClipboardList className="w-5 h-5" />
+              <span className="text-[10px] font-black uppercase">Excel</span>
+            </div>
+            <span className="text-xs font-black text-gray-900">Atividade Gestores</span>
+            <span className="text-[11px] text-gray-600">{auditLogs.length} registo(s)</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Gestão de Gestores Juniores */}
+      <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-[#70375E]/10 text-[#70375E] flex items-center justify-center shrink-0">
+              <Users className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-lg font-black text-gray-900">
-                  Gestão de Administradores &amp; Contas Google
-                </h3>
-                <span className="text-[10px] bg-[#70375E] text-white font-extrabold px-2.5 py-0.5 rounded-full">
-                  {adminRecords.length} Autorizados
-                </span>
+              <h4 className="text-base font-black text-gray-900">
+                Gestores Juniores ({managers.length}) • {onlineCount} Online Agora
+              </h4>
+              <p className="text-xs text-gray-500">
+                Cada Gestor Júnior entra com as suas 3 camadas de senha próprias (sem Google Authenticator).
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowCreateForm((prev) => !prev)}
+            className="px-4 py-2.5 rounded-xl bg-[#70375E] hover:bg-[#582749] text-white text-xs font-bold flex items-center justify-center gap-2 transition shrink-0"
+          >
+            <UserPlus className="w-4 h-4 text-[#ECA172]" />
+            <span>{showCreateForm ? 'Fechar Formulário' : 'Novo Gestor Júnior'}</span>
+          </button>
+        </div>
+
+        {managersError && (
+          <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-2 text-xs text-rose-800">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <span>{managersError}</span>
+          </div>
+        )}
+
+        {/* Create New Junior Manager Form */}
+        {showCreateForm && (
+          <form
+            onSubmit={handleCreateManager}
+            className="p-4 bg-[#FAF6F8] border border-[#E9D6EA] rounded-2xl space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h5 className="text-xs font-black text-[#70375E] uppercase tracking-wider">
+                Criar Novo Gestor Júnior
+              </h5>
+              <button
+                type="button"
+                onClick={() => setShowNewPasswords((v) => !v)}
+                className="text-[11px] font-bold text-[#70375E] flex items-center gap-1 hover:underline"
+              >
+                {showNewPasswords ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{showNewPasswords ? 'Ocultar senhas' : 'Mostrar senhas'}</span>
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                Nome do Gestor Júnior
+              </label>
+              <input
+                type="text"
+                required
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="Ex: Gestor Turno Tarde / Carlos Mendes"
+                className="w-full px-3.5 py-2 bg-white border border-gray-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#70375E]"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 mb-1">1ª Camada</label>
+                <input
+                  type={showNewPasswords ? 'text' : 'password'}
+                  required
+                  minLength={4}
+                  value={newLayer1}
+                  onChange={(e) => setNewLayer1(e.target.value)}
+                  placeholder="Senha camada 1"
+                  className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl text-xs font-mono"
+                />
               </div>
-              <p className="text-xs text-gray-500 mt-0.5">
-                O administrador titular tem autorização total para adicionar ou revogar contas Gmail que podem aceder à gerência.
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 mb-1">2ª Camada</label>
+                <input
+                  type={showNewPasswords ? 'text' : 'password'}
+                  required
+                  minLength={4}
+                  value={newLayer2}
+                  onChange={(e) => setNewLayer2(e.target.value)}
+                  placeholder="Senha camada 2"
+                  className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 mb-1">3ª Camada</label>
+                <input
+                  type={showNewPasswords ? 'text' : 'password'}
+                  required
+                  minLength={4}
+                  value={newLayer3}
+                  onChange={(e) => setNewLayer3(e.target.value)}
+                  placeholder="Senha camada 3"
+                  className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl text-xs font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowCreateForm(false)}
+                className="px-4 py-2 text-xs font-bold text-gray-600 hover:text-gray-900"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={creating}
+                className="px-5 py-2 rounded-xl bg-[#70375E] hover:bg-[#582749] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {creating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserPlus className="w-3.5 h-3.5" />}
+                <span>Guardar Gestor</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Managers List */}
+        {managersLoading && managers.length === 0 ? (
+          <div className="py-6 flex items-center justify-center gap-2 text-xs text-gray-500">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>A carregar gestores...</span>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {managers.map((m) => (
+              <div
+                key={m.id}
+                className={`p-4 rounded-2xl border transition space-y-3 ${
+                  m.active ? 'bg-gray-50 border-gray-200' : 'bg-gray-100/70 border-gray-200 opacity-80'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-black text-gray-900 text-sm">{m.name}</span>
+                      {m.isOnline ? (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                          <span>Ativo Agora (Online)</span>
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-gray-200 text-gray-700 text-[10px] font-bold">
+                          Offline
+                        </span>
+                      )}
+                      {!m.active && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-black">
+                          Conta Desativada
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-gray-600 flex flex-wrap gap-x-4 gap-y-0.5">
+                      <span>
+                        Último acesso:{' '}
+                        <strong>
+                          {m.lastLoginAt
+                            ? new Date(m.lastLoginAt).toLocaleString('pt-AO')
+                            : 'Nunca acedeu'}
+                        </strong>
+                      </span>
+                      <span>
+                        Criado em:{' '}
+                        <strong>
+                          {m.createdAt ? new Date(m.createdAt).toLocaleDateString('pt-AO') : '—'}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (rotatingManagerId === m.id) {
+                          setRotatingManagerId(null);
+                        } else {
+                          setRotatingManagerId(m.id);
+                          setRotLayer1('');
+                          setRotLayer2('');
+                          setRotLayer3('');
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-white hover:bg-[#FAF6F8] border border-gray-200 text-[#70375E] text-xs font-bold flex items-center gap-1 transition"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>Trocar 3 Senhas</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleToggleManagerActive(m)}
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition ${
+                        m.active
+                          ? 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800'
+                          : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
+                      }`}
+                    >
+                      {m.active ? 'Desativar' : 'Ativar'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteManager(m)}
+                      className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 transition"
+                      title="Eliminar Gestor Júnior"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Inline Password Rotation Form */}
+                {rotatingManagerId === m.id && (
+                  <form
+                    onSubmit={(e) => handleRotatePasswords(e, m)}
+                    className="pt-3 border-t border-gray-200 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-[#70375E]">
+                        Novas 3 camadas de senha para {m.name} (as sessões atuais serão terminadas)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowRotPasswords((v) => !v)}
+                        className="text-[11px] font-bold text-gray-600 flex items-center gap-1"
+                      >
+                        {showRotPasswords ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                        <span>{showRotPasswords ? 'Ocultar' : 'Mostrar'}</span>
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type={showRotPasswords ? 'text' : 'password'}
+                        required
+                        minLength={4}
+                        value={rotLayer1}
+                        onChange={(e) => setRotLayer1(e.target.value)}
+                        placeholder="Nova 1ª senha"
+                        className="px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs font-mono"
+                      />
+                      <input
+                        type={showRotPasswords ? 'text' : 'password'}
+                        required
+                        minLength={4}
+                        value={rotLayer2}
+                        onChange={(e) => setRotLayer2(e.target.value)}
+                        placeholder="Nova 2ª senha"
+                        className="px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs font-mono"
+                      />
+                      <input
+                        type={showRotPasswords ? 'text' : 'password'}
+                        required
+                        minLength={4}
+                        value={rotLayer3}
+                        onChange={(e) => setRotLayer3(e.target.value)}
+                        placeholder="Nova 3ª senha"
+                        className="px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs font-mono"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setRotatingManagerId(null)}
+                        className="px-3 py-1.5 text-xs text-gray-600"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={rotating}
+                        className="px-4 py-1.5 rounded-xl bg-[#70375E] hover:bg-[#582749] text-white text-xs font-bold disabled:opacity-50"
+                      >
+                        {rotating ? 'A atualizar...' : 'Guardar Novas Senhas'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Histórico de Atividade (Auditoria) */}
+      <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
+              <Activity className="w-5 h-5" />
+            </div>
+            <div>
+              <h4 className="text-base font-black text-gray-900">
+                Histórico de Atividade &amp; Acessos ({auditLogs.length})
+              </h4>
+              <p className="text-xs text-gray-500">
+                Registo de quem entrou, saiu, criou gestores ou trocou senhas.
               </p>
             </div>
           </div>
         </div>
 
-        {/* Feedback Messages */}
-        {errorMsg && (
-          <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-2.5 text-xs text-rose-800">
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-            <div className="leading-relaxed font-medium">{errorMsg}</div>
-          </div>
-        )}
-
-        {successMsg && (
-          <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center gap-2.5 text-xs text-emerald-800">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <div className="font-bold">{successMsg}</div>
-          </div>
-        )}
-
-        {/* Formulário: Adicionar Novo Gmail como Administrador */}
-        <div className="bg-[#FAF6F8] rounded-2xl p-5 border border-[#70375E]/15 space-y-4">
-          <div className="flex items-center gap-2">
-            <UserPlus className="w-4 h-4 text-[#70375E]" />
-            <h4 className="text-sm font-black text-gray-900">
-              Adicionar Novo Gmail como Administrador
-            </h4>
-          </div>
-
-          <form onSubmit={handleAddAdmin} className="space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {/* E-mail Gmail */}
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  E-mail Gmail / Google <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="email"
-                    required
-                    value={newEmail}
-                    onChange={(e) => setNewEmail(e.target.value)}
-                    placeholder="novo.adm@gmail.com"
-                    className="w-full pl-9 pr-3 py-2.5 bg-white border border-gray-300 rounded-xl text-xs font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#70375E] focus:border-transparent"
-                  />
+        {auditLogs.length === 0 ? (
+          <p className="text-xs text-gray-500 py-4 text-center">
+            Ainda não há registos de atividade.
+          </p>
+        ) : (
+          <div className="max-h-72 overflow-y-auto divide-y divide-gray-100 border border-gray-100 rounded-2xl">
+            {auditLogs.slice(0, 50).map((log) => (
+              <div
+                key={log.id}
+                className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs hover:bg-gray-50"
+              >
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                      log.role === 'MASTER_ADMIN'
+                        ? 'bg-[#70375E]/10 text-[#70375E]'
+                        : 'bg-sky-100 text-sky-800'
+                    }`}
+                  >
+                    {log.role === 'MASTER_ADMIN' ? 'Master' : 'Júnior'}
+                  </span>
+                  <span className="font-bold text-gray-900">{log.managerName}</span>
+                  <span className="text-gray-600">{ACTION_LABELS[log.action] || log.action}</span>
+                  {log.details && (
+                    <span className="text-gray-400 text-[11px]">— {log.details}</span>
+                  )}
                 </div>
+                <span className="text-[11px] text-gray-400 font-mono shrink-0">
+                  {new Date(log.timestamp).toLocaleString('pt-AO')}
+                </span>
               </div>
+            ))}
+          </div>
+        )}
+      </div>
 
-              {/* Nome do Administrador */}
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Nome / Identificação <span className="text-gray-400 font-normal">(Opcional)</span>
+      {/* Layer 4 Google Authenticator Setup Card */}
+      <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
+              <Smartphone className="w-5 h-5" />
+            </div>
+            <div>
+              <h4 className="text-base font-black text-gray-900">
+                4ª Camada: Google Authenticator (Master Admin)
+              </h4>
+              <p className="text-xs text-gray-500">
+                Esta camada protege o acesso Master Admin e é opcional para Gestores Juniores.
+              </p>
+            </div>
+          </div>
+          <span
+            className={`px-3 py-1 rounded-full text-xs font-black shrink-0 ${
+              totpEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+            }`}
+          >
+            {totpEnabled ? 'Ativa' : 'Por Vincular'}
+          </span>
+        </div>
+
+        {totpError && (
+          <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-2 text-xs text-rose-800">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <span>{totpError}</span>
+          </div>
+        )}
+
+        {totpLoading ? (
+          <div className="py-6 flex items-center justify-center gap-2 text-xs text-gray-500">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>A verificar estado da 4ª camada...</span>
+          </div>
+        ) : totpEnabled ? (
+          <div className="space-y-4">
+            <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-xs text-emerald-900 space-y-1">
+              <div className="font-black flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                <span>Google Authenticator vinculado e ativo</span>
+              </div>
+              {enabledAt && (
+                <div className="text-emerald-700">
+                  Ativado em: {new Date(enabledAt).toLocaleString('pt-AO')}
+                </div>
+              )}
+              <p className="text-emerald-800 pt-1">
+                Para entrar como Master Admin, é necessário validar as 3 senhas + código dinâmico de 6 dígitos.
+              </p>
+            </div>
+
+            {!showDisableForm ? (
+              <button
+                type="button"
+                onClick={() => setShowDisableForm(true)}
+                className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-2 transition"
+              >
+                <Power className="w-4 h-4" />
+                <span>Desvincular Google Authenticator</span>
+              </button>
+            ) : (
+              <form onSubmit={handleDisableTotp} className="p-4 bg-gray-50 rounded-2xl border border-gray-200 space-y-3">
+                <label className="block text-xs font-bold text-gray-800">
+                  Introduza o código atual de 6 dígitos para desativar a 4ª camada:
                 </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <div className="flex gap-2">
                   <input
                     type="text"
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    placeholder="ex: Gestor Marcos"
-                    className="w-full pl-9 pr-3 py-2.5 bg-white border border-gray-300 rounded-xl text-xs font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#70375E] focus:border-transparent"
+                    inputMode="numeric"
+                    maxLength={6}
+                    required
+                    value={disableCode}
+                    onChange={(e) => setDisableCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="000000"
+                    className="w-36 px-3 py-2 text-center font-mono font-bold bg-white border border-gray-300 rounded-xl"
                   />
-                </div>
-              </div>
-
-              {/* Função / Cargo */}
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Função / Permissão
-                </label>
-                <div className="relative">
-                  <Shield className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <select
-                    value={newRole}
-                    onChange={(e) =>
-                      setNewRole(e.target.value as 'ADMINISTRADOR_CHEFE' | 'GESTOR_LOJA')
-                    }
-                    className="w-full pl-9 pr-3 py-2.5 bg-white border border-gray-300 rounded-xl text-xs font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#70375E] focus:border-transparent"
+                  <button
+                    type="submit"
+                    disabled={totpActionLoading || disableCode.length !== 6}
+                    className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold disabled:opacity-50"
                   >
-                    <option value="GESTOR_LOJA">Gestor de Loja (Acesso ao Painel)</option>
-                    <option value="ADMINISTRADOR_CHEFE">Administrador Chefe (Acesso Total)</option>
-                  </select>
+                    {totpActionLoading ? 'A validar...' : 'Confirmar Desativação'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowDisableForm(false)}
+                    className="px-3 py-2 text-xs text-gray-600 hover:text-gray-900"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        ) : qrDataUrl && secretKey ? (
+          <div className="space-y-4">
+            <div className="p-4 bg-[#FAF6F8] border border-[#E9D6EA] rounded-2xl flex flex-col sm:flex-row items-center gap-5">
+              <img
+                src={qrDataUrl}
+                alt="QR Code Google Authenticator"
+                className="w-44 h-44 rounded-2xl border border-gray-200 bg-white p-2 shadow-xs shrink-0"
+              />
+              <div className="space-y-2.5 text-xs text-gray-700">
+                <p className="font-bold text-gray-900 text-sm">
+                  Passos para ativar no telemóvel:
+                </p>
+                <ol className="list-decimal pl-4 space-y-1">
+                  <li>Abra a aplicação <strong>Google Authenticator</strong> no seu telemóvel.</li>
+                  <li>Toque no ícone <strong>+</strong> e escolha <strong>Ler código QR</strong>.</li>
+                  <li>Aponte a câmara para o código ao lado (ou insira a chave manual abaixo).</li>
+                  <li>Introduza o código de 6 dígitos gerado para confirmar e ativar.</li>
+                </ol>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <code className="px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg font-mono text-[11px] font-bold text-[#70375E] select-all break-all">
+                    {secretKey}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(secretKey);
+                      showNotification('Chave manual copiada!', 'success');
+                    }}
+                    className="p-1.5 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 text-gray-600"
+                    title="Copiar chave"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             </div>
 
-            <div className="flex justify-end pt-2">
+            <form onSubmit={handleConfirmSetup} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                required
+                value={verifyCode}
+                onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="Código de 6 dígitos"
+                className="sm:w-52 px-4 py-2.5 text-center font-mono text-lg font-black tracking-widest bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#70375E]"
+              />
               <button
                 type="submit"
-                className="px-4 py-2.5 bg-[#70375E] hover:bg-[#5A2548] text-white font-bold text-xs rounded-xl transition flex items-center gap-2 active:scale-95 shadow-xs cursor-pointer"
+                disabled={totpActionLoading || verifyCode.length !== 6}
+                className="px-5 py-2.5 bg-[#70375E] hover:bg-[#582749] text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-50"
               >
-                <UserPlus className="w-4 h-4 text-[#ECA172]" />
-                <span>Autorizar e Adicionar Administrador</span>
+                {totpActionLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4" />
+                )}
+                <span>Confirmar e Ativar 4ª Camada</span>
               </button>
-            </div>
-          </form>
-        </div>
-
-        {/* Lista de Administradores Registados */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
-              Administradores Ativos com Acesso à Gerência
-            </h4>
-            <span className="text-xs text-gray-400">
-              {adminRecords.length} {adminRecords.length === 1 ? 'conta' : 'contas'}
-            </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setQrDataUrl(null);
+                  setSecretKey(null);
+                }}
+                className="px-3 py-2 text-xs text-gray-500 hover:text-gray-800"
+              >
+                Cancelar
+              </button>
+            </form>
           </div>
-
-          <div className="divide-y divide-gray-100 border border-gray-200 rounded-2xl overflow-hidden bg-white shadow-2xs">
-            {adminRecords.map((record) => {
-              const isPrimary =
-                record.isPrimary ||
-                record.email.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
-
-              return (
-                <div
-                  key={record.email}
-                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-gray-50/60 transition"
-                >
-                  <div className="flex items-start sm:items-center gap-3.5">
-                    {/* Google Icon Pill */}
-                    <div className="w-10 h-10 rounded-xl bg-white border border-gray-200 flex items-center justify-center shrink-0 shadow-2xs">
-                      <svg className="w-5 h-5" viewBox="0 0 24 24">
-                        <path
-                          fill="#4285F4"
-                          d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                        />
-                        <path
-                          fill="#EA4335"
-                          d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                        />
-                      </svg>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-gray-900 text-sm">{record.name}</span>
-                        {isPrimary ? (
-                          <span className="text-[10px] bg-emerald-100 text-emerald-900 font-extrabold px-2 py-0.5 rounded-full uppercase">
-                            Titular • Principal
-                          </span>
-                        ) : (
-                          <span className="text-[10px] bg-purple-100 text-purple-900 font-bold px-2 py-0.5 rounded-full">
-                            {record.role === 'ADMINISTRADOR_CHEFE' ? 'Administrador' : 'Gestor de Loja'}
-                          </span>
-                        )}
-                        <span className="text-[10px] bg-gray-100 text-gray-600 font-mono px-1.5 py-0.5 rounded">
-                          Ativo
-                        </span>
-                      </div>
-                      <div className="font-mono text-xs text-gray-600 mt-0.5">{record.email}</div>
-                      {record.addedAt && (
-                        <div className="text-[10px] text-gray-400 mt-0.5 flex items-center gap-1">
-                          <Clock className="w-3 h-3" />
-                          <span>Adicionado em: {new Date(record.addedAt).toLocaleDateString('pt-AO')}</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 self-end sm:self-center">
-                    {isPrimary ? (
-                      <span className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 font-bold px-3 py-1 rounded-xl flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Protegido</span>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleRemove(record.email, record.name)}
-                        className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 hover:text-rose-800 border border-rose-200 font-bold text-xs rounded-xl transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
-                        title={`Remover acesso de ${record.email}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Revogar Acesso</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Informação sobre E-mail Desautorizado e Bloqueado */}
-        <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl space-y-1.5 text-xs text-rose-900">
-          <div className="font-bold flex items-center gap-1.5 text-rose-950">
-            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-            <span>Contas Bloqueadas &amp; Segurança:</span>
-          </div>
-          <p className="text-rose-800 leading-relaxed">
-            O e-mail <strong className="font-mono">alikhatoun.socialmedia@gmail.com</strong> foi permanentemente revogado e excluído do sistema administrativo. Quaisquer tentativas de autenticação com este endereço são bloqueadas na origem.
-          </p>
-        </div>
-
-        {onLogout && (
-          <div className="pt-3 flex justify-between items-center border-t border-gray-100">
-            <span className="text-xs text-gray-500 font-medium">
-              Sessão de gerência salva com segurança neste dispositivo.
-            </span>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-xs text-gray-600 leading-relaxed">
+              De momento, a 4ª camada encontra-se <strong>desativada</strong>. Clique abaixo para gerar o código QR exclusivo e vincular com o Google Authenticator.
+            </p>
             <button
               type="button"
-              onClick={onLogout}
-              className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+              disabled={totpActionLoading}
+              onClick={handleStartSetup}
+              className="px-5 py-3 rounded-xl bg-[#70375E] hover:bg-[#582749] text-white text-xs font-bold flex items-center gap-2 shadow-xs transition active:scale-95 disabled:opacity-50"
             >
-              <span>Terminar Sessão</span>
+              {totpActionLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <QrCode className="w-4 h-4 text-[#ECA172]" />
+              )}
+              <span>Configurar Google Authenticator (4ª Camada)</span>
             </button>
           </div>
         )}
+      </div>
+
+      {/* Layers Summary */}
+      <div className="bg-white rounded-3xl p-5 border border-gray-200 shadow-xs">
+        <div className="flex items-center gap-2 mb-3">
+          <ShieldCheck className="w-4 h-4 text-[#70375E]" />
+          <span className="text-xs font-black text-gray-900 uppercase">Resumo de Segurança da Plataforma</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+          <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center gap-2 font-bold text-emerald-900">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>1ª Camada de Senha</span>
+          </div>
+          <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center gap-2 font-bold text-emerald-900">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>2ª Camada de Senha</span>
+          </div>
+          <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center gap-2 font-bold text-emerald-900">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>3ª Camada de Senha</span>
+          </div>
+          <div
+            className={`p-3 rounded-2xl border flex items-center gap-2 font-bold ${
+              totpEnabled
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-gray-50 border-gray-200 text-gray-600'
+            }`}
+          >
+            {totpEnabled ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <Lock className="w-4 h-4 text-gray-400 shrink-0" />
+            )}
+            <span>4ª Google Authenticator</span>
+          </div>
+        </div>
       </div>
     </div>
   );

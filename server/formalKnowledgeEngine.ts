@@ -114,8 +114,7 @@ export function generateFormalKnowledgeResponse(ctx: AssistantContext): string {
         `Garantia e Procedência:\n` +
         `Todos os nossos artigos são submetidos a rigoroso controlo de conformidade antes da sua expedição. O(A) Senhor(a) dispõe da prerrogativa de examinar minuciosamente o artigo no ato da receção pelo estafeta em Luanda antes de efetuar a respetiva liquidação financeira.\n\n` +
         `Para formalizar a aquisição deste artigo com entrega ao domicílio, poderá proceder à inclusão na sacola digital neste portal ou contactar diretamente a nossa Direção Comercial através dos terminais telefónicos / WhatsApp:\n` +
-        `- Sr. Ali Khatoun: +244 947 876 304\n` +
-        `- Sr. Joselito Belo: +244 947 495 751\n\n` +
+        `- Sr. Ali Khatoun: +244 947 876 304\n\n` +
         `Permaneço ao seu inteiro e respeitoso dispor.`
       );
     }
@@ -148,8 +147,7 @@ export function generateFormalKnowledgeResponse(ctx: AssistantContext): string {
       `Em conformidade com as nossas diretrizes de transparência comercial, o(a) Estimado(a) Cliente usufrui do direito inalienável de inspecionar a encomenda no ato da entrega e verificar a conformidade dos artigos antes de liquidar o pagamento.\n\n` +
       `3. Formalização da Entrega:\n` +
       `Poderá indicar a morada exata de receção diretamente no fecho da encomenda neste portal ou transmiti-la aos nossos coordenadores comerciais pelos contactos:\n` +
-      `- Sr. Ali Khatoun: +244 947 876 304\n` +
-      `- Sr. Joselito Belo: +244 947 495 751\n\n` +
+      `- Sr. Ali Khatoun: +244 947 876 304\n\n` +
       `Encontro-me à sua nobre disposição para os devidos efeitos.`
     );
   }
@@ -179,8 +177,8 @@ export function generateFormalKnowledgeResponse(ctx: AssistantContext): string {
       `O nosso estafeta faz-se acompanhar de terminal TPA móvel no momento da entrega, possibilitando o pagamento com qualquer cartão de débito Multicaixa nacional.\n\n` +
       `3. Numerário em Moeda Corrente Nacional:\n` +
       `Aceitamos pagamento em dinheiro físico (Kwanzas / AOA), solicitando-se que seja informado previamente caso haja necessidade de troco para notas de valor superior.\n\n` +
-      `4. Emissão de Fatura Comercial e Proforma:\n` +
-      `Para empresas, colégios e entidades públicas ou privadas, emitimos faturas proforma e comerciais em conformidade legal com os requisitos da Administração Geral Tributária (AGT), bastando disponibilizar o respetivo NIF institucional.\n\n` +
+      `4. Emissão de Fatura Comercial e Recibo de Pagamento:\n` +
+      `A fatura oficial e o recibo de pagamento são emitidos após a aprovação e confirmação da venda pela administração da Sem Saída, em conformidade legal com os requisitos da Administração Geral Tributária (AGT).\n\n` +
       `Permanecemos com elevada consideração ao seu inteiro dispor.`
     );
   }
@@ -207,7 +205,7 @@ export function generateFormalKnowledgeResponse(ctx: AssistantContext): string {
       `- Telefone de Apoio Local: +244 947 876 304.\n\n` +
       `2. Sede e Armazém Central - Bairro São Paulo:\n` +
       `- Localização: Província de Luanda, Distrito Urbano do Rangel, Bairro São Paulo, Rua Cônego Manuel das Neves.\n` +
-      `- Telefone de Apoio Local: +244 947 495 751.\n\n` +
+      `- Telefone Oficial: +244 947 876 304.\n\n` +
       `3. Período de Atendimento ao Público:\n` +
       `- De Segunda-feira a Sábado: Das 08h00 às 17h30 (atendimento contínuo).\n` +
       `- Domingos e Feriados Nacionais: O portal digital mantém-se operacional 24 horas por dia para registo de encomendas com expedição programada para o primeiro dia útil subsequente.\n\n` +
@@ -231,8 +229,6 @@ export function generateFormalKnowledgeResponse(ctx: AssistantContext): string {
       `Informo que a equipa de coordenação comercial da Sem Saída encontra-se ao seu dispor para atendimento personalizado através das seguintes linhas oficiais de comunicação:\n\n` +
       `- Direção Comercial e Atendimento Geral: Sr. Ali Khatoun\n` +
       `  Terminal / WhatsApp: +244 947 876 304\n\n` +
-      `- Gestão de Logística e Apoio ao Cliente: Sr. Joselito Belo\n` +
-      `  Terminal / WhatsApp: +244 947 495 751\n\n` +
       `- Correio Eletrónico Institucional:\n` +
       `  contacto@semsaida.ao\n\n` +
       `Os nossos consultores comerciais possuem competência para acolher pedidos em grande escala, elaborar cotações formais para empresas e coordenar entregas com caráter de urgência.\n\n` +
@@ -274,7 +270,7 @@ export function generateFormalKnowledgeResponse(ctx: AssistantContext): string {
     `- Entregas ao domicílio em toda a extensão da província de Luanda, operadas por estafetas motorizados credenciados, com possibilidade de conferência prévia da mercadoria;\n` +
     `- Modalidades de pagamento convenientes: Multicaixa Express, TPA móvel na entrega e numerário em Kwanzas;\n` +
     `- Duas unidades comerciais físicas abertas ao público: Morro Bento (defronte ao Hotel Fleuma) e Sede no Bairro São Paulo (Rua Cônego Manuel das Neves).\n\n` +
-    `Caso pretenda esclarecimentos técnicos específicos sobre algum artigo ou deseje formalizar uma encomenda imediata, poderá contactar diretamente a Direção Comercial pelos terminais +244 947 876 304 (Sr. Ali Khatoun) ou +244 947 495 751 (Sr. Joselito Belo).\n\n` +
+    `Caso pretenda esclarecimentos técnicos específicos sobre algum artigo ou deseje formalizar uma encomenda imediata, poderá contactar diretamente a Direção Comercial pelo terminal +244 947 876 304 (Sr. Ali Khatoun).\n\n` +
     `Permanecemos com total deferência à sua nobre disposição.`
   );
 }

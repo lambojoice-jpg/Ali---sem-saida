@@ -39,17 +39,21 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAPKModal,
 }) => {
   const [logoClickCount, setLogoClickCount] = useState(0);
+  const logoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleBrandClick = () => {
     onNavigateHome();
-    const nextCount = logoClickCount + 1;
-    setLogoClickCount(nextCount);
+    if (logoTimerRef.current) {
+      clearTimeout(logoTimerRef.current);
+    }
 
-    if (nextCount >= 3) {
-      if (onOpenAdmin) onOpenAdmin();
+    const nextCount = logoClickCount + 1;
+    if (nextCount >= 10) {
       setLogoClickCount(0);
+      if (onOpenAdmin) onOpenAdmin();
     } else {
-      setTimeout(() => setLogoClickCount(0), 3000);
+      setLogoClickCount(nextCount);
+      logoTimerRef.current = setTimeout(() => setLogoClickCount(0), 4000);
     }
   };
 

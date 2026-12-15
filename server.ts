@@ -1,20 +1,120 @@
-import express from 'express';
+import express, { type Request } from 'express';
 import path from 'path';
+import fs from 'fs';
+import crypto from 'crypto';
 import dotenv from 'dotenv';
+import QRCode from 'qrcode';
 import { GoogleGenAI } from '@google/genai';
-import {
-  generateFormalKnowledgeResponse,
-  sanitizeFormalText,
-} from './server/formalKnowledgeEngine';
+import { generateFormalKnowledgeResponse } from './server/formalKnowledgeEngine';
 import { STORE_KNOWLEDGE_SYSTEM_PROMPT } from './server/storeKnowledge';
-import { PRODUCTS_CATALOG } from './src/data/catalog';
+import {
+  AdminSession,
+  buildOtpAuthUri,
+  createAdminSession,
+  createRateLimiter,
+  createTotpChallenge,
+  deleteTotpChallenge,
+  extractBearerToken,
+  generateTotpSecret,
+  getActiveSessionsSummary,
+  getAdminSessionByToken,
+  getTotpChallenge,
+  requireAdminAuth,
+  requireMasterAdmin,
+  revokeAdminSession,
+  revokeSessionsByManagerId,
+  verifyTotpToken,
+} from './server/security';
+import {
+  activateTotpWithPendingSecret,
+  addAuditLog,
+  approveOrderAndIssueDocuments,
+  createCustomerOrder,
+  createJuniorManager,
+  deleteJuniorManager,
+  deleteOrder,
+  disableTotp,
+  findMatchingJuniorManager,
+  getAllOrders,
+  getAuditLogs,
+  getPublicCatalogSnapshot,
+  getPublicJuniorManagers,
+  getPublicOrderStatus,
+  getServerDatabaseStatus,
+  getStoreState,
+  getTotpState,
+  onCatalogChange,
+  recordManagerLogin,
+  removeBanner,
+  removeCampaign,
+  removeDeliveryZone,
+  removeProduct,
+  removeVideo,
+  resetDeliveryZones,
+  resetProductsToFactory,
+  setCustomLogo,
+  setPendingTotpSecret,
+  updateJuniorManagerMeta,
+  updateJuniorManagerPasswords,
+  updateOrderStatus,
+  updateProductPriceById,
+  upsertBanner,
+  upsertCampaign,
+  upsertDeliveryZone,
+  upsertProduct,
+  upsertVideo,
+} from './server/storeDb';
+import {
+  buildLiveCatalogContext,
+  getAiScalabilityStats,
+  invalidateAiCache,
+  normalizeQueryKey,
+  runWithCoalescingAndLimit,
+} from './server/aiScalability';
 
 dotenv.config();
 
 const app = express();
 const PORT = 3000;
+const UPLOADS_DIR = path.resolve(process.cwd(), 'public', 'uploads');
 
-app.use(express.json({ limit: '5mb' }));
+if (!fs.existsSync(UPLOADS_DIR)) {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+}
+
+// Keep AI cache strictly in sync whenever catalog or delivery zones change
+onCatalogChange(() => {
+  invalidateAiCache();
+});
+
+// Basic security headers (no X-Frame-Options so preview iframe continues working)
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+app.use(express.json({ limit: '10mb' }));
+app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '7d', immutable: true }));
+
+// Rate limiters tuned for 50,000+ visitors while blocking brute force
+const authRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 15,
+  message: 'Demasiadas tentativas de autenticação. Aguarde 1 minuto e tente novamente.',
+});
+
+const aiRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 40,
+  message: 'Limite de consultas atingido temporariamente. Aguarde alguns segundos.',
+});
+
+const orderRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 15,
+  message: 'Muitos pedidos submetidos em sequência. Aguarde um momento.',
+});
 
 // Candidate Gemini models prioritizing ultra-low latency (<800ms) and high availability
 const GEMINI_MODELS = [
@@ -23,25 +123,7 @@ const GEMINI_MODELS = [
   'gemini-3.1-flash-lite',
 ];
 
-// Fast helper to find relevant products in the store's official 43-item catalog
-function findRelevantCatalogProducts(query: string) {
-  if (!query) return [];
-  const normalizedQuery = query.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const tokens = normalizedQuery.split(/[\s,?.!;:()]+/).filter((t) => t.length >= 3);
-  if (tokens.length === 0) return [];
-
-  return PRODUCTS_CATALOG.filter((p) => {
-    const pText = `${p.name} ${p.category} ${p.description} ${p.features.join(' ')}`
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '');
-    return tokens.some((token) => pText.includes(token));
-  }).slice(0, 4);
-}
-
-// Lazy initialization of GoogleGenAI client
 let aiClient: GoogleGenAI | null = null;
-
 function getGeminiClient(): GoogleGenAI | null {
   if (!aiClient && process.env.GEMINI_API_KEY) {
     aiClient = new GoogleGenAI({
@@ -56,198 +138,801 @@ function getGeminiClient(): GoogleGenAI | null {
   return aiClient;
 }
 
-// Health check endpoint
-app.get('/api/health', (req, res) => {
-  const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY);
-  res.json({
-    status: 'ok',
-    store: 'Sem Saída - Loja Online Angola',
-    geminiConfigured: hasGeminiKey,
-    timestamp: new Date().toISOString(),
-  });
-});
-
-// Helper to guarantee clean, human responses without any asterisks
 function cleanResponse(text: string): string {
   if (!text) return '';
-  // Strictly remove all asterisks (* and **) from the response
   let cleaned = text.replace(/\*/g, '');
-  // Clean redundant horizontal spaces while preserving line breaks
   cleaned = cleaned.replace(/[ \t]{2,}/g, ' ');
   return cleaned.trim();
 }
 
-// Product & General Store AI Assistant Endpoint (Powered by Google Gemini)
-app.post('/api/ai/product-assistant', async (req, res) => {
+function isSafeImageUrl(url: unknown): boolean {
+  if (typeof url !== 'string' || !url.trim()) return false;
+  const trimmed = url.trim();
+  if (trimmed.startsWith('/uploads/') || trimmed.startsWith('/assets/')) return true;
+  if (trimmed.startsWith('data:image/')) return true;
   try {
-    const {
-      productName,
-      sku,
-      category,
-      currentPrice,
-      originalPrice,
-      stock,
-      description,
-      features = [],
-      usageGuide = [],
-      troubleshootingTips = [],
-      question,
-      chatHistory = [],
-    } = req.body;
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
 
-    if (!question || typeof question !== 'string') {
-      return res.status(400).json({ error: 'Pergunta obrigatória.' });
+/* =====================================================================
+   PUBLIC STORE & HEALTH ENDPOINTS (High-Throughput Cached)
+   ===================================================================== */
+
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    store: 'Sem Saída - Loja Online Angola',
+    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    db: getServerDatabaseStatus(),
+    ai: getAiScalabilityStats(),
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.get('/api/store-status', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=15');
+  res.json({
+    online: true,
+    ...getServerDatabaseStatus(),
+  });
+});
+
+app.get('/api/catalog', (req, res) => {
+  const snapshot = getPublicCatalogSnapshot();
+  const etag = `"cat-v${snapshot.version}"`;
+  res.setHeader('ETag', etag);
+  res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+  if (req.headers['if-none-match'] === etag) {
+    res.status(304).end();
+    return;
+  }
+  res.json(snapshot);
+});
+
+app.get('/api/products', (req, res) => {
+  const s = getStoreState();
+  res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+  res.json({ version: s.version, products: s.products });
+});
+
+/* =====================================================================
+   PUBLIC CUSTOMER ORDERS (No Invoice/Receipt until Admin Approval)
+   ===================================================================== */
+
+const orderIdempotencyMap = new Map<string, ReturnType<typeof createCustomerOrder>>();
+
+app.post('/api/orders', orderRateLimiter, (req, res) => {
+  try {
+    const body = req.body;
+    if (!body?.customer?.name || !body?.customer?.phone || !Array.isArray(body?.items) || body.items.length === 0) {
+      res.status(400).json({ error: 'Dados do pedido incompletos.' });
+      return;
+    }
+    const headerKey = req.header('X-Idempotency-Key');
+    const idempotencyKey =
+      (typeof headerKey === 'string' && headerKey.trim()) ||
+      (typeof body?.idempotencyKey === 'string' && body.idempotencyKey.trim()) ||
+      '';
+
+    if (idempotencyKey && orderIdempotencyMap.has(idempotencyKey)) {
+      res.status(200).json({
+        success: true,
+        deduplicated: true,
+        order: orderIdempotencyMap.get(idempotencyKey),
+      });
+      return;
     }
 
-    const ai = getGeminiClient();
-
-    // If Gemini API is not yet configured, fall back to formal engine
-    if (!ai) {
-      const formalAnswer = generateFormalKnowledgeResponse({
-        productName,
-        sku,
-        category,
-        currentPrice,
-        originalPrice,
-        stock,
-        description,
-        features,
-        usageGuide,
-        troubleshootingTips,
-        question,
-        chatHistory,
-      });
-
-      return res.json({
-        answer: formalAnswer,
-        source: 'formal-knowledge-engine',
-        geminiConfigured: false,
-      });
-    }
-
-    // Prepare contextual information based on specific product or matching catalog items
-    let productDirectContext = '';
-    if (productName && productName !== 'Loja Sem Saída Luanda') {
-      const formattedPrice = currentPrice
-        ? `${Number(currentPrice).toLocaleString('pt-AO')} Kz`
-        : 'Consultar';
-      const formattedOriginal = originalPrice
-        ? `${Number(originalPrice).toLocaleString('pt-AO')} Kz`
-        : '';
-      const stockInfo = stock !== undefined ? `${stock} unidades` : 'Em stock';
-
-      productDirectContext = `\n\nARTIGO EM CONSULTA DIRETA PELO CLIENTE:
-Nome do Artigo: ${productName}
-SKU: ${sku || 'N/A'}
-Categoria: ${category || 'Geral'}
-Preço Atual: ${formattedPrice}${formattedOriginal ? ` (Preço Anterior: ${formattedOriginal})` : ''}
-Disponibilidade: ${stockInfo}
-${description ? `Descrição: ${description}\n` : ''}${features?.length ? `Características Principais: ${features.join(', ')}\n` : ''}${usageGuide?.length ? `Guia de Utilização: ${usageGuide.join('; ')}\n` : ''}`;
-    } else {
-      // General inquiry: search the 43-item catalog combining the new question with recent chat context
-      const previousTurnsText = (chatHistory || [])
-        .slice(-6)
-        .map((m: any) => m.text || '')
-        .join(' ');
-      const contextualSearchQuery = `${question} ${previousTurnsText}`;
-      const matched = findRelevantCatalogProducts(contextualSearchQuery);
-      if (matched.length > 0) {
-        productDirectContext =
-          '\n\nDADOS FACTUAIS DE ARTIGOS DO CATÁLOGO RELEVANTES PARA ESTA CONSULTA:\n' +
-          matched
-            .map(
-              (p) =>
-                `- Artigo: ${p.name} | Preço Atual: ${p.currentPrice.toLocaleString('pt-AO')} Kz (Antes: ${p.originalPrice.toLocaleString('pt-AO')} Kz) | SKU: ${p.sku} | Stock: ${p.stock} un. | Categoria: ${p.category} | Especificações: ${p.description}`
-            )
-            .join('\n');
+    const created = createCustomerOrder(body);
+    if (idempotencyKey) {
+      orderIdempotencyMap.set(idempotencyKey, created);
+      // Bound in-memory idempotency cache
+      if (orderIdempotencyMap.size > 5000) {
+        const oldestKey = orderIdempotencyMap.keys().next().value;
+        if (oldestKey) orderIdempotencyMap.delete(oldestKey);
       }
     }
+    res.status(201).json({ success: true, order: created });
+  } catch (err) {
+    console.error('Erro ao registar pedido:', err);
+    res.status(500).json({ error: 'Não foi possível registar o pedido no momento.' });
+  }
+});
 
-    const fullSystemInstruction = `${STORE_KNOWLEDGE_SYSTEM_PROMPT}${productDirectContext}`;
+app.get('/api/orders/track/:orderNumber', (req, res) => {
+  const result = getPublicOrderStatus(req.params.orderNumber || '');
+  if (!result) {
+    res.status(404).json({ error: 'Pedido não encontrado.' });
+    return;
+  }
+  res.json({ order: result });
+});
 
-    // Format chat history as clean, natural conversation dialogue
-    let conversationDialogue = '';
-    if (chatHistory && Array.isArray(chatHistory) && chatHistory.length > 0) {
-      const dialogueLines = chatHistory
-        .slice(-8)
-        .map((m: any) => {
-          const roleLabel = m.role === 'user' ? 'Cliente' : 'Assessor Sem Saída';
-          const text = String(m.text || '').replace(/\*/g, '').trim();
-          return text ? `${roleLabel}: ${text}` : '';
-        })
-        .filter(Boolean);
+/* =====================================================================
+   RBAC AUTH: 3-LAYER JUNIOR MANAGER & 4-LAYER GOOGLE AUTH MASTER ADMIN
+   ===================================================================== */
 
-      if (dialogueLines.length > 0) {
-        conversationDialogue = `HISTÓRICO DO DIÁLOGO RECENTE ENTRE O CLIENTE E O ASSESSOR:\n${dialogueLines.join(
-          '\n\n'
-        )}\n\n`;
-      }
+app.post('/api/admin/auth/login', authRateLimiter, (req, res) => {
+  const { layer1 = '', layer2 = '', layer3 = '' } = req.body || {};
+
+  if (typeof layer1 !== 'string' || typeof layer2 !== 'string' || typeof layer3 !== 'string') {
+    res.status(400).json({ error: 'Introduza as 3 camadas de senha obrigatórias.' });
+    return;
+  }
+
+  const matchedManager = findMatchingJuniorManager(layer1, layer2, layer3);
+  if (!matchedManager) {
+    res.status(401).json({
+      success: false,
+      error: 'Uma ou mais das 3 camadas de senha estão incorretas ou a conta está desativada.',
+    });
+    return;
+  }
+
+  const totp = getTotpState();
+  const challenge = createTotpChallenge(matchedManager.id, matchedManager.name);
+
+  res.json({
+    success: true,
+    chooseRole: true,
+    challengeToken: challenge.token,
+    managerName: matchedManager.name,
+    totpEnabled: Boolean(totp.enabled && totp.secret),
+    message: '3 camadas confirmadas! Escolha entrar como Gestor Júnior ou avance com a 4ª camada para Master Admin.',
+  });
+});
+
+app.post('/api/admin/auth/enter-junior', authRateLimiter, (req, res) => {
+  const { challengeToken } = req.body || {};
+  const challenge = getTotpChallenge(challengeToken);
+  if (!challenge) {
+    res.status(401).json({
+      success: false,
+      error: 'Sessão de validação expirada. Introduza novamente as 3 camadas de senha.',
+    });
+    return;
+  }
+
+  deleteTotpChallenge(challengeToken);
+  recordManagerLogin(challenge.managerId);
+  const session = createAdminSession({
+    role: 'GESTOR_JUNIOR',
+    managerId: challenge.managerId,
+    name: challenge.managerName,
+    totpVerified: false,
+  });
+
+  addAuditLog({
+    managerId: challenge.managerId,
+    managerName: challenge.managerName,
+    role: 'GESTOR_JUNIOR',
+    action: 'LOGIN_JUNIOR',
+    details: 'Entrou no painel como Gestor Júnior (3 camadas)',
+  });
+
+  const totp = getTotpState();
+  res.json({
+    success: true,
+    token: session.token,
+    admin: {
+      id: session.managerId,
+      name: session.name,
+      role: session.role,
+      loginAt: new Date(session.createdAt).toISOString(),
+      totpEnabled: totp.enabled,
+    },
+    message: `Bem-vindo(a), ${session.name}! Sessão iniciada como Gestor Júnior.`,
+  });
+});
+
+app.post('/api/admin/auth/verify-totp', authRateLimiter, (req, res) => {
+  const { challengeToken, code } = req.body || {};
+  const challenge = getTotpChallenge(challengeToken);
+  if (!challenge) {
+    res.status(401).json({
+      success: false,
+      error: 'Sessão de verificação expirada. Introduza novamente as 3 camadas de senha.',
+    });
+    return;
+  }
+
+  const totp = getTotpState();
+  if (!totp.enabled || !totp.secret) {
+    res.status(400).json({
+      success: false,
+      error: 'A 4ª camada (Google Authenticator) ainda não está vinculada. Configure-a abaixo para ativar o Master Admin.',
+    });
+    return;
+  }
+
+  if (!verifyTotpToken(totp.secret, String(code || ''))) {
+    res.status(401).json({
+      success: false,
+      error: 'Código do Google Authenticator inválido ou expirado. Tente o código atual de 6 dígitos.',
+    });
+    return;
+  }
+
+  deleteTotpChallenge(challengeToken);
+  recordManagerLogin(challenge.managerId);
+  const session = createAdminSession({
+    role: 'MASTER_ADMIN',
+    managerId: 'master-admin',
+    name: 'Master Admin',
+    totpVerified: true,
+  });
+
+  addAuditLog({
+    managerId: session.managerId,
+    managerName: session.name,
+    role: 'MASTER_ADMIN',
+    action: 'LOGIN_MASTER',
+    details: 'Acedeu como Master Admin (3 camadas + Google Authenticator)',
+  });
+
+  res.json({
+    success: true,
+    token: session.token,
+    admin: {
+      id: session.managerId,
+      name: session.name,
+      role: session.role,
+      loginAt: new Date(session.createdAt).toISOString(),
+      totpEnabled: true,
+    },
+    message: '4ª camada validada! Bem-vindo(a), Master Admin.',
+  });
+});
+
+// First-time binding of Google Authenticator for Master Admin (ONLY when not yet enabled)
+app.post('/api/admin/auth/setup-totp-initial', authRateLimiter, async (req, res) => {
+  const { challengeToken } = req.body || {};
+  const challenge = getTotpChallenge(challengeToken);
+  if (!challenge) {
+    res.status(401).json({ error: 'Sessão expirada. Introduza novamente as 3 camadas.' });
+    return;
+  }
+  const totp = getTotpState();
+  if (totp.enabled && totp.secret) {
+    res.status(403).json({ error: 'Google Authenticator já está vinculado. Introduza o código de 6 dígitos.' });
+    return;
+  }
+  try {
+    const secret = generateTotpSecret(20);
+    setPendingTotpSecret(secret);
+    const otpauthUri = buildOtpAuthUri(secret, 'Master Admin Sem Saida', 'Sem Saida Luanda');
+    const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
+      width: 240,
+      margin: 2,
+      color: { dark: '#451B38', light: '#FFFFFF' },
+    });
+    res.json({ success: true, secret, qrDataUrl });
+  } catch {
+    res.status(500).json({ error: 'Falha ao gerar QR Code do Google Authenticator.' });
+  }
+});
+
+app.post('/api/admin/auth/confirm-totp-initial', authRateLimiter, (req, res) => {
+  const { challengeToken, code } = req.body || {};
+  const challenge = getTotpChallenge(challengeToken);
+  if (!challenge) {
+    res.status(401).json({ error: 'Sessão expirada. Introduza novamente as 3 camadas.' });
+    return;
+  }
+  const totp = getTotpState();
+  if (totp.enabled && totp.secret) {
+    res.status(403).json({ error: 'Google Authenticator já se encontra ativo.' });
+    return;
+  }
+  if (!totp.pendingSecret) {
+    res.status(400).json({ error: 'Gere primeiro o QR Code para vincular o Google Authenticator.' });
+    return;
+  }
+  if (!verifyTotpToken(totp.pendingSecret, String(code || ''))) {
+    res.status(400).json({ error: 'Código incorreto. Verifique a hora do telemóvel e tente o código atual.' });
+    return;
+  }
+
+  activateTotpWithPendingSecret();
+  deleteTotpChallenge(challengeToken);
+  const session = createAdminSession({
+    role: 'MASTER_ADMIN',
+    managerId: 'master-admin',
+    name: 'Master Admin',
+    totpVerified: true,
+  });
+
+  addAuditLog({
+    managerId: session.managerId,
+    managerName: session.name,
+    role: 'MASTER_ADMIN',
+    action: 'TOTP_ACTIVATED',
+    details: '4ª camada (Google Authenticator) vinculada e Master Admin ativado',
+  });
+
+  res.json({
+    success: true,
+    token: session.token,
+    admin: {
+      id: session.managerId,
+      name: session.name,
+      role: session.role,
+      loginAt: new Date(session.createdAt).toISOString(),
+      totpEnabled: true,
+    },
+    message: 'Google Authenticator vinculado! Acesso Master Admin ativado com sucesso.',
+  });
+});
+
+app.get('/api/admin/auth/session', (req, res) => {
+  const token = extractBearerToken(req);
+  const session = getAdminSessionByToken(token);
+  if (!session) {
+    res.status(401).json({ authenticated: false });
+    return;
+  }
+  const totp = getTotpState();
+  res.json({
+    authenticated: true,
+    admin: {
+      id: session.managerId,
+      name: session.name,
+      role: session.role,
+      loginAt: new Date(session.createdAt).toISOString(),
+      totpEnabled: totp.enabled,
+    },
+  });
+});
+
+app.post('/api/admin/auth/logout', (req, res) => {
+  const revoked = revokeAdminSession(extractBearerToken(req));
+  if (revoked) {
+    addAuditLog({
+      managerId: revoked.managerId,
+      managerName: revoked.name,
+      role: revoked.role,
+      action: 'LOGOUT',
+      details: 'Terminou sessão no painel',
+    });
+  }
+  res.json({ success: true });
+});
+
+/* =====================================================================
+   MASTER ADMIN EXCLUSIVE: JUNIOR MANAGERS, AUDIT & TOTP MANAGEMENT
+   ===================================================================== */
+
+app.get('/api/admin/managers', requireMasterAdmin, (req, res) => {
+  res.json({
+    managers: getPublicJuniorManagers(),
+    activeSessions: getActiveSessionsSummary(),
+    auditLogs: getAuditLogs(),
+  });
+});
+
+app.post('/api/admin/managers', requireMasterAdmin, (req, res) => {
+  const { name, layer1, layer2, layer3 } = req.body || {};
+  if (!name || typeof name !== 'string' || !name.trim()) {
+    res.status(400).json({ error: 'Informe o nome do Gestor Júnior.' });
+    return;
+  }
+  if (!layer1 || !layer2 || !layer3 || String(layer1).length < 4 || String(layer2).length < 4 || String(layer3).length < 4) {
+    res.status(400).json({ error: 'Defina as 3 camadas de senha (mínimo 4 caracteres cada).' });
+    return;
+  }
+  const created = createJuniorManager(name, String(layer1), String(layer2), String(layer3));
+  const session = (req as Request & { adminSession?: AdminSession }).adminSession;
+  addAuditLog({
+    managerId: session?.managerId || 'master-admin',
+    managerName: session?.name || 'Master Admin',
+    role: 'MASTER_ADMIN',
+    action: 'CREATE_MANAGER',
+    details: `Criou Gestor Júnior: ${created.name}`,
+  });
+  res.status(201).json({ success: true, manager: created, managers: getPublicJuniorManagers() });
+});
+
+app.patch('/api/admin/managers/:id', requireMasterAdmin, (req, res) => {
+  const { name, active } = req.body || {};
+  const updated = updateJuniorManagerMeta(req.params.id, { name, active });
+  if (!updated) {
+    res.status(404).json({ error: 'Gestor não encontrado.' });
+    return;
+  }
+  if (active === false) {
+    revokeSessionsByManagerId(updated.id);
+  }
+  const session = (req as Request & { adminSession?: AdminSession }).adminSession;
+  addAuditLog({
+    managerId: session?.managerId || 'master-admin',
+    managerName: session?.name || 'Master Admin',
+    role: 'MASTER_ADMIN',
+    action: 'UPDATE_MANAGER',
+    details: `${updated.name} — ${updated.active ? 'Ativado' : 'Desativado'}`,
+  });
+  res.json({ success: true, managers: getPublicJuniorManagers() });
+});
+
+app.patch('/api/admin/managers/:id/passwords', requireMasterAdmin, (req, res) => {
+  const { layer1, layer2, layer3 } = req.body || {};
+  if (!layer1 || !layer2 || !layer3 || String(layer1).length < 4 || String(layer2).length < 4 || String(layer3).length < 4) {
+    res.status(400).json({ error: 'As 3 novas senhas são obrigatórias (mínimo 4 caracteres cada).' });
+    return;
+  }
+  const updated = updateJuniorManagerPasswords(req.params.id, String(layer1), String(layer2), String(layer3));
+  if (!updated) {
+    res.status(404).json({ error: 'Gestor não encontrado.' });
+    return;
+  }
+  revokeSessionsByManagerId(updated.id);
+  const session = (req as Request & { adminSession?: AdminSession }).adminSession;
+  addAuditLog({
+    managerId: session?.managerId || 'master-admin',
+    managerName: session?.name || 'Master Admin',
+    role: 'MASTER_ADMIN',
+    action: 'ROTATE_PASSWORDS',
+    details: `Alterou as 3 camadas de senha de ${updated.name}`,
+  });
+  res.json({ success: true, managers: getPublicJuniorManagers(), message: `Senhas de "${updated.name}" atualizadas com sucesso!` });
+});
+
+app.delete('/api/admin/managers/:id', requireMasterAdmin, (req, res) => {
+  const result = deleteJuniorManager(req.params.id);
+  if (!result.ok) {
+    res.status(400).json({ error: result.error || 'Não foi possível eliminar o gestor.' });
+    return;
+  }
+  revokeSessionsByManagerId(req.params.id);
+  const session = (req as Request & { adminSession?: AdminSession }).adminSession;
+  addAuditLog({
+    managerId: session?.managerId || 'master-admin',
+    managerName: session?.name || 'Master Admin',
+    role: 'MASTER_ADMIN',
+    action: 'DELETE_MANAGER',
+    details: `Removeu gestor (${req.params.id})`,
+  });
+  res.json({ success: true, managers: getPublicJuniorManagers() });
+});
+
+app.get('/api/admin/totp/status', requireMasterAdmin, (req, res) => {
+  const totp = getTotpState();
+  res.json({
+    enabled: totp.enabled,
+    enabledAt: totp.enabledAt,
+    hasPendingSetup: Boolean(totp.pendingSecret),
+  });
+});
+
+app.post('/api/admin/totp/setup', requireMasterAdmin, async (req, res) => {
+  try {
+    const secret = generateTotpSecret(20);
+    setPendingTotpSecret(secret);
+    const otpauthUri = buildOtpAuthUri(secret, 'Master Admin Sem Saida', 'Sem Saida Luanda');
+    const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
+      width: 240,
+      margin: 2,
+      color: { dark: '#451B38', light: '#FFFFFF' },
+    });
+    res.json({ success: true, secret, otpauthUri, qrDataUrl });
+  } catch (err) {
+    console.error('Erro ao gerar QR code Google Authenticator:', err);
+    res.status(500).json({ error: 'Falha ao gerar configuração do Google Authenticator.' });
+  }
+});
+
+app.post('/api/admin/totp/confirm', requireMasterAdmin, (req, res) => {
+  const { code } = req.body || {};
+  const totp = getTotpState();
+  if (!totp.pendingSecret) {
+    res.status(400).json({ error: 'Nenhuma vinculação pendente. Gere primeiro o QR Code.' });
+    return;
+  }
+  if (!verifyTotpToken(totp.pendingSecret, String(code || ''))) {
+    res.status(400).json({
+      error: 'Código incorreto. Verifique a hora do telemóvel e introduza o código de 6 dígitos atual do Google Authenticator.',
+    });
+    return;
+  }
+  activateTotpWithPendingSecret();
+  res.json({
+    success: true,
+    enabled: true,
+    message: '4ª camada ativada com sucesso para o Master Admin!',
+  });
+});
+
+app.post('/api/admin/totp/disable', requireMasterAdmin, (req, res) => {
+  const { code } = req.body || {};
+  const totp = getTotpState();
+  if (totp.enabled && totp.secret) {
+    if (!verifyTotpToken(totp.secret, String(code || ''))) {
+      res.status(400).json({
+        error: 'Para desativar a 4ª camada, introduza o código atual de 6 dígitos do Google Authenticator.',
+      });
+      return;
+    }
+  }
+  disableTotp();
+  res.json({
+    success: true,
+    enabled: false,
+    message: '4ª camada (Google Authenticator) desativada.',
+  });
+});
+
+/* =====================================================================
+   PROTECTED ADMIN CATALOG, IMAGE UPLOAD & DOMAIN-WIDE LIVE SYNC
+   ===================================================================== */
+
+app.post('/api/admin/upload-image', requireAdminAuth, (req, res) => {
+  try {
+    const { dataUrl } = req.body || {};
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
+      res.status(400).json({ error: 'Formato de imagem inválido.' });
+      return;
+    }
+    const match = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) {
+      res.status(400).json({ error: 'Apenas imagens PNG, JPG, WEBP ou GIF são permitidas.' });
+      return;
+    }
+    const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length > 5 * 1024 * 1024) {
+      res.status(400).json({ error: 'A imagem excede o limite máximo de 5 MB.' });
+      return;
     }
 
-    const formattedContents = [
-      {
-        role: 'user',
-        parts: [
-          {
-            text: `${conversationDialogue}NOVA PERGUNTA OU SEGUIMENTO DA CONSULTA DO CLIENTE:
-"${question}"
+    const fileName = `img_${Date.now()}_${crypto.randomBytes(6).toString('hex')}.${ext}`;
+    const targetPath = path.resolve(UPLOADS_DIR, fileName);
+    if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
+      res.status(400).json({ error: 'Caminho de ficheiro inválido.' });
+      return;
+    }
+    fs.writeFileSync(targetPath, buffer);
+    res.json({ success: true, url: `/uploads/${fileName}` });
+  } catch (err) {
+    console.error('Erro no upload de imagem:', err);
+    res.status(500).json({ error: 'Erro ao guardar imagem no servidor.' });
+  }
+});
 
-INSTRUÇÕES OBRIGATÓRIAS PARA RESPOSTA FORMAL E CONTÍNUA:
-1. Responda como continuação direta, coesa e natural do diálogo com o cliente, tratando-o por "Estimado(a) Cliente" ou "Vossa Senhoria".
-2. Se o cliente estiver a fazer uma pergunta de seguimento (ex: "e quanto custa?", "tem em stock?", "quanto fica a entrega?", "como pagar?", "onde fica?"), responda diretamente em referência ao produto ou tema anteriormente abordado.
-3. Seja conciso e direto ao ponto (1 a 3 parágrafos curtos).
-4. Forneça sempre com rigor factual preços em Kwanzas (Kz), stock, entrega ao domicílio com motoboy em Luanda ou unidades físicas (Morro Bento e São Paulo).
-5. Se o cliente perguntar por artigos que a loja NÃO vende (ex: telemóveis/iPhones, computadores, calçado/sapatos), declare com clareza e polidez que a loja não comercializa esses itens e apresente as 8 categorias oficiais.
-6. NUNCA use nenhum caractere asterisco (*).`,
-          },
-        ],
-      },
-    ];
+app.post('/api/admin/products', requireAdminAuth, (req, res) => {
+  const product = req.body;
+  if (!product?.id || !product?.name) {
+    res.status(400).json({ error: 'Dados do produto inválidos.' });
+    return;
+  }
+  if (product.mainImage && !isSafeImageUrl(product.mainImage)) {
+    res.status(400).json({ error: 'URL da imagem principal inválida.' });
+    return;
+  }
+  const products = upsertProduct(product);
+  res.json({ success: true, products, version: getStoreState().version });
+});
 
-    let aiAnswer = '';
-    let selectedModel = GEMINI_MODELS[0];
+app.patch('/api/admin/products/:id/price', requireAdminAuth, (req, res) => {
+  const { currentPrice, originalPrice } = req.body || {};
+  const products = updateProductPriceById(req.params.id, Number(currentPrice), originalPrice !== undefined ? Number(originalPrice) : undefined);
+  res.json({ success: true, products, version: getStoreState().version });
+});
 
-    // Execute through candidate fast Gemini models with strict 7-second timeout
-    for (const modelCandidate of GEMINI_MODELS) {
-      try {
-        const callPromise = ai.models.generateContent({
-          model: modelCandidate,
-          contents: formattedContents,
-          config: {
-            systemInstruction: fullSystemInstruction,
-            temperature: 0.2,
-            maxOutputTokens: 600,
-          },
-        });
+app.delete('/api/admin/products/:id', requireAdminAuth, (req, res) => {
+  const products = removeProduct(req.params.id);
+  res.json({ success: true, products, version: getStoreState().version });
+});
 
-        // 7-second timeout per model attempt for fast response and smooth failover
-        const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('TIMEOUT_EXCEEDED')), 7000)
-        );
+app.post('/api/admin/products/reset', requireAdminAuth, (req, res) => {
+  const products = resetProductsToFactory();
+  res.json({ success: true, products, version: getStoreState().version });
+});
 
-        const response: any = await Promise.race([callPromise, timeoutPromise]);
-        const text = response?.text ? cleanResponse(response.text) : '';
-        if (text) {
-          aiAnswer = text;
-          selectedModel = modelCandidate;
-          break; // Successfully answered by Gemini
+app.post('/api/admin/banners', requireAdminAuth, (req, res) => {
+  if (!req.body?.id || !req.body?.title) {
+    res.status(400).json({ error: 'Dados do banner inválidos.' });
+    return;
+  }
+  const banners = upsertBanner(req.body);
+  res.json({ success: true, banners, version: getStoreState().version });
+});
+
+app.delete('/api/admin/banners/:id', requireAdminAuth, (req, res) => {
+  const banners = removeBanner(req.params.id);
+  res.json({ success: true, banners, version: getStoreState().version });
+});
+
+app.post('/api/admin/videos', requireAdminAuth, (req, res) => {
+  if (!req.body?.id || !req.body?.title) {
+    res.status(400).json({ error: 'Dados do vídeo inválidos.' });
+    return;
+  }
+  const videos = upsertVideo(req.body);
+  res.json({ success: true, videos, version: getStoreState().version });
+});
+
+app.delete('/api/admin/videos/:id', requireAdminAuth, (req, res) => {
+  const videos = removeVideo(req.params.id);
+  res.json({ success: true, videos, version: getStoreState().version });
+});
+
+app.post('/api/admin/campaigns', requireAdminAuth, (req, res) => {
+  const campaign = req.body;
+  if (!campaign?.id || !campaign?.title || !campaign?.marqueeText) {
+    res.status(400).json({ error: 'Título e texto animado da campanha são obrigatórios.' });
+    return;
+  }
+  if (campaign.mediaType === 'image' && campaign.mediaUrl && !isSafeImageUrl(campaign.mediaUrl)) {
+    res.status(400).json({ error: 'URL da imagem/flyer inválida.' });
+    return;
+  }
+  if (campaign.mediaType === 'video' && campaign.mediaUrl && typeof campaign.mediaUrl === 'string') {
+    const trimmed = campaign.mediaUrl.trim();
+    if (trimmed && !trimmed.startsWith('https://') && !trimmed.startsWith('http://') && !trimmed.startsWith('/uploads/') && !trimmed.startsWith('data:video/')) {
+      res.status(400).json({ error: 'Link do vídeo inválido.' });
+      return;
+    }
+  }
+  const campaigns = upsertCampaign(campaign);
+  res.json({ success: true, campaigns, version: getStoreState().version });
+});
+
+app.delete('/api/admin/campaigns/:id', requireAdminAuth, (req, res) => {
+  const campaigns = removeCampaign(req.params.id);
+  res.json({ success: true, campaigns, version: getStoreState().version });
+});
+
+app.post('/api/admin/delivery-zones', requireAdminAuth, (req, res) => {
+  if (!req.body?.id || !req.body?.name) {
+    res.status(400).json({ error: 'Dados da zona de entrega inválidos.' });
+    return;
+  }
+  const deliveryZones = upsertDeliveryZone(req.body);
+  res.json({ success: true, deliveryZones, version: getStoreState().version });
+});
+
+app.delete('/api/admin/delivery-zones/:id', requireAdminAuth, (req, res) => {
+  const deliveryZones = removeDeliveryZone(req.params.id);
+  res.json({ success: true, deliveryZones, version: getStoreState().version });
+});
+
+app.post('/api/admin/delivery-zones/reset', requireAdminAuth, (req, res) => {
+  const deliveryZones = resetDeliveryZones();
+  res.json({ success: true, deliveryZones, version: getStoreState().version });
+});
+
+app.post('/api/admin/logo', requireAdminAuth, (req, res) => {
+  const { logoUrl } = req.body || {};
+  if (logoUrl !== null && !isSafeImageUrl(logoUrl)) {
+    res.status(400).json({ error: 'URL de logotipo inválido.' });
+    return;
+  }
+  setCustomLogo(logoUrl || null);
+  res.json({ success: true, customLogo: logoUrl || null, version: getStoreState().version });
+});
+
+/* =====================================================================
+   PROTECTED ADMIN ORDERS & APPROVAL-GATED INVOICES / RECEIPTS
+   ===================================================================== */
+
+app.get('/api/admin/orders', requireAdminAuth, (req, res) => {
+  res.json({ orders: getAllOrders() });
+});
+
+app.post('/api/admin/orders/:id/approve', requireAdminAuth, (req, res) => {
+  const approvedOrder = approveOrderAndIssueDocuments(req.params.id);
+  if (!approvedOrder) {
+    res.status(404).json({ error: 'Encomenda não encontrada.' });
+    return;
+  }
+  res.json({
+    success: true,
+    order: approvedOrder,
+    message: `Venda aprovada! Fatura ${approvedOrder.invoiceNumber} e Recibo ${approvedOrder.receiptNumber} emitidos.`,
+  });
+});
+
+app.patch('/api/admin/orders/:id/status', requireAdminAuth, (req, res) => {
+  const { status } = req.body || {};
+  const allowed = ['PENDENTE', 'EM_PREPARACAO', 'A_CAMINHO', 'ENTREGUE', 'CANCELADO'];
+  if (!allowed.includes(status)) {
+    res.status(400).json({ error: 'Estado de pedido inválido.' });
+    return;
+  }
+  const updated = updateOrderStatus(req.params.id, status);
+  if (!updated) {
+    res.status(404).json({ error: 'Encomenda não encontrada.' });
+    return;
+  }
+  res.json({ success: true, order: updated });
+});
+
+app.delete('/api/admin/orders/:id', requireAdminAuth, (req, res) => {
+  const ok = deleteOrder(req.params.id);
+  if (!ok) {
+    res.status(404).json({ error: 'Encomenda não encontrada.' });
+    return;
+  }
+  res.json({ success: true });
+});
+
+/* =====================================================================
+   HIGH-CONCURRENCY AI ASSISTANT (LRU Cache + Coalescing + Live Catalog)
+   ===================================================================== */
+
+// Primary Gemini models prioritizing speed (<2s) and high reliability with Interactions API
+const INTERACTIONS_MODELS = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('TIMEOUT_EXCEEDED')), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function extractInteractionText(interaction: any): string {
+  if (typeof interaction?.output_text === 'string' && interaction.output_text.trim()) {
+    return cleanResponse(interaction.output_text);
+  }
+  if (Array.isArray(interaction?.steps)) {
+    const parts: string[] = [];
+    for (const step of interaction.steps) {
+      if (step?.type === 'model_output' && Array.isArray(step?.content)) {
+        for (const c of step.content) {
+          if (c?.type === 'text' && typeof c?.text === 'string') {
+            parts.push(c.text);
+          }
         }
-      } catch {
-        // Transparent failover to the next candidate model
-        continue;
       }
     }
+    if (parts.length > 0) return cleanResponse(parts.join('\n'));
+  }
+  return '';
+}
 
-    if (aiAnswer) {
-      return res.json({
-        answer: aiAnswer,
-        source: selectedModel,
-        geminiConfigured: true,
-      });
-    }
+function isFatalAuthError(err: unknown): boolean {
+  const msg = String((err as any)?.message || err || '').toUpperCase();
+  const status = Number((err as any)?.status || (err as any)?.statusCode || 0);
+  return (
+    status === 403 ||
+    msg.includes('API_KEY_INVALID') ||
+    msg.includes('PERMISSION_DENIED') ||
+    msg.includes('INVALID_API_KEY')
+  );
+}
 
-    // High quality formal knowledge engine fallback in case of total network outage
-    const formalEngineAnswer = generateFormalKnowledgeResponse({
+app.post('/api/ai/product-assistant', aiRateLimiter, async (req, res) => {
+  const {
+    productName,
+    sku,
+    category,
+    currentPrice,
+    originalPrice,
+    stock,
+    description,
+    features = [],
+    usageGuide = [],
+    troubleshootingTips = [],
+    question,
+    chatHistory = [],
+  } = req.body || {};
+
+  if (!question || typeof question !== 'string' || !question.trim()) {
+    res.status(400).json({ error: 'Pergunta obrigatória.' });
+    return;
+  }
+
+  const trimmedQuestion = question.trim().slice(0, 1200);
+  const s = getStoreState();
+
+  const buildFallback = () => ({
+    answer: generateFormalKnowledgeResponse({
       productName,
       sku,
       category,
@@ -258,30 +943,182 @@ INSTRUÇÕES OBRIGATÓRIAS PARA RESPOSTA FORMAL E CONTÍNUA:
       features,
       usageGuide,
       troubleshootingTips,
-      question,
+      question: trimmedQuestion,
       chatHistory,
-    });
+    }),
+    source: 'formal-knowledge-engine',
+  });
 
-    return res.json({
-      answer: formalEngineAnswer,
-      source: 'formal-knowledge-engine',
-      geminiConfigured: true,
-    });
-  } catch (error: any) {
-    console.error('Erro na rota /api/ai/product-assistant:', error);
-    const formalFallback = generateFormalKnowledgeResponse({
-      productName: req.body?.productName,
-      sku: req.body?.sku,
-      category: req.body?.category,
-      question: req.body?.question || 'Informações gerais da loja Sem Saída',
-    });
-
-    return res.json({
-      answer: formalFallback,
-      source: 'formal-knowledge-engine',
-      geminiConfigured: true,
-    });
+  const ai = getGeminiClient();
+  if (!ai) {
+    const fb = buildFallback();
+    res.json({ ...fb, geminiConfigured: false });
+    return;
   }
+
+  // Normalize conversation history: strip leading model welcome turns & collapse consecutive same-role messages
+  const rawHistory = Array.isArray(chatHistory)
+    ? chatHistory
+        .slice(-16)
+        .map((m: any) => ({
+          role: m?.role === 'user' ? ('user' as const) : ('model' as const),
+          text: String(m?.text || '').replace(/\*/g, '').trim(),
+        }))
+        .filter((m) => m.text.length > 0)
+    : [];
+
+  const firstUserIdx = rawHistory.findIndex((m) => m.role === 'user');
+  const trimmedHistory = firstUserIdx >= 0 ? rawHistory.slice(firstUserIdx) : [];
+  const cleanHistory: Array<{ role: 'user' | 'model'; text: string }> = [];
+  for (const msg of trimmedHistory) {
+    const prev = cleanHistory[cleanHistory.length - 1];
+    if (prev && prev.role === msg.role) {
+      prev.text = `${prev.text}\n${msg.text}`.slice(0, 2000);
+    } else {
+      cleanHistory.push({ role: msg.role, text: msg.text.slice(0, 2000) });
+    }
+  }
+  // Ensure history ends on a model turn before appending the new user question
+  if (cleanHistory.length > 0 && cleanHistory[cleanHistory.length - 1].role === 'user') {
+    cleanHistory.pop();
+  }
+
+  // Only cache single-turn standalone FAQ questions so multi-turn context stays truly live
+  const hasRealUserHistory = cleanHistory.some((m) => m.role === 'user');
+  const isProductSpecific = Boolean(productName && productName !== 'Loja Sem Saída Luanda');
+  const cacheKey = normalizeQueryKey(trimmedQuestion, productName, sku);
+
+  const result = await runWithCoalescingAndLimit(
+    cacheKey,
+    !hasRealUserHistory && trimmedQuestion.length >= 18,
+    isProductSpecific,
+    async () => {
+      const previousTurnsText = cleanHistory.map((m) => m.text).join(' ');
+      let liveContext = buildLiveCatalogContext(
+        s.products,
+        s.deliveryZones,
+        s.campaigns,
+        `${trimmedQuestion} ${previousTurnsText}`
+      );
+
+      if (isProductSpecific) {
+        const liveMatch = s.products.find((p) => (sku && p.sku === sku) || p.name === productName);
+        const effPrice = liveMatch ? liveMatch.currentPrice : Number(currentPrice) || 0;
+        const effOriginal = liveMatch ? liveMatch.originalPrice : Number(originalPrice) || 0;
+        const effStock = liveMatch ? liveMatch.stock : stock;
+        const formattedPrice = effPrice > 0 ? `${effPrice.toLocaleString('pt-AO')} Kz` : 'Consultar';
+        const formattedOriginal = effOriginal > effPrice ? `${effOriginal.toLocaleString('pt-AO')} Kz` : '';
+
+        liveContext =
+          `\n\nARTIGO QUE O CLIENTE ESTÁ A VER NESTE MOMENTO:\n` +
+          `Nome: ${liveMatch?.name || productName}\n` +
+          `SKU: ${liveMatch?.sku || sku || 'N/A'}\n` +
+          `Categoria: ${liveMatch?.category || category || 'Geral'}\n` +
+          `Preço Atual: ${formattedPrice}${formattedOriginal ? ` (antes ${formattedOriginal})` : ''}\n` +
+          `Disponibilidade: ${effStock !== undefined ? `${effStock} unidades` : 'Em stock'}\n` +
+          `${liveMatch?.description || description ? `Descrição: ${liveMatch?.description || description}\n` : ''}` +
+          `${features?.length ? `Características: ${features.join(', ')}\n` : ''}` +
+          `${usageGuide?.length ? `Guia de Utilização: ${usageGuide.join('; ')}\n` : ''}` +
+          liveContext;
+      }
+
+      const fullSystemInstruction = `${STORE_KNOWLEDGE_SYSTEM_PROMPT}${liveContext}`;
+
+      // Build structured multi-turn input steps for Interactions API
+      const interactionSteps: any[] = [];
+      for (const msg of cleanHistory) {
+        interactionSteps.push({
+          type: msg.role === 'user' ? 'user_input' : 'model_output',
+          content: [{ type: 'text', text: msg.text }],
+        });
+      }
+      interactionSteps.push({
+        type: 'user_input',
+        content: [{ type: 'text', text: trimmedQuestion }],
+      });
+
+      let fatalAuth = false;
+
+      // Primary path: Gemini Interactions API (gemini-3.5-flash-lite first for fast <2s response, then gemini-4-hydrogen)
+      for (const modelCandidate of INTERACTIONS_MODELS) {
+        if (fatalAuth) break;
+        try {
+          const timeoutMs = modelCandidate === 'gemini-3.5-flash-lite' ? 7000 : 9000;
+          const interaction: any = await withTimeout(
+            (ai as any).interactions.create({
+              model: modelCandidate,
+              system_instruction: fullSystemInstruction,
+              input: interactionSteps,
+              generation_config: {
+                thinking_level: modelCandidate === 'gemini-4-hydrogen' ? 'low' : 'minimal',
+              },
+              store: false,
+            }),
+            timeoutMs
+          );
+          const text = extractInteractionText(interaction);
+          if (text) {
+            return { answer: text, source: modelCandidate };
+          }
+        } catch (err) {
+          if (isFatalAuthError(err)) {
+            fatalAuth = true;
+            console.warn('[AI] Auth error on Interactions API:', (err as any)?.message || err);
+          } else {
+            console.warn(`[AI] ${modelCandidate} interactions failed:`, (err as any)?.message || err);
+          }
+        }
+      }
+
+      // Secondary fallback: generateContent with strictly alternating multi-turn contents
+      if (!fatalAuth) {
+        const legacyContents: any[] = cleanHistory.map((msg) => ({
+          role: msg.role,
+          parts: [{ text: msg.text }],
+        }));
+        legacyContents.push({
+          role: 'user',
+          parts: [{ text: trimmedQuestion }],
+        });
+
+        for (const modelCandidate of ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest']) {
+          try {
+            const response: any = await withTimeout(
+              ai.models.generateContent({
+                model: modelCandidate,
+                contents: legacyContents,
+                config: {
+                  systemInstruction: fullSystemInstruction,
+                  temperature: 0.55,
+                  maxOutputTokens: 1024,
+                },
+              }),
+              6000
+            );
+            const text = response?.text ? cleanResponse(response.text) : '';
+            if (text) {
+              return { answer: text, source: modelCandidate };
+            }
+          } catch (err) {
+            if (isFatalAuthError(err)) {
+              console.warn('[AI] Auth error on generateContent:', (err as any)?.message || err);
+              break;
+            }
+            console.warn(`[AI] ${modelCandidate} generateContent failed:`, (err as any)?.message || err);
+          }
+        }
+      }
+
+      return buildFallback();
+    },
+    buildFallback
+  );
+
+  res.json({
+    answer: result.answer,
+    source: result.source,
+    geminiConfigured: true,
+  });
 });
 
 // Vite and Static serving setup
@@ -295,7 +1132,7 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, { maxAge: '1h' }));
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });

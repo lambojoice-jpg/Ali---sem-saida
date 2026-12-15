@@ -82,7 +82,7 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
       const fallbackMessage: ChatMessage = {
         id: `ai-err-${Date.now()}`,
         sender: 'assistant',
-        text: 'Não foi possível responder no momento. Por favor, fale diretamente com a nossa equipa no WhatsApp pelos números 947 876 304 ou 947 495 751.',
+        text: 'Não foi possível responder no momento. Por favor, fale diretamente com a nossa equipa no WhatsApp pelo número 947 876 304.',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, fallbackMessage]);
