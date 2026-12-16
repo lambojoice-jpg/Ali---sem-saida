@@ -151,7 +151,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
     const cleanPhone = formData.phone.replace(/[^0-9]/g, '');
     if (!cleanPhone || cleanPhone.length < 9) {
-      errors.phone = 'Insira um número de telefone válido com pelo menos 9 dígitos (ex: 947 876 304).';
+      errors.phone = 'Insira um número de telefone válido com pelo menos 9 dígitos (ex: 951 000 202).';
     }
 
     if (!formData.address.trim() || formData.address.trim().length < 4) {
@@ -505,7 +505,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   <input
                     type="tel"
                     required
-                    placeholder="Ex: 947 876 304 ou 923 000 000"
+                    placeholder="Ex: 951 000 202 ou 923 000 000"
                     value={formData.phone}
                     onChange={(e) => handleInputChange('phone', e.target.value)}
                     className={`w-full pl-10 pr-4 py-2.5 bg-white border rounded-xl text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#70375E] ${

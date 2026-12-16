@@ -172,15 +172,15 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          {/* Contacto Direto Telefónico 947 876 304 (Reposicionado para a barra de acções principal) */}
+          {/* Contacto Direto Telefónico 951 000 202 (Reposicionado para a barra de acções principal) */}
           <a
             id="header-phone-contact-btn"
             href={`tel:${STORE_CONFIG.phonePrimary}`}
             className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gray-50 hover:bg-[#FAF6F8] hover:text-[#70375E] text-gray-800 text-xs font-bold border border-gray-200 transition active:scale-95 shadow-2xs"
-            title="Ligar para o atendimento: 947 876 304"
+            title="Ligar para o atendimento: 951 000 202"
           >
             <Phone className="w-3.5 h-3.5 text-[#70375E]" />
-            <span>947 876 304</span>
+            <span>951 000 202</span>
           </a>
 
           {/* Contacto Telefónico Mobile (ícone de chamada direta) */}
@@ -188,8 +188,8 @@ export const Header: React.FC<HeaderProps> = ({
             id="header-phone-mobile-btn"
             href={`tel:${STORE_CONFIG.phonePrimary}`}
             className="flex md:hidden p-2 rounded-lg text-gray-700 hover:text-[#70375E] hover:bg-gray-100 transition"
-            title="Ligar para 947 876 304"
-            aria-label="Ligar para 947 876 304"
+            title="Ligar para 951 000 202"
+            aria-label="Ligar para 951 000 202"
           >
             <Phone className="w-4 h-4 text-[#70375E]" />
           </a>

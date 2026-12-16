@@ -124,19 +124,21 @@ async function emitStatus() {
 
 async function uploadDataUrlIfNeeded(dataUrl: string | undefined): Promise<string | undefined> {
   if (!dataUrl || !dataUrl.startsWith('data:image/')) return dataUrl;
-  const res = await fetch('/api/admin/upload-image', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...getAdminAuthHeaders(),
-    },
-    body: JSON.stringify({ dataUrl }),
-  });
-  if (!res.ok) {
-    throw new Error('Falha ao enviar imagem para o servidor.');
+  try {
+    const res = await fetch('/api/admin/upload-image', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAdminAuthHeaders(),
+      },
+      body: JSON.stringify({ dataUrl }),
+    });
+    if (!res.ok) return dataUrl;
+    const data = await res.json();
+    return data.url || dataUrl;
+  } catch {
+    return dataUrl;
   }
-  const data = await res.json();
-  return data.url || dataUrl;
 }
 
 /**
@@ -184,6 +186,21 @@ export async function enqueueSyncOperation(params: {
     nextRetryAt: Date.now(),
   };
 
+  // Deduplicate existing PENDING operations for the same entity + entityId so queue never piles up
+  const existingPending = await localDb.syncQueue
+    .where('entity')
+    .equals(params.entity)
+    .filter((q) => q.status === 'PENDING' && q.entityId === params.entityId)
+    .toArray();
+  if (existingPending.length > 0) {
+    const idsToRemove = existingPending
+      .filter((q) => params.action === 'DELETE' || q.action === params.action)
+      .map((q) => q.id);
+    if (idsToRemove.length > 0) {
+      await localDb.syncQueue.bulkDelete(idsToRemove);
+    }
+  }
+
   await localDb.syncQueue.put(item);
   await addLocalAudit(
     params.entity,
@@ -200,7 +217,9 @@ export async function enqueueSyncOperation(params: {
   return item;
 }
 
-async function dispatchSingleOperation(item: SyncQueueItem): Promise<{ ok: boolean; error?: string; conflict?: boolean }> {
+async function dispatchSingleOperation(
+  item: SyncQueueItem
+): Promise<{ ok: boolean; error?: string; conflict?: boolean; deferredAuth?: boolean }> {
   const adminHeaders = getAdminAuthHeaders();
   const hasAdminToken = Boolean(adminHeaders.Authorization);
   const commonHeaders: Record<string, string> = {
@@ -232,11 +251,11 @@ async function dispatchSingleOperation(item: SyncQueueItem): Promise<{ ok: boole
     return { ok: true };
   }
 
-  // All admin operations require an active admin session token
+  // Admin operations wait quietly until an admin session is active (do NOT mark as ERROR)
   if (!hasAdminToken) {
     return {
       ok: false,
-      error: 'Aguarda sessão administrativa ativa para sincronizar esta alteração.',
+      deferredAuth: true,
     };
   }
 
@@ -452,6 +471,14 @@ export async function processSyncQueue(forceRetryErrors = false): Promise<{
 
       try {
         const result = await dispatchSingleOperation(item);
+        if (result.deferredAuth) {
+          // Leave as PENDING without incrementing attempts or setting lastError
+          await localDb.syncQueue.update(item.id, {
+            status: 'PENDING',
+            updatedAt: new Date().toISOString(),
+          });
+          continue;
+        }
         if (result.ok) {
           await localDb.syncQueue.update(item.id, {
             status: 'SYNCED',
@@ -558,6 +585,13 @@ export function initSyncEngine(): void {
 
   window.addEventListener('offline', () => {
     void emitStatus();
+  });
+
+  window.addEventListener('semsaida:admin_auth_changed', () => {
+    void emitStatus();
+    if (navigator.onLine && getAdminAuthHeaders().Authorization) {
+      void processSyncQueue(true);
+    }
   });
 
   // Periodic background flush every 30s when online

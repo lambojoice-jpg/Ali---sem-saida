@@ -3,6 +3,7 @@ import { Heart, Plus, Check, Images, Play, Sparkles } from 'lucide-react';
 import { Product } from '../types';
 import { formatKwanza } from '../config/storeConfig';
 import { useFlyingCart } from '../lib/FlyingCartContext';
+import { optimizeImageUrl } from '../utils/imageOptimize';
 
 interface ProductCardProps {
   product: Product;
@@ -28,6 +29,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   const [tiltStyle, setTiltStyle] = useState<React.CSSProperties>({});
   const [shineStyle, setShineStyle] = useState<React.CSSProperties>({ opacity: 0 });
   const [imageLoaded, setImageLoaded] = useState(false);
+  const [isHovered, setIsHovered] = useState(false);
 
   const isOutOfStock = product.stock <= 0 || product.status === 'ESGOTADO';
   const allImages = [product.mainImage, ...(product.gallery || [])].filter(
@@ -38,6 +40,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   // 3D Real Tilt baseado na posição do ponteiro
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (isOutOfStock) return;
+    if (!isHovered) setIsHovered(true);
     const card = cardRef.current;
     if (!card) return;
 
@@ -72,6 +75,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       transform: 'perspective(900px) rotateX(0deg) rotateY(0deg) scale3d(1, 1, 1)',
       transition: 'transform 0.5s cubic-bezier(0.16, 1, 0.3, 1)',
     });
+    setIsHovered(false);
     setShineStyle({
       opacity: 0,
       transition: 'opacity 0.4s ease',
@@ -148,31 +152,32 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         className="w-full aspect-square bg-gray-50 overflow-hidden relative text-left focus:outline-none cursor-pointer group/img"
       >
         <img
-          src={product.mainImage}
+          src={optimizeImageUrl(product.mainImage, 480, 72)}
           alt={product.name}
           loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onLoad={() => setImageLoaded(true)}
           onError={(e) => {
             e.currentTarget.src =
-              'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?w=800&q=80';
+              'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?w=480&q=70&auto=format&fit=crop';
           }}
-          className={`w-full h-full object-cover group-hover:scale-108 transition-all duration-500 ease-out ${
-            imageLoaded ? 'blur-0 opacity-100 scale-100' : 'blur-md opacity-80 scale-105'
-          } ${isOutOfStock ? 'opacity-60 grayscale' : ''} ${secondImage ? 'group-hover:opacity-0' : ''}`}
+          className={`w-full h-full object-cover group-hover:scale-105 transition-all duration-300 ease-out ${
+            imageLoaded ? 'opacity-100' : 'opacity-0'
+          } ${isOutOfStock ? 'opacity-60 grayscale' : ''} ${secondImage && isHovered ? 'group-hover:opacity-0' : ''}`}
         />
 
-        {/* Second Image Angle on Desktop Hover */}
-        {secondImage && !isOutOfStock && (
+        {/* Second Image Angle loaded ONLY on desktop hover so mobile saves bandwidth */}
+        {secondImage && isHovered && !isOutOfStock && (
           <img
-            src={secondImage}
+            src={optimizeImageUrl(secondImage, 480, 70)}
             alt={`${product.name} - Detalhe`}
-            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={(e) => {
               e.currentTarget.style.display = 'none';
             }}
-            className="absolute inset-0 w-full h-full object-cover opacity-0 group-hover:opacity-100 group-hover:scale-108 transition-all duration-500 ease-out pointer-events-none"
+            className="absolute inset-0 w-full h-full object-cover opacity-0 group-hover:opacity-100 group-hover:scale-105 transition-all duration-300 ease-out pointer-events-none"
           />
         )}
 

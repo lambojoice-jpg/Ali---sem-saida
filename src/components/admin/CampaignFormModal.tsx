@@ -396,7 +396,7 @@ export const CampaignFormModal: React.FC<CampaignFormModalProps> = ({
               type="text"
               value={linkUrl}
               onChange={(e) => setLinkUrl(e.target.value)}
-              placeholder="Ex: https://wa.me/244947876304"
+              placeholder="Ex: https://wa.me/244951000202"
               className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono focus:bg-white focus:ring-2 focus:ring-[#70375E] focus:outline-none"
             />
           </div>

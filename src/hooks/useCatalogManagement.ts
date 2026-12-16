@@ -37,6 +37,7 @@ import {
 } from '../lib/productsStore';
 import { ensureLocalDbInitialized, localDb, saveCatalogEntityToLocalDb } from '../lib/localDb';
 import { enqueueSyncOperation, initSyncEngine } from '../lib/syncEngine';
+import { getAdminAuthHeaders } from './useAdminAuth';
 
 export function useCatalogManagement() {
   const [products, setProducts] = useState<Product[]>(() => getStoredProducts());
@@ -51,10 +52,17 @@ export function useCatalogManagement() {
   const syncFromServer = useCallback(async () => {
     try {
       await ensureLocalDbInitialized();
-      const pendingCount = await localDb.syncQueue.where('status').equals('PENDING').count();
-      if (pendingCount > 0) {
-        // Keep local-first state intact until queued mutations finish syncing
-        return;
+      const hasAdminSession = Boolean(getAdminAuthHeaders().Authorization);
+      if (hasAdminSession) {
+        const pendingCount = await localDb.syncQueue
+          .where('status')
+          .equals('PENDING')
+          .filter((q) => q.entity !== 'order')
+          .count();
+        if (pendingCount > 0) {
+          // Keep admin's unsynced local edits intact until queued mutations finish syncing
+          return;
+        }
       }
 
       const res = await fetch('/api/catalog');

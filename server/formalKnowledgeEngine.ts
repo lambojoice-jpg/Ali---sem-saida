@@ -114,7 +114,7 @@ export function generateFormalKnowledgeResponse(ctx: AssistantContext): string {
         `Garantia e Procedência:\n` +
         `Todos os nossos artigos são submetidos a rigoroso controlo de conformidade antes da sua expedição. O(A) Senhor(a) dispõe da prerrogativa de examinar minuciosamente o artigo no ato da receção pelo estafeta em Luanda antes de efetuar a respetiva liquidação financeira.\n\n` +
         `Para formalizar a aquisição deste artigo com entrega ao domicílio, poderá proceder à inclusão na sacola digital neste portal ou contactar diretamente a nossa Direção Comercial através dos terminais telefónicos / WhatsApp:\n` +
-        `- Sr. Ali Khatoun: +244 947 876 304\n\n` +
+        `- Sr. Ali Khatoun: +244 951 000 202\n\n` +
         `Permaneço ao seu inteiro e respeitoso dispor.`
       );
     }
@@ -147,7 +147,7 @@ export function generateFormalKnowledgeResponse(ctx: AssistantContext): string {
       `Em conformidade com as nossas diretrizes de transparência comercial, o(a) Estimado(a) Cliente usufrui do direito inalienável de inspecionar a encomenda no ato da entrega e verificar a conformidade dos artigos antes de liquidar o pagamento.\n\n` +
       `3. Formalização da Entrega:\n` +
       `Poderá indicar a morada exata de receção diretamente no fecho da encomenda neste portal ou transmiti-la aos nossos coordenadores comerciais pelos contactos:\n` +
-      `- Sr. Ali Khatoun: +244 947 876 304\n\n` +
+      `- Sr. Ali Khatoun: +244 951 000 202\n\n` +
       `Encontro-me à sua nobre disposição para os devidos efeitos.`
     );
   }
@@ -202,10 +202,10 @@ export function generateFormalKnowledgeResponse(ctx: AssistantContext): string {
       `Com os nossos mais respeitosos cumprimentos, temos a honra de informar a localização e o horário de expediente das nossas unidades comerciais físicas na província de Luanda:\n\n` +
       `1. Unidade Comercial Morro Bento:\n` +
       `- Localização: Província de Luanda, Município de Talatona, Bairro Morro Bento, estrategicamente situada defronte ao Hotel Fleuma.\n` +
-      `- Telefone de Apoio Local: +244 947 876 304.\n\n` +
+      `- Telefone de Apoio Local: +244 951 000 202.\n\n` +
       `2. Sede e Armazém Central - Bairro São Paulo:\n` +
       `- Localização: Província de Luanda, Distrito Urbano do Rangel, Bairro São Paulo, Rua Cônego Manuel das Neves.\n` +
-      `- Telefone Oficial: +244 947 876 304.\n\n` +
+      `- Telefone Oficial: +244 951 000 202.\n\n` +
       `3. Período de Atendimento ao Público:\n` +
       `- De Segunda-feira a Sábado: Das 08h00 às 17h30 (atendimento contínuo).\n` +
       `- Domingos e Feriados Nacionais: O portal digital mantém-se operacional 24 horas por dia para registo de encomendas com expedição programada para o primeiro dia útil subsequente.\n\n` +
@@ -228,7 +228,7 @@ export function generateFormalKnowledgeResponse(ctx: AssistantContext): string {
       `Estimado(a) Cliente,\n\n` +
       `Informo que a equipa de coordenação comercial da Sem Saída encontra-se ao seu dispor para atendimento personalizado através das seguintes linhas oficiais de comunicação:\n\n` +
       `- Direção Comercial e Atendimento Geral: Sr. Ali Khatoun\n` +
-      `  Terminal / WhatsApp: +244 947 876 304\n\n` +
+      `  Terminal / WhatsApp: +244 951 000 202\n\n` +
       `- Correio Eletrónico Institucional:\n` +
       `  contacto@semsaida.ao\n\n` +
       `Os nossos consultores comerciais possuem competência para acolher pedidos em grande escala, elaborar cotações formais para empresas e coordenar entregas com caráter de urgência.\n\n` +
@@ -256,7 +256,7 @@ export function generateFormalKnowledgeResponse(ctx: AssistantContext): string {
       `Indique o seu nome, contacto telefónico e morada precisa de entrega em Luanda. Selecione a forma de liquidação preferencial (Multicaixa Express, TPA móvel no ato da receção ou numerário).\n\n` +
       `4. Confirmação e Envio:\n` +
       `Após o envio, a nossa equipa operacional entrará prontamente em comunicação consigo para confirmar a saída do estafeta.\n\n` +
-      `Se preferir, poderá outrossim transmitir a sua lista de artigos diretamente pelo WhatsApp (+244 947 876 304).\n\n` +
+      `Se preferir, poderá outrossim transmitir a sua lista de artigos diretamente pelo WhatsApp (+244 951 000 202).\n\n` +
       `Com os melhores cumprimentos, subscrevo-me com estima.`
     );
   }
@@ -270,7 +270,7 @@ export function generateFormalKnowledgeResponse(ctx: AssistantContext): string {
     `- Entregas ao domicílio em toda a extensão da província de Luanda, operadas por estafetas motorizados credenciados, com possibilidade de conferência prévia da mercadoria;\n` +
     `- Modalidades de pagamento convenientes: Multicaixa Express, TPA móvel na entrega e numerário em Kwanzas;\n` +
     `- Duas unidades comerciais físicas abertas ao público: Morro Bento (defronte ao Hotel Fleuma) e Sede no Bairro São Paulo (Rua Cônego Manuel das Neves).\n\n` +
-    `Caso pretenda esclarecimentos técnicos específicos sobre algum artigo ou deseje formalizar uma encomenda imediata, poderá contactar diretamente a Direção Comercial pelo terminal +244 947 876 304 (Sr. Ali Khatoun).\n\n` +
+    `Caso pretenda esclarecimentos técnicos específicos sobre algum artigo ou deseje formalizar uma encomenda imediata, poderá contactar diretamente a Direção Comercial pelo terminal +244 951 000 202 (Sr. Ali Khatoun).\n\n` +
     `Permanecemos com total deferência à sua nobre disposição.`
   );
 }

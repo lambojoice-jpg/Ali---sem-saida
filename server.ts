@@ -2,6 +2,7 @@ import express, { type Request } from 'express';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import zlib from 'zlib';
 import dotenv from 'dotenv';
 import QRCode from 'qrcode';
 import { GoogleGenAI } from '@google/genai';
@@ -95,7 +96,7 @@ app.use((req, res, next) => {
 });
 
 app.use(express.json({ limit: '10mb' }));
-app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '7d', immutable: true }));
+app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '30d', immutable: true }));
 
 // Rate limiters tuned for 50,000+ visitors while blocking brute force
 const authRateLimiter = createRateLimiter({
@@ -181,22 +182,63 @@ app.get('/api/store-status', (req, res) => {
   });
 });
 
+// Version-keyed pre-serialized & pre-gzipped response cache for high-concurrency read scaling
+let cachedCatalogVer = -1;
+let cachedCatalogJson = '';
+let cachedCatalogGzip: Buffer | null = null;
+let cachedProductsVer = -1;
+let cachedProductsJson = '';
+let cachedProductsGzip: Buffer | null = null;
+
+function sendPrecompressedJson(
+  req: Request,
+  res: express.Response,
+  jsonStr: string,
+  gzipBuf: Buffer | null
+) {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  const acceptEnc = String(req.headers['accept-encoding'] || '');
+  if (gzipBuf && acceptEnc.includes('gzip')) {
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.send(gzipBuf);
+    return;
+  }
+  res.send(jsonStr);
+}
+
 app.get('/api/catalog', (req, res) => {
   const snapshot = getPublicCatalogSnapshot();
   const etag = `"cat-v${snapshot.version}"`;
   res.setHeader('ETag', etag);
-  res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+  res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=60, stale-while-revalidate=300');
   if (req.headers['if-none-match'] === etag) {
     res.status(304).end();
     return;
   }
-  res.json(snapshot);
+  if (cachedCatalogVer !== snapshot.version) {
+    cachedCatalogJson = JSON.stringify(snapshot);
+    cachedCatalogGzip = zlib.gzipSync(Buffer.from(cachedCatalogJson, 'utf8'));
+    cachedCatalogVer = snapshot.version;
+  }
+  sendPrecompressedJson(req, res, cachedCatalogJson, cachedCatalogGzip);
 });
 
 app.get('/api/products', (req, res) => {
   const s = getStoreState();
-  res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
-  res.json({ version: s.version, products: s.products });
+  const etag = `"prod-v${s.version}"`;
+  res.setHeader('ETag', etag);
+  res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=60, stale-while-revalidate=300');
+  if (req.headers['if-none-match'] === etag) {
+    res.status(304).end();
+    return;
+  }
+  if (cachedProductsVer !== s.version) {
+    cachedProductsJson = JSON.stringify({ version: s.version, products: s.products });
+    cachedProductsGzip = zlib.gzipSync(Buffer.from(cachedProductsJson, 'utf8'));
+    cachedProductsVer = s.version;
+  }
+  sendPrecompressedJson(req, res, cachedProductsJson, cachedProductsGzip);
 });
 
 /* =====================================================================
@@ -1132,8 +1174,19 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath, { maxAge: '1h' }));
+    app.use('/assets', express.static(path.join(distPath, 'assets'), { maxAge: '1y', immutable: true }));
+    app.use(
+      express.static(distPath, {
+        maxAge: '1h',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('sw.js') || filePath.endsWith('index.html') || filePath.endsWith('manifest.webmanifest')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

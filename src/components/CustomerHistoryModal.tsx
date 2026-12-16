@@ -93,7 +93,7 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
                   type="tel"
                   value={phoneInput}
                   onChange={(e) => setPhoneInput(e.target.value)}
-                  placeholder="Ex: 947 876 304 ou 923 000 000"
+                  placeholder="Ex: 951 000 202 ou 923 000 000"
                   className="w-full pl-10 pr-4 py-2.5 bg-white border border-gray-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#70375E] font-medium"
                 />
               </div>

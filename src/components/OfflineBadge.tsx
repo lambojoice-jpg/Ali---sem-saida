@@ -14,7 +14,11 @@ import {
   type SyncStatusSnapshot,
 } from '../lib/syncEngine';
 
-export const OfflineBadge: React.FC = () => {
+interface OfflineBadgeProps {
+  isAdmin?: boolean;
+}
+
+export const OfflineBadge: React.FC<OfflineBadgeProps> = ({ isAdmin = false }) => {
   const [status, setStatus] = useState<SyncStatusSnapshot | null>(null);
 
   useEffect(() => {
@@ -25,7 +29,24 @@ export const OfflineBadge: React.FC = () => {
 
   if (!status) return null;
 
-  // Keep the storefront clean during normal ONLINE / PROTECTED_LOCAL state
+  // Customers NEVER see sync notifications, queues, errors, or retry badges.
+  // They only see a calm offline indicator when the device truly has no internet.
+  if (!isAdmin) {
+    if (status.isOnline) return null;
+    return (
+      <div
+        id="offline-status-banner"
+        className="sticky top-0 z-50 bg-[#70375E] text-white px-4 py-2 text-xs flex items-center justify-center gap-2 shadow-md transition-all"
+      >
+        <WifiOff className="w-3.5 h-3.5 text-[#ECA172] shrink-0" />
+        <span className="font-medium">
+          Sem ligação à internet — Pode continuar a navegar na loja.
+        </span>
+      </div>
+    );
+  }
+
+  // Admins see full real-time sync notifications only when something needs attention
   if (status.state === 'ONLINE' || status.state === 'PROTECTED_LOCAL') {
     return null;
   }
@@ -34,7 +55,7 @@ export const OfflineBadge: React.FC = () => {
     OFFLINE: {
       bg: 'bg-[#70375E]',
       icon: <WifiOff className="w-4 h-4 text-[#ECA172] animate-pulse shrink-0" />,
-      text: `OFFLINE — Os dados locais estão protegidos e pode continuar a navegar e registar encomendas${
+      text: `OFFLINE — Os dados locais estão protegidos e pode continuar a trabalhar${
         status.pendingCount > 0 ? ` (${status.pendingCount} pendente(s))` : ''
       }.`,
       btnLabel: 'Tentar ligar',

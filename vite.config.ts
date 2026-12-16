@@ -80,12 +80,40 @@ export default defineConfig(() => {
               },
             },
             {
+              urlPattern: /\/uploads\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'semsaida-uploads-cache',
+                expiration: {
+                  maxEntries: 200,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
               urlPattern: /^https:\/\/images\.unsplash\.com\/.*/i,
-              handler: 'StaleWhileRevalidate',
+              handler: 'CacheFirst',
               options: {
                 cacheName: 'semsaida-images-cache',
                 expiration: {
-                  maxEntries: 80,
+                  maxEntries: 150,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/img\.youtube\.com\/.*/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'semsaida-video-thumbs-cache',
+                expiration: {
+                  maxEntries: 50,
                   maxAgeSeconds: 60 * 60 * 24 * 30,
                 },
                 cacheableResponse: {

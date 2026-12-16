@@ -102,6 +102,7 @@ export function useAdminAuth() {
       memoryAdminToken = data.token;
       setAdminUser(data.admin);
       setTotpEnabled(Boolean(data.admin?.totpEnabled));
+      window.dispatchEvent(new CustomEvent('semsaida:admin_auth_changed'));
       return {
         success: true,
         message: data.message || 'Sessão iniciada como Gestor Júnior!',
@@ -134,6 +135,7 @@ export function useAdminAuth() {
         memoryAdminToken = data.token;
         setAdminUser(data.admin);
         setTotpEnabled(true);
+        window.dispatchEvent(new CustomEvent('semsaida:admin_auth_changed'));
 
         return {
           success: true,
@@ -184,6 +186,7 @@ export function useAdminAuth() {
         memoryAdminToken = data.token;
         setAdminUser(data.admin);
         setTotpEnabled(true);
+        window.dispatchEvent(new CustomEvent('semsaida:admin_auth_changed'));
         return {
           success: true,
           message: data.message || 'Master Admin ativado com sucesso!',
@@ -200,6 +203,7 @@ export function useAdminAuth() {
     memoryAdminToken = null;
     setAdminUser(null);
     setTotpEnabled(false);
+    window.dispatchEvent(new CustomEvent('semsaida:admin_auth_changed'));
 
     if (token) {
       try {

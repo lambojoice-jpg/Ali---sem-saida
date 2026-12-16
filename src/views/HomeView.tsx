@@ -184,10 +184,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 href={`tel:${STORE_CONFIG.phonePrimary}`}
                 data-magnetic="true"
                 className="px-4 py-3 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white font-semibold text-xs sm:text-sm border border-white/20 flex items-center gap-1.5 transition duration-200"
-                title="Ligar para a loja: 947 876 304"
+                title="Ligar para a loja: 951 000 202"
               >
                 <Phone className="w-4 h-4 text-[#ECA172]" />
-                <span>947 876 304</span>
+                <span>951 000 202</span>
               </a>
             </div>
 
@@ -734,10 +734,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   href={`tel:${STORE_CONFIG.phonePrimary}`}
                   data-magnetic="true"
                   className="px-3 py-1.5 rounded-lg bg-gray-50 hover:bg-gray-100 text-[#70375E] border border-gray-200 font-bold inline-flex items-center gap-1.5 text-[11px] transition active:scale-95"
-                  title="Ligar para 947 876 304"
+                  title="Ligar para 951 000 202"
                 >
                   <Phone className="w-3.5 h-3.5" />
-                  <span>947 876 304</span>
+                  <span>951 000 202</span>
                 </a>
                 <a
                   href={`https://wa.me/${STORE_CONFIG.phonePrimary.replace(/[^0-9]/g, '')}`}
@@ -763,10 +763,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   href={`tel:${STORE_CONFIG.phonePrimary}`}
                   data-magnetic="true"
                   className="px-3 py-1.5 rounded-lg bg-gray-50 hover:bg-gray-100 text-gray-800 border border-gray-200 font-bold inline-flex items-center gap-1.5 text-[11px] transition active:scale-95"
-                  title="Ligar para 947 876 304"
+                  title="Ligar para 951 000 202"
                 >
                   <Phone className="w-3.5 h-3.5 text-gray-600" />
-                  <span>947 876 304</span>
+                  <span>951 000 202</span>
                 </a>
                 <a
                   href={`https://wa.me/${STORE_CONFIG.phonePrimary.replace(/[^0-9]/g, '')}`}

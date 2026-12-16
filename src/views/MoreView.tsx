@@ -320,7 +320,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
                 A loja Sem Saída neste momento encontra-se localizada no <strong>Morro Bento</strong>, de frente ao <strong>Hotel Fleuma</strong>.
               </p>
               <div className="text-xs text-gray-600">
-                <strong>Contacto no local:</strong> Ali Khatoun (+244 947 876 304)
+                <strong>Contacto no local:</strong> Ali Khatoun (+244 951 000 202)
               </div>
               <button
                 onClick={() => handleOpenMap('Hotel Fleuma Morro Bento')}
@@ -340,7 +340,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
                 Rua Cônego Manuel das Neves, Bairro São Paulo, Luanda, Angola.
               </p>
               <div className="text-xs text-gray-600">
-                <strong>Contacto oficial:</strong> Ali Khatoun (+244 947 876 304)
+                <strong>Contacto oficial:</strong> Ali Khatoun (+244 951 000 202)
               </div>
               <button
                 onClick={() => handleOpenMap('Rua Conego Manuel das Neves Sao Paulo Luanda')}
@@ -556,7 +556,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
             </span>
 
             <div className="grid grid-cols-1 gap-2.5">
-              {/* Ali Khatoun (Principal: 947 876 304) */}
+              {/* Ali Khatoun (Principal: 951 000 202) */}
               <div className="p-3.5 rounded-2xl bg-[#FAF6F8] border border-[#F2E8ED] flex flex-col justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <div className="w-9 h-9 rounded-xl bg-[#70375E] text-white flex items-center justify-center shrink-0 shadow-xs">
@@ -564,14 +564,14 @@ export const MoreView: React.FC<MoreViewProps> = ({
                   </div>
                   <div>
                     <span className="text-xs font-black text-gray-900 block">Ali Khatoun (Principal)</span>
-                    <span className="text-xs font-bold text-[#70375E]">947 876 304</span>
+                    <span className="text-xs font-bold text-[#70375E]">951 000 202</span>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <a
                     href={`tel:${STORE_CONFIG.phonePrimary}`}
                     className="flex-1 py-2 px-3 rounded-xl bg-white border border-gray-200 hover:bg-gray-50 text-[#70375E] text-xs font-bold transition flex items-center justify-center gap-1.5 active:scale-95 shadow-2xs"
-                    title="Ligar para 947 876 304"
+                    title="Ligar para 951 000 202"
                   >
                     <Phone className="w-3.5 h-3.5" />
                     <span>Ligar</span>

@@ -35,11 +35,11 @@ INFORMAÇÕES FIXAS DA LOJA SEM SAÍDA:
   2. Bairro São Paulo (Loja e Armazém): Rua Cônego Manuel das Neves, Luanda.
   (Não temos lojas físicas abertas em Talatona, Benfica, Kilamba ou Viana, mas entregamos ao domicílio em todas essas zonas.)
 - Horário: Segunda a Sábado, das 08h00 às 17h30. Domingos encerrado.
-- Contacto Oficial (Chamadas e WhatsApp): Sr. Ali Khatoun — +244 947 876 304.
+- Contacto Oficial (Chamadas e WhatsApp): Sr. Ali Khatoun — +244 951 000 202.
 - Redes Sociais: TikTok @alikhatoun13 | Instagram @ali.semsaida.
 - Direito de Conferência: O cliente pode abrir e verificar o produto na presença do estafeta antes de pagar.
 - Formas de Pagamento: Multicaixa Express (MCX), TPA móvel na entrega, numerário em Kwanzas (AOA) e transferência bancária BAI (IBAN AO06.0040.0000.4815.7201.1015.4) ou BFA (IBAN AO06.0006.0000.5840.1234.1018.9).
 - Voltagem e Garantia: Eletrodomésticos e eletrónicos operam em 220V-240V (50Hz, padrão Angola), com garantia de conformidade e teste na entrega.
-- Como Encomendar: Diretamente pela plataforma (adicionar ao carrinho e finalizar encomenda) ou pelo WhatsApp oficial (+244 947 876 304).
+- Como Encomendar: Diretamente pela plataforma (adicionar ao carrinho e finalizar encomenda) ou pelo WhatsApp oficial (+244 951 000 202).
 - Faturas e Recibos: A fatura oficial e o recibo de pagamento são emitidos após a gerência aprovar e confirmar a venda.
 `;
