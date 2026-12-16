@@ -162,8 +162,8 @@ export default function App() {
     <FlyingCartProvider>
       <LuxuryMotionExperience>
         <div id="semsaida-app-root" className="min-h-screen flex flex-col bg-[#FBF9FA] text-[#222222]">
-          {/* Offline Status Badge (sync details visible ONLY to admins) */}
-          <OfflineBadge isAdmin={adminAuth.isAdmin} />
+          {/* Offline Status Badge (sync details visible ONLY inside the Admin Dashboard) */}
+          <OfflineBadge isAdmin={adminAuth.isAdmin && isAdminDashboardOpen} />
 
       {/* Admin Top Utility Bar (Visible only when logged in as admin) */}
       {adminAuth.isAdmin && (

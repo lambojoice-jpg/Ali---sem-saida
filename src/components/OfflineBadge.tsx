@@ -8,6 +8,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import {
+  clearErrorQueueItems,
   initSyncEngine,
   processSyncQueue,
   subscribeSyncStatus,
@@ -100,6 +101,15 @@ export const OfflineBadge: React.FC<OfflineBadgeProps> = ({ isAdmin = false }) =
           <ShieldCheck className="w-3 h-3" />
           <span>Dados locais protegidos</span>
         </span>
+        {status.state === 'SYNC_ERROR' && (
+          <button
+            type="button"
+            onClick={() => void clearErrorQueueItems()}
+            className="flex items-center gap-1 bg-black/25 hover:bg-black/40 text-white px-2.5 py-1 rounded text-[11px] font-bold transition"
+          >
+            <span>Limpar</span>
+          </button>
+        )}
         {config.btnLabel && (
           <button
             type="button"

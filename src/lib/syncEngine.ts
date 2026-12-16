@@ -440,6 +440,8 @@ export async function processSyncQueue(forceRetryErrors = false): Promise<{
     for (const errItem of errors) {
       await localDb.syncQueue.update(errItem.id, {
         status: 'PENDING',
+        attempts: 0,
+        lastError: undefined,
         nextRetryAt: Date.now(),
         updatedAt: new Date().toISOString(),
       });
@@ -556,6 +558,17 @@ export async function clearSyncedQueueHistory(): Promise<number> {
   return syncedKeys.length;
 }
 
+export async function clearErrorQueueItems(): Promise<number> {
+  await ensureLocalDbInitialized();
+  const errorKeys = await localDb.syncQueue.where('status').equals('ERROR').primaryKeys();
+  if (errorKeys.length > 0) {
+    await localDb.syncQueue.bulkDelete(errorKeys);
+  }
+  lastError = null;
+  void emitStatus();
+  return errorKeys.length;
+}
+
 export function initSyncEngine(): void {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
@@ -571,6 +584,24 @@ export function initSyncEngine(): void {
         nextRetryAt: Date.now(),
         updatedAt: new Date().toISOString(),
       });
+    }
+    // Auto-heal legacy ERROR rows created before auth-deferral fix (401/403/"Aguarda sessão")
+    const legacyErrors = await localDb.syncQueue.where('status').equals('ERROR').toArray();
+    for (const errRow of legacyErrors) {
+      const msg = String(errRow.lastError || '');
+      if (
+        msg.includes('Aguarda sessão') ||
+        msg.includes('Erro 401') ||
+        msg.includes('Erro 403')
+      ) {
+        await localDb.syncQueue.update(errRow.id, {
+          status: 'PENDING',
+          attempts: 0,
+          lastError: undefined,
+          nextRetryAt: Date.now(),
+          updatedAt: new Date().toISOString(),
+        });
+      }
     }
     void emitStatus();
     if (navigator.onLine) {
