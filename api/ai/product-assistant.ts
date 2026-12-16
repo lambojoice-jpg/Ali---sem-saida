@@ -1,8 +1,39 @@
 import { GoogleGenAI } from '@google/genai';
-import { generateFormalKnowledgeResponse } from '../../server/formalKnowledgeEngine';
-import { STORE_KNOWLEDGE_SYSTEM_PROMPT } from '../../server/storeKnowledge';
 
 const INTERACTIONS_MODELS = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
+
+const STORE_KNOWLEDGE_SYSTEM_PROMPT = `Você é o assistente inteligente e atendente virtual oficial da loja "Sem Saída" (Azenide - Comércio e Serviços SU, LDA | NIF: 5000481572), em Luanda, Angola.
+
+COMO DEVE CONVERSAR (MUITO IMPORTANTE):
+1. SEJA NATURAL, INTELIGENTE E HUMANO: Converse em português claro e simpático de Angola, como um excelente consultor de vendas real.
+   - Se o cliente apenas saudar ("olá", "bom dia", "boa tarde", "boa noite", "oi", "tudo bem?", "como estás?"), responda com naturalidade, simpatia e brevidade — devolva a saudação e pergunte em que pode ajudar hoje. Não despeje listas nem textos longos numa saudação.
+   - Se o cliente agradecer ou se despedir, responda com cordialidade e coloque-se à disposição.
+   - NÃO seja robótico. Não repita frases fixas nem inicie mensagens com "Estimado(a) Cliente" ou "Vossa Senhoria". Use um tom respeitoso, próximo e profissional ("Olá!", "Bom dia!", "Com certeza!", "Ótima pergunta!", etc.).
+2. ENTENDA O CONTEXTO DA CONVERSA:
+   - Acompanhe atentamente todas as mensagens anteriores. Se o cliente disser "esse", "aquela", "quanto custa?", "e mais barato?", "tem para entregar lá?", "e no Kilamba?", "como pago?", "quero comprar", compreenda exatamente a que produto, zona ou assunto anterior ele se refere.
+   - Ajude o cliente a escolher: compare artigos, recomende opções dentro do orçamento que ele indicar, sugira combinações úteis para casa, cozinha, escritório ou escola.
+3. RESPONDA COM HONESTIDADE SE TEM OU NÃO TEM:
+   - Se a loja TEM o artigo pedido: informe o que temos, disponibilidade e como encomendar.
+   - Se a loja NÃO TEM o artigo pedido (ex.: telemóveis/iPhones, computadores/portáteis, roupas, calçado, peças de carro, medicamentos, comida, etc.): diga com toda a clareza e simpatia que não trabalhamos com esse artigo no momento e mencione as nossas 8 categorias.
+   - NUNCA invente preços, stock ou promoções não informadas.
+4. ESCOPO ESTRITO À PLATAFORMA SEM SAÍDA:
+   - Responda a qualquer questão ligada à loja Sem Saída: produtos, categorias, preços, promoções, entregas em Luanda, taxas por zona, prazos, pagamentos, lojas físicas, horários, garantias, voltagem, como encomendar e contactos oficiais.
+   - Se o cliente perguntar algo sem relação com a loja Sem Saída, recuse com simpatia em 1-2 frases dizendo que é o assistente exclusivo da loja Sem Saída.
+5. FORMATAÇÃO LIMPA:
+   - Nunca use asteriscos (* ou **) no texto.
+   - Para listar opções, use traços (-) ou números simples (1., 2.).
+
+INFORMAÇÕES FIXAS DA LOJA SEM SAÍDA:
+- Empresa: Azenide - Comércio e Serviços SU, LDA (NIF: 5000481572)
+- 8 Categorias Oficiais: Eletrodomésticos, Utensílios de Cozinha, Pequenos Eletrónicos, Malas e Acessórios, Variedades e Utilidades, Material Escolar, Material de Escritório e Artigos Plásticos.
+- Lojas Físicas em Luanda:
+  1. Morro Bento (Sede e Showroom): Em frente ao Hotel Fleuma, Luanda.
+  2. Bairro São Paulo (Loja e Armazém): Rua Cônego Manuel das Neves, Luanda.
+- Horário: Segunda a Sábado, das 08h00 às 17h30. Domingos encerrado.
+- Contacto Oficial (Chamadas e WhatsApp): Sr. Ali Khatoun — +244 951 000 202.
+- Redes Sociais: TikTok @alikhatoun13 | Instagram @ali.semsaida.
+- Pagamentos: TPA/Multicaixa na entrega, Dinheiro em Kwanzas (Kz) e Transferência Bancária / Multicaixa Express.
+- Direito de Conferência: O cliente pode abrir e verificar o produto na presença do estafeta antes de pagar.`;
 
 function cleanResponse(text: string): string {
   return text.replace(/\*/g, '').replace(/\n{3,}/g, '\n\n').trim();
@@ -49,11 +80,32 @@ function isFatalAuthError(err: unknown): boolean {
   );
 }
 
+function buildNaturalFallback(productName?: string): string {
+  const target =
+    productName && productName !== 'Loja Sem Saída Luanda'
+      ? `sobre ${productName}`
+      : 'sobre os nossos produtos, entregas e promoções';
+  return `Olá! O nosso assistente inteligente está momentaneamente indisponível, mas posso ajudar ${target} pelo WhatsApp oficial: +244 951 000 202 (Sr. Ali Khatoun).`;
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method === 'OPTIONS') {
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.status(204).end();
+    return;
+  }
+
+  const rawKey = (process.env.GEMINI_API_KEY || '').trim();
+  const geminiConfigured = Boolean(rawKey && rawKey !== 'MY_GEMINI_API_KEY');
+
+  // Lightweight health check (never exposes the key) so deployment can be verified in browser
+  if (req.method === 'GET') {
+    res.status(200).json({
+      ok: true,
+      runtime: 'vercel-serverless',
+      geminiConfigured,
+    });
     return;
   }
 
@@ -62,7 +114,14 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
-  const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+  let body: any = {};
+  try {
+    body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+  } catch {
+    res.status(400).json({ error: 'Corpo JSON inválido.' });
+    return;
+  }
+
   const {
     productName,
     sku,
@@ -73,7 +132,6 @@ export default async function handler(req: any, res: any) {
     description,
     features = [],
     usageGuide = [],
-    troubleshootingTips = [],
     question,
     chatHistory = [],
   } = body;
@@ -85,31 +143,17 @@ export default async function handler(req: any, res: any) {
 
   const trimmedQuestion = question.trim().slice(0, 1200);
 
-  const buildFallback = () => ({
-    answer: generateFormalKnowledgeResponse({
-      productName,
-      sku,
-      category,
-      currentPrice,
-      originalPrice,
-      stock,
-      description,
-      features,
-      usageGuide,
-      troubleshootingTips,
-      question: trimmedQuestion,
-      chatHistory,
-    }),
-    source: 'formal-knowledge-engine',
-  });
-
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    res.status(200).json({ ...buildFallback(), geminiConfigured: false });
+  if (!geminiConfigured) {
+    console.warn('[Vercel AI] GEMINI_API_KEY missing or placeholder.');
+    res.status(200).json({
+      answer: buildNaturalFallback(productName),
+      source: 'vercel-missing-key',
+      geminiConfigured: false,
+    });
     return;
   }
 
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = new GoogleGenAI({ apiKey: rawKey });
 
   // Normalize conversation history: strip leading model welcome turns & collapse consecutive same-role messages
   const rawHistory = Array.isArray(chatHistory)
@@ -172,7 +216,9 @@ export default async function handler(req: any, res: any) {
   });
 
   let fatalAuth = false;
+  let lastError = '';
 
+  // 1) Primary fast path: Interactions API
   for (const modelCandidate of INTERACTIONS_MODELS) {
     if (fatalAuth) break;
     try {
@@ -194,13 +240,16 @@ export default async function handler(req: any, res: any) {
         res.status(200).json({ answer: text, source: modelCandidate, geminiConfigured: true });
         return;
       }
-    } catch (err) {
+    } catch (err: any) {
+      lastError = String(err?.message || err);
+      console.error(`[Vercel AI] ${modelCandidate} interactions error:`, lastError);
       if (isFatalAuthError(err)) {
         fatalAuth = true;
       }
     }
   }
 
+  // 2) Secondary fallback: generateContent
   if (!fatalAuth) {
     const legacyContents: any[] = cleanHistory.map((msg) => ({
       role: msg.role,
@@ -230,11 +279,21 @@ export default async function handler(req: any, res: any) {
           res.status(200).json({ answer: text, source: modelCandidate, geminiConfigured: true });
           return;
         }
-      } catch (err) {
-        if (isFatalAuthError(err)) break;
+      } catch (err: any) {
+        lastError = String(err?.message || err);
+        console.error(`[Vercel AI] ${modelCandidate} generateContent error:`, lastError);
+        if (isFatalAuthError(err)) {
+          fatalAuth = true;
+          break;
+        }
       }
     }
   }
 
-  res.status(200).json({ ...buildFallback(), geminiConfigured: !fatalAuth });
+  res.status(200).json({
+    answer: buildNaturalFallback(productName),
+    source: fatalAuth ? 'vercel-auth-error' : 'vercel-upstream-error',
+    geminiConfigured: !fatalAuth,
+    ...(lastError ? { diagnostic: lastError.slice(0, 180) } : {}),
+  });
 }
