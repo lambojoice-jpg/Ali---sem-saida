@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Package,
   Plus,
@@ -40,8 +40,15 @@ import {
   Download,
   AlertCircle,
   FileDown,
+  Bell,
+  BellRing,
+  RefreshCw,
 } from 'lucide-react';
 import { WhatsAppIcon } from '../components/SocialIcons';
+import {
+  sendOrderSystemNotification,
+  requestPushNotificationPermission,
+} from '../utils/soundNotification';
 import { Product, ProductCategory, AdBanner, Campaign, PromoVideo, DeliveryZone, Order, OrderStatus, AdminUser } from '../types';
 import { CATEGORIES } from '../data/catalog';
 import { formatKwanza, STORE_CONFIG } from '../config/storeConfig';
@@ -155,7 +162,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [orders, setOrders] = useState<Order[]>(() => getLocalOrders());
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>('all');
+  const [orderWhatsappFilter, setOrderWhatsappFilter] = useState<'all' | 'sent' | 'unsent'>('all');
   const [selectedOrderForReceipt, setSelectedOrderForReceipt] = useState<Order | null>(null);
+  const [newOrderAlert, setNewOrderAlert] = useState<Order | null>(null);
+  const [isRefreshingOrders, setIsRefreshingOrders] = useState(false);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
+  const knownOrderIdsRef = useRef<Set<string> | null>(null);
+  const knownWhatsappSentRef = useRef<Map<string, boolean>>(new Map());
 
   // Modais de Edição
   const [isLogoModalOpen, setIsLogoModalOpen] = useState(false);
@@ -188,24 +203,91 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
   const resolvedIsMaster = isMasterAdmin || adminUser?.role === 'MASTER_ADMIN';
 
-  // Sincronização em tempo real das encomendas a partir do servidor
-  const loadServerOrders = async () => {
-    const serverOrders = await fetchAdminOrders();
-    setOrders(serverOrders);
-  };
+  // Sincronização em tempo real + notificação instantânea para novos pedidos (com ou sem WhatsApp)
+  const loadServerOrders = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setIsRefreshingOrders(true);
+    try {
+      const serverOrders = await fetchAdminOrders();
+      setOrders(serverOrders);
+
+      if (knownOrderIdsRef.current === null) {
+        knownOrderIdsRef.current = new Set(serverOrders.map((o) => o.id));
+        const sentMap = new Map<string, boolean>();
+        for (const o of serverOrders) {
+          sentMap.set(o.id, Boolean(o.whatsappSent || o.whatsappSentAt));
+        }
+        knownWhatsappSentRef.current = sentMap;
+        return;
+      }
+
+      const newlyArrived: Order[] = [];
+      for (const o of serverOrders) {
+        const isSent = Boolean(o.whatsappSent || o.whatsappSentAt);
+        if (!knownOrderIdsRef.current.has(o.id)) {
+          newlyArrived.push(o);
+          knownOrderIdsRef.current.add(o.id);
+          knownWhatsappSentRef.current.set(o.id, isSent);
+        } else {
+          const prevSent = knownWhatsappSentRef.current.get(o.id) ?? false;
+          if (!prevSent && isSent) {
+            newlyArrived.push(o);
+          }
+          knownWhatsappSentRef.current.set(o.id, isSent);
+        }
+      }
+
+      if (newlyArrived.length > 0) {
+        const newest = newlyArrived[0];
+        setNewOrderAlert(newest);
+        try {
+          sendOrderSystemNotification(newest);
+        } catch {
+          // ignore notification error
+        }
+      }
+    } finally {
+      if (showSpinner) setIsRefreshingOrders(false);
+    }
+  }, []);
 
   useEffect(() => {
-    loadServerOrders();
+    void loadServerOrders(false);
     const handleSyncOrders = () => {
-      loadServerOrders();
+      void loadServerOrders(false);
     };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadServerOrders(false);
+      }
+    };
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadServerOrders(false);
+      }
+    }, 8000);
+
     window.addEventListener(EVENT_ORDERS_UPDATED, handleSyncOrders);
     window.addEventListener('storage', handleSyncOrders);
+    window.addEventListener('focus', handleSyncOrders);
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
+      window.clearInterval(pollTimer);
       window.removeEventListener(EVENT_ORDERS_UPDATED, handleSyncOrders);
       window.removeEventListener('storage', handleSyncOrders);
+      window.removeEventListener('focus', handleSyncOrders);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, []);
+  }, [loadServerOrders]);
+
+  const handleEnableBrowserNotifications = async () => {
+    const perm = await requestPushNotificationPermission();
+    setNotifPermission(perm);
+    if (perm === 'granted') {
+      showNotification('Notificações em tempo real ativadas neste dispositivo!');
+    } else {
+      showNotification('Ative as notificações nas definições do navegador para alertas em segundo plano.');
+    }
+  };
 
   // Feedback Notification
   const [feedbackNotice, setFeedbackNotice] = useState<string | null>(null);
@@ -246,9 +328,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     return matchesQuery && matchesCat && matchesVideo && matchesStock;
   });
 
-  // Filtragem de Encomendas
+  // Filtragem de Encomendas (inclui todos os pedidos, enviados ou não no WhatsApp)
+  const unsentWhatsappCount = orders.filter((o) => !o.whatsappSent && !o.whatsappSentAt).length;
   const filteredOrders = orders.filter((o) => {
     const matchesStatus = orderStatusFilter === 'all' || o.status === orderStatusFilter;
+    const isSentWa = Boolean(o.whatsappSent || o.whatsappSentAt);
+    const matchesWa =
+      orderWhatsappFilter === 'all'
+        ? true
+        : orderWhatsappFilter === 'sent'
+        ? isSentWa
+        : !isSentWa;
     const q = orderSearch.toLowerCase().trim();
     const matchesSearch =
       !q ||
@@ -258,7 +348,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       (o.customer?.zoneName || '').toLowerCase().includes(q) ||
       (o.customer?.address || '').toLowerCase().includes(q);
 
-    return matchesStatus && matchesSearch;
+    return matchesStatus && matchesWa && matchesSearch;
   });
 
   // Ações de Encomendas (validadas e persistidas no servidor)
@@ -541,6 +631,61 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
         )}
 
+        {/* Live New Order Notification Banner */}
+        {newOrderAlert && (
+          <div className="p-4 bg-gradient-to-r from-[#70375E] to-[#984274] text-white rounded-2xl shadow-xl border border-[#ECA172]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fade-in">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#ECA172] text-[#2D1429] flex items-center justify-center shrink-0">
+                <BellRing className="w-5 h-5 animate-bounce" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-black uppercase tracking-wider text-[#ECA172]">
+                    Novo Pedido Recebido!
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-white/15 text-[10px] font-bold">
+                    {newOrderAlert.orderNumber} • {newOrderAlert.status}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                      newOrderAlert.whatsappSent || newOrderAlert.whatsappSentAt
+                        ? 'bg-emerald-500 text-white'
+                        : 'bg-amber-400 text-amber-950'
+                    }`}
+                  >
+                    {newOrderAlert.whatsappSent || newOrderAlert.whatsappSentAt
+                      ? 'Enviado no WhatsApp'
+                      : 'Sem WhatsApp (Só Formulário)'}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm font-bold mt-1">
+                  {newOrderAlert.customer.name} ({newOrderAlert.customer.phone}) —{' '}
+                  {newOrderAlert.customer.zoneName} • {formatKwanza(newOrderAlert.total)}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('orders');
+                  setNewOrderAlert(null);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-white text-[#70375E] font-black text-xs hover:bg-[#FAF6F8] transition"
+              >
+                Ver Pedido
+              </button>
+              <button
+                type="button"
+                onClick={() => setNewOrderAlert(null)}
+                className="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs transition"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Metric Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 sm:gap-4">
           <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs">
@@ -555,7 +700,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             onClick={() => setActiveTab('orders')}
             className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs cursor-pointer hover:border-[#70375E]/40 transition group"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-1">
               <span className="text-[11px] font-bold text-gray-600 block uppercase group-hover:text-[#70375E]">
                 Encomendas
               </span>
@@ -566,7 +711,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               )}
             </div>
             <div className="text-2xl font-black text-[#70375E] mt-1">{orders.length}</div>
-            <span className="text-[10px] text-gray-600">Histórico de pedidos</span>
+            <span className="text-[10px] text-gray-600">
+              {unsentWhatsappCount > 0
+                ? `${unsentWhatsappCount} sem WhatsApp (só formulário)`
+                : 'Histórico de pedidos'}
+            </span>
           </div>
 
           <div
@@ -757,7 +906,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 />
               </div>
 
-              {/* Filtros e Exportação Excel / CSV */}
+              {/* Filtros, Notificações e Exportação Excel / CSV */}
               <div className="flex items-center gap-2 flex-wrap justify-end">
                 <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5 text-xs">
                   <Filter className="w-3.5 h-3.5 text-gray-500 shrink-0" />
@@ -784,6 +933,48 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     </option>
                   </select>
                 </div>
+
+                <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5 text-xs">
+                  <WhatsAppIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <select
+                    value={orderWhatsappFilter}
+                    onChange={(e) =>
+                      setOrderWhatsappFilter(e.target.value as 'all' | 'sent' | 'unsent')
+                    }
+                    className="bg-transparent focus:outline-none font-medium text-gray-800"
+                  >
+                    <option value="all">WhatsApp: Todos ({orders.length})</option>
+                    <option value="sent">
+                      Enviados no WhatsApp ({orders.length - unsentWhatsappCount})
+                    </option>
+                    <option value="unsent">
+                      Não enviados no WhatsApp ({unsentWhatsappCount})
+                    </option>
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void loadServerOrders(true)}
+                  disabled={isRefreshingOrders}
+                  className="px-3 py-1.5 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
+                  title="Sincronizar novos pedidos do servidor"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingOrders ? 'animate-spin' : ''}`} />
+                  <span>Atualizar</span>
+                </button>
+
+                {notifPermission !== 'granted' && notifPermission !== 'unsupported' && (
+                  <button
+                    type="button"
+                    onClick={handleEnableBrowserNotifications}
+                    className="px-3 py-1.5 bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-900 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
+                    title="Receber alerta no ecrã sempre que um cliente terminar um pedido"
+                  >
+                    <Bell className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Ativar Alertas</span>
+                  </button>
+                )}
 
                 {resolvedIsMaster && (
                   <>
@@ -863,12 +1054,23 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
                         return (
                           <tr key={order.id} className="hover:bg-gray-50/80 transition">
-                            {/* N.º Encomenda */}
+                            {/* N.º Encomenda & Canal */}
                             <td className="p-3.5 font-mono">
                               <div className="font-black text-[#70375E] text-xs sm:text-sm">
                                 {order.orderNumber}
                               </div>
                               <div className="text-[10px] text-gray-500 mt-0.5">{dateString}</div>
+                              <div className="mt-1 flex flex-wrap gap-1 font-sans">
+                                {order.whatsappSent || order.whatsappSentAt ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-black">
+                                    WhatsApp Enviado
+                                  </span>
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-black">
+                                    Sem WhatsApp (Só Formulário)
+                                  </span>
+                                )}
+                              </div>
                             </td>
 
                             {/* Cliente */}
@@ -921,13 +1123,22 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                               </div>
                             </td>
 
-                            {/* Total */}
+                            {/* Total & Extrato Pagamento */}
                             <td className="p-3.5">
                               <div className="font-black text-[#70375E] text-sm whitespace-nowrap">
                                 {formatKwanza(order.total)}
                               </div>
                               <span className="text-[10px] text-gray-600 block">
                                 Mercadoria: {formatKwanza(order.subtotal)}
+                              </span>
+                              <span className="text-[10px] font-semibold text-gray-500 block">
+                                {order.paymentMethod === 'TRANSFERENCIA_MCX'
+                                  ? 'MCX / Transferência'
+                                  : order.paymentMethod === 'TPA_ENTREGA'
+                                  ? 'TPA na Entrega'
+                                  : order.cashChangeFor
+                                  ? `Dinheiro (Troco ${formatKwanza(order.cashChangeFor)})`
+                                  : 'Dinheiro na Entrega'}
                               </span>
                             </td>
 

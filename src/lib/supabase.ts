@@ -67,12 +67,15 @@ export function generateNextOrderNumber(): string {
 // Customer submits order to backend server (Invoice & Receipt are NOT issued until Admin approves!)
 // If offline or server fails, order is saved to IndexedDB AND queued with an idempotency key for safe sync.
 export async function registerOrder(
-  order: Order
+  order: Order,
+  options?: { silent?: boolean }
 ): Promise<{ success: boolean; id: string; order?: Order; error?: string; offlineQueued?: boolean }> {
-  try {
-    sendOrderSystemNotification(order);
-  } catch {
-    // ignore sound errors
+  if (!options?.silent) {
+    try {
+      sendOrderSystemNotification(order);
+    } catch {
+      // ignore sound errors
+    }
   }
 
   // Always enforce unapproved state on client creation
@@ -87,8 +90,9 @@ export async function registerOrder(
   saveOrderLocally(safeOrder);
 
   try {
+    const bodyJson = JSON.stringify({ ...safeOrder, idempotencyKey: safeOrder.id });
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
+    const timer = setTimeout(() => controller.abort(), 8000);
     let res: Response;
     try {
       res = await fetch('/api/orders', {
@@ -97,7 +101,8 @@ export async function registerOrder(
           'Content-Type': 'application/json',
           'X-Idempotency-Key': safeOrder.id,
         },
-        body: JSON.stringify({ ...safeOrder, idempotencyKey: safeOrder.id }),
+        body: bodyJson,
+        keepalive: bodyJson.length < 55000,
         signal: controller.signal,
       });
     } finally {
@@ -122,7 +127,7 @@ export async function registerOrder(
     action: 'UPSERT',
     entityId: safeOrder.id,
     payload: safeOrder,
-    idempotencyKey: `order:UPSERT:${safeOrder.id}`,
+    idempotencyKey: `order:UPSERT:${safeOrder.id}:${safeOrder.whatsappSent ? 'sent' : 'draft'}`,
   });
 
   return { success: true, id: safeOrder.id, order: safeOrder, offlineQueued: true };

@@ -27,10 +27,10 @@ interface AdminLoginModalProps {
     layer2: string,
     layer3: string
   ) => Promise<LoginStepResult>;
-  enterAsJuniorFn: (challengeToken: string) => Promise<LoginStepResult>;
-  verifyTotpLayerFn: (challengeToken: string, code: string) => Promise<LoginStepResult>;
+  enterAsJuniorFn: (challengeToken: string, rememberDevice?: boolean, rememberDays?: number) => Promise<LoginStepResult>;
+  verifyTotpLayerFn: (challengeToken: string, code: string, rememberDevice?: boolean, rememberDays?: number) => Promise<LoginStepResult>;
   startInitialMasterTotpFn: (challengeToken: string) => Promise<InitialTotpSetupResult>;
-  confirmInitialMasterTotpFn: (challengeToken: string, code: string) => Promise<LoginStepResult>;
+  confirmInitialMasterTotpFn: (challengeToken: string, code: string, rememberDevice?: boolean, rememberDays?: number) => Promise<LoginStepResult>;
 }
 
 export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
@@ -65,6 +65,10 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [rememberJuniorDevice, setRememberJuniorDevice] = useState(true);
+  const [rememberJuniorDays, setRememberJuniorDays] = useState<number>(365);
+  const [rememberMasterDevice, setRememberMasterDevice] = useState(false);
+  const [rememberMasterDays, setRememberMasterDays] = useState<number>(180);
 
   if (!isOpen) return null;
 
@@ -114,7 +118,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     if (!challengeToken) return;
     setErrorMsg(null);
     setIsLoading(true);
-    const result = await enterAsJuniorFn(challengeToken);
+    const result = await enterAsJuniorFn(challengeToken, rememberJuniorDevice, rememberJuniorDays);
     setIsLoading(false);
     if (!result.success) {
       setErrorMsg(result.message);
@@ -137,7 +141,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
       return;
     }
     setIsLoading(true);
-    const result = await verifyTotpLayerFn(challengeToken, cleanCode);
+    const result = await verifyTotpLayerFn(challengeToken, cleanCode, rememberMasterDevice, rememberMasterDays);
     setIsLoading(false);
     if (!result.success) {
       setErrorMsg(result.message);
@@ -175,7 +179,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
       return;
     }
     setIsLoading(true);
-    const result = await confirmInitialMasterTotpFn(challengeToken, cleanCode);
+    const result = await confirmInitialMasterTotpFn(challengeToken, cleanCode, rememberMasterDevice, rememberMasterDays);
     setIsLoading(false);
     if (!result.success) {
       setErrorMsg(result.message);
@@ -376,6 +380,36 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                     </p>
                   </div>
                 </div>
+                <div className="p-2.5 rounded-xl bg-white/90 border border-[#70375E]/15 space-y-2">
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={rememberJuniorDevice}
+                      onChange={(e) => setRememberJuniorDevice(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-[#70375E] rounded cursor-pointer shrink-0"
+                    />
+                    <span className="text-[11px] leading-snug text-gray-700 font-medium">
+                      <strong className="text-gray-900">Reconhecer este dispositivo</strong>
+                      <span className="block text-[10px] text-gray-500">
+                        Não pedir senhas novamente neste aparelho (sem conta Google).
+                      </span>
+                    </span>
+                  </label>
+                  {rememberJuniorDevice && (
+                    <div className="flex items-center justify-between gap-2 pl-6">
+                      <span className="text-[10px] font-bold text-gray-600">Duração neste aparelho:</span>
+                      <select
+                        value={rememberJuniorDays}
+                        onChange={(e) => setRememberJuniorDays(Number(e.target.value))}
+                        className="px-2 py-1 text-[11px] font-bold bg-[#FAF6F8] border border-[#70375E]/20 rounded-lg text-[#70375E] focus:outline-none"
+                      >
+                        <option value={90}>3 meses</option>
+                        <option value={180}>6 meses</option>
+                        <option value={365}>1 ano (12 meses)</option>
+                      </select>
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
                   disabled={isLoading}
@@ -422,6 +456,33 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                       placeholder="000000"
                       className="w-full px-4 py-2.5 text-center text-xl tracking-[0.45em] font-black font-mono bg-white border border-amber-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-600"
                     />
+                    <div className="px-2 py-1.5 rounded-lg bg-white/70 border border-amber-200/80 space-y-1.5">
+                      <label className="flex items-center gap-2 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={rememberMasterDevice}
+                          onChange={(e) => setRememberMasterDevice(e.target.checked)}
+                          className="w-3.5 h-3.5 accent-amber-700 rounded cursor-pointer shrink-0"
+                        />
+                        <span className="text-[11px] text-amber-950 font-medium">
+                          Reconhecer este dispositivo também como Master Admin
+                        </span>
+                      </label>
+                      {rememberMasterDevice && (
+                        <div className="flex items-center justify-between gap-2 pl-5">
+                          <span className="text-[10px] font-bold text-amber-900">Duração:</span>
+                          <select
+                            value={rememberMasterDays}
+                            onChange={(e) => setRememberMasterDays(Number(e.target.value))}
+                            className="px-2 py-0.5 text-[11px] font-bold bg-white border border-amber-300 rounded-md text-amber-950 focus:outline-none"
+                          >
+                            <option value={90}>3 meses</option>
+                            <option value={180}>6 meses</option>
+                            <option value={365}>1 ano (12 meses)</option>
+                          </select>
+                        </div>
+                      )}
+                    </div>
                     <button
                       type="submit"
                       disabled={isLoading || totpCode.length !== 6}
@@ -464,6 +525,33 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                       placeholder="000000"
                       className="w-full px-4 py-2.5 text-center text-xl tracking-[0.45em] font-black font-mono bg-white border border-amber-300 rounded-xl"
                     />
+                    <div className="px-2 py-1.5 rounded-lg bg-white/70 border border-amber-200/80 space-y-1.5">
+                      <label className="flex items-center gap-2 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={rememberMasterDevice}
+                          onChange={(e) => setRememberMasterDevice(e.target.checked)}
+                          className="w-3.5 h-3.5 accent-amber-700 rounded cursor-pointer shrink-0"
+                        />
+                        <span className="text-[11px] text-amber-950 font-medium">
+                          Reconhecer este dispositivo também como Master Admin
+                        </span>
+                      </label>
+                      {rememberMasterDevice && (
+                        <div className="flex items-center justify-between gap-2 pl-5">
+                          <span className="text-[10px] font-bold text-amber-900">Duração:</span>
+                          <select
+                            value={rememberMasterDays}
+                            onChange={(e) => setRememberMasterDays(Number(e.target.value))}
+                            className="px-2 py-0.5 text-[11px] font-bold bg-white border border-amber-300 rounded-md text-amber-950 focus:outline-none"
+                          >
+                            <option value={90}>3 meses</option>
+                            <option value={180}>6 meses</option>
+                            <option value={365}>1 ano (12 meses)</option>
+                          </select>
+                        </div>
+                      )}
+                    </div>
                     <button
                       type="submit"
                       disabled={isLoading || setupCode.length !== 6}

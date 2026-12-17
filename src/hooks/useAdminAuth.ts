@@ -14,6 +14,10 @@ export function getAdminBearerToken(): string | null {
   return memoryAdminToken;
 }
 
+export function setAdminBearerToken(token: string | null): void {
+  memoryAdminToken = token;
+}
+
 export function getAdminAuthHeaders(): Record<string, string> {
   if (!memoryAdminToken) return {};
   return { Authorization: `Bearer ${memoryAdminToken}` };
@@ -48,6 +52,7 @@ async function safeJson(res: Response): Promise<Record<string, any>> {
 export function useAdminAuth() {
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
   const [totpEnabled, setTotpEnabled] = useState<boolean>(false);
+  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
 
   useEffect(() => {
     try {
@@ -62,7 +67,33 @@ export function useAdminAuth() {
       setTotpEnabled(false);
     };
     window.addEventListener('semsaida:admin_session_expired', handleExpired);
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/admin/auth/session', {
+          method: 'GET',
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        const data = await safeJson(res);
+        if (!cancelled && res.ok && data.authenticated && data.token && data.admin) {
+          memoryAdminToken = data.token;
+          setAdminUser(data.admin);
+          setTotpEnabled(Boolean(data.admin.totpEnabled));
+          window.dispatchEvent(new CustomEvent('semsaida:admin_auth_changed'));
+        }
+      } catch {
+        // ignore network/offline errors on silent restore
+      } finally {
+        if (!cancelled) {
+          setIsRestoringSession(false);
+        }
+      }
+    })();
+
     return () => {
+      cancelled = true;
       window.removeEventListener('semsaida:admin_session_expired', handleExpired);
     };
   }, []);
@@ -72,6 +103,7 @@ export function useAdminAuth() {
       try {
         const res = await fetch('/api/admin/auth/login', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ layer1, layer2, layer3 }),
         });
@@ -108,43 +140,48 @@ export function useAdminAuth() {
     []
   );
 
-  const enterAsJunior = useCallback(async (challengeToken: string): Promise<LoginStepResult> => {
-    try {
-      const res = await fetch('/api/admin/auth/enter-junior', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ challengeToken }),
-      });
-      const data = await safeJson(res);
-      if (!res.ok || !data.success) {
+  const enterAsJunior = useCallback(
+    async (challengeToken: string, rememberDevice = true, rememberDays = 365): Promise<LoginStepResult> => {
+      try {
+        const res = await fetch('/api/admin/auth/enter-junior', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ challengeToken, rememberDevice, rememberDays }),
+        });
+        const data = await safeJson(res);
+        if (!res.ok || !data.success) {
+          return {
+            success: false,
+            message: data.error || 'Sessão expirada. Introduza novamente as 3 senhas.',
+          };
+        }
+        memoryAdminToken = data.token;
+        setAdminUser(data.admin);
+        setTotpEnabled(Boolean(data.admin?.totpEnabled));
+        window.dispatchEvent(new CustomEvent('semsaida:admin_auth_changed'));
+        return {
+          success: true,
+          message: data.message || 'Sessão iniciada como Gestor Júnior!',
+        };
+      } catch {
         return {
           success: false,
-          message: data.error || 'Sessão expirada. Introduza novamente as 3 senhas.',
+          message: 'Erro de ligação ao servidor.',
         };
       }
-      memoryAdminToken = data.token;
-      setAdminUser(data.admin);
-      setTotpEnabled(Boolean(data.admin?.totpEnabled));
-      window.dispatchEvent(new CustomEvent('semsaida:admin_auth_changed'));
-      return {
-        success: true,
-        message: data.message || 'Sessão iniciada como Gestor Júnior!',
-      };
-    } catch {
-      return {
-        success: false,
-        message: 'Erro de ligação ao servidor.',
-      };
-    }
-  }, []);
+    },
+    []
+  );
 
   const verifyTotpLayer = useCallback(
-    async (challengeToken: string, code: string): Promise<LoginStepResult> => {
+    async (challengeToken: string, code: string, rememberDevice = false, rememberDays = 365): Promise<LoginStepResult> => {
       try {
         const res = await fetch('/api/admin/auth/verify-totp', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ challengeToken, code }),
+          body: JSON.stringify({ challengeToken, code, rememberDevice, rememberDays }),
         });
         const data = await safeJson(res);
 
@@ -179,6 +216,7 @@ export function useAdminAuth() {
       try {
         const res = await fetch('/api/admin/auth/setup-totp-initial', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ challengeToken }),
         });
@@ -195,12 +233,13 @@ export function useAdminAuth() {
   );
 
   const confirmInitialMasterTotp = useCallback(
-    async (challengeToken: string, code: string): Promise<LoginStepResult> => {
+    async (challengeToken: string, code: string, rememberDevice = false, rememberDays = 365): Promise<LoginStepResult> => {
       try {
         const res = await fetch('/api/admin/auth/confirm-totp-initial', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ challengeToken, code }),
+          body: JSON.stringify({ challengeToken, code, rememberDevice, rememberDays }),
         });
         const data = await safeJson(res);
         if (!res.ok || !data.success) {
@@ -228,15 +267,14 @@ export function useAdminAuth() {
     setTotpEnabled(false);
     window.dispatchEvent(new CustomEvent('semsaida:admin_auth_changed'));
 
-    if (token) {
-      try {
-        await fetch('/api/admin/auth/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-        });
-      } catch {
-        // ignore network error on logout
-      }
+    try {
+      await fetch('/api/admin/auth/logout', {
+        method: 'POST',
+        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
+    } catch {
+      // ignore network error on logout
     }
   }, []);
 
@@ -262,6 +300,7 @@ export function useAdminAuth() {
     isAuthenticated,
     isAdmin: isAuthenticated,
     isMasterAdmin,
+    isRestoringSession,
     adminUser,
     totpEnabled,
     setTotpEnabled,

@@ -159,6 +159,7 @@ export interface StoredJuniorManager {
   layer2Hash: string;
   layer3Hash: string;
   isDefault?: boolean;
+  tokenVersion?: number;
   createdAt: string;
   updatedAt: string;
   lastLoginAt?: string | null;
@@ -178,6 +179,7 @@ export interface ServerStoreState {
   invoiceSequence: number;
   totp: TotpConfigState;
   juniorManagers: StoredJuniorManager[];
+  masterTokenVersion?: number;
   auditLogs: AdminAuditEvent[];
 }
 
@@ -208,6 +210,7 @@ function createDefaultJuniorManager(): StoredJuniorManager {
     layer2Hash: DEFAULT_LAYER_HASHES.layer2,
     layer3Hash: DEFAULT_LAYER_HASHES.layer3,
     isDefault: true,
+    tokenVersion: 1,
     createdAt: now,
     updatedAt: now,
     lastLoginAt: null,
@@ -234,6 +237,7 @@ function createInitialState(): ServerStoreState {
       enabledAt: null,
     },
     juniorManagers: [createDefaultJuniorManager()],
+    masterTokenVersion: 1,
     auditLogs: [],
   };
 }
@@ -533,8 +537,6 @@ export function createCustomerOrder(payload: Omit<Order, 'id' | 'orderNumber' | 
   id?: string;
 }): Order {
   const s = getStoreState();
-  s.orderSequence += 1;
-  const orderNumber = `#LS-${String(s.orderSequence).padStart(6, '0')}`;
 
   // Recalculate authoritative item prices against live catalog whenever matching product exists
   const authoritativeItems = (payload.items || []).map((item) => {
@@ -558,18 +560,54 @@ export function createCustomerOrder(payload: Omit<Order, 'id' | 'orderNumber' | 
     : Math.max(0, Number(payload.deliveryFee) || 0);
   const total = subtotal + deliveryFee;
 
+  const customerInfo = {
+    name: String(payload.customer?.name || '').slice(0, 120),
+    phone: String(payload.customer?.phone || '').slice(0, 40),
+    zoneId: String(payload.customer?.zoneId || ''),
+    zoneName: matchedZone ? matchedZone.name : String(payload.customer?.zoneName || 'Luanda'),
+    address: String(payload.customer?.address || '').slice(0, 260),
+    reference: String(payload.customer?.reference || '').slice(0, 200),
+    notes: payload.customer?.notes ? String(payload.customer.notes).slice(0, 400) : undefined,
+  };
+
+  // Upsert if matching an existing unapproved pending order with the same checkout ID
+  if (payload.id) {
+    const existingIdx = s.orders.findIndex((o) => o.id === payload.id);
+    if (existingIdx !== -1) {
+      const existing = s.orders[existingIdx];
+      if (!existing.approved && existing.status === 'PENDENTE') {
+        const isSent = Boolean(existing.whatsappSent || payload.whatsappSent);
+        const updatedOrder: Order = {
+          ...existing,
+          customer: customerInfo,
+          items: authoritativeItems,
+          subtotal,
+          deliveryFee,
+          total,
+          paymentMethod: payload.paymentMethod ?? existing.paymentMethod,
+          cashChangeFor: payload.cashChangeFor ?? existing.cashChangeFor,
+          paymentReceiptUrl: payload.paymentReceiptUrl ?? existing.paymentReceiptUrl,
+          whatsappSent: isSent,
+          whatsappSentAt: isSent
+            ? existing.whatsappSentAt || payload.whatsappSentAt || new Date().toISOString()
+            : undefined,
+        };
+        s.orders[existingIdx] = updatedOrder;
+        persistState(s);
+        return updatedOrder;
+      }
+      return existing;
+    }
+  }
+
+  s.orderSequence += 1;
+  const orderNumber = `#LS-${String(s.orderSequence).padStart(6, '0')}`;
+  const isSent = Boolean(payload.whatsappSent);
+
   const newOrder: Order = {
     id: payload.id || `ord_${crypto.randomBytes(8).toString('hex')}`,
     orderNumber,
-    customer: {
-      name: String(payload.customer?.name || '').slice(0, 120),
-      phone: String(payload.customer?.phone || '').slice(0, 40),
-      zoneId: String(payload.customer?.zoneId || ''),
-      zoneName: matchedZone ? matchedZone.name : String(payload.customer?.zoneName || 'Luanda'),
-      address: String(payload.customer?.address || '').slice(0, 260),
-      reference: String(payload.customer?.reference || '').slice(0, 200),
-      notes: payload.customer?.notes ? String(payload.customer.notes).slice(0, 400) : undefined,
-    },
+    customer: customerInfo,
     items: authoritativeItems,
     subtotal,
     deliveryFee,
@@ -578,6 +616,8 @@ export function createCustomerOrder(payload: Omit<Order, 'id' | 'orderNumber' | 
     paymentMethod: payload.paymentMethod,
     cashChangeFor: payload.cashChangeFor,
     paymentReceiptUrl: payload.paymentReceiptUrl,
+    whatsappSent: isSent,
+    whatsappSentAt: isSent ? payload.whatsappSentAt || new Date().toISOString() : undefined,
     // Strictly NOT issued until Admin explicitly approves the sale!
     approved: false,
     invoiceNumber: undefined,
@@ -806,6 +846,7 @@ export function createJuniorManager(
     layer2Hash: hashPassword(layer2),
     layer3Hash: hashPassword(layer3),
     isDefault: false,
+    tokenVersion: 1,
     createdAt: now,
     updatedAt: now,
     lastLoginAt: null,
@@ -820,7 +861,17 @@ export function createJuniorManager(
     updatedAt: record.updatedAt,
     lastLoginAt: null,
     isOnline: false,
+    tokenVersion: 1,
   };
+}
+
+export function findJuniorManagerById(id: string): StoredJuniorManager | null {
+  const s = getStoreState();
+  return s.juniorManagers.find((m) => m.id === id) || null;
+}
+
+export function getMasterTokenVersion(): number {
+  return getStoreState().masterTokenVersion || 1;
 }
 
 export function updateJuniorManagerMeta(
@@ -835,6 +886,9 @@ export function updateJuniorManagerMeta(
   }
   if (typeof updates.active === 'boolean') {
     s.juniorManagers[idx].active = updates.active;
+    if (!updates.active) {
+      s.juniorManagers[idx].tokenVersion = (s.juniorManagers[idx].tokenVersion || 1) + 1;
+    }
   }
   s.juniorManagers[idx].updatedAt = new Date().toISOString();
   persistState(s);
@@ -855,9 +909,30 @@ export function updateJuniorManagerPasswords(
   s.juniorManagers[idx].layer3Hash = hashPassword(layer3);
   // Once passwords are rotated manually by Master Admin, disable env fallback override
   s.juniorManagers[idx].isDefault = false;
+  s.juniorManagers[idx].tokenVersion = (s.juniorManagers[idx].tokenVersion || 1) + 1;
   s.juniorManagers[idx].updatedAt = new Date().toISOString();
   persistState(s);
   return s.juniorManagers[idx];
+}
+
+export function revokeJuniorManagerDevices(id: string): StoredJuniorManager | null {
+  const s = getStoreState();
+  const idx = s.juniorManagers.findIndex((m) => m.id === id);
+  if (idx < 0) return null;
+  s.juniorManagers[idx].tokenVersion = (s.juniorManagers[idx].tokenVersion || 1) + 1;
+  s.juniorManagers[idx].updatedAt = new Date().toISOString();
+  persistState(s);
+  return s.juniorManagers[idx];
+}
+
+export function revokeAllAdminDevices(): number {
+  const s = getStoreState();
+  s.masterTokenVersion = (s.masterTokenVersion || 1) + 1;
+  for (const m of s.juniorManagers) {
+    m.tokenVersion = (m.tokenVersion || 1) + 1;
+  }
+  persistState(s);
+  return s.masterTokenVersion;
 }
 
 export function deleteJuniorManager(id: string): { ok: boolean; error?: string } {

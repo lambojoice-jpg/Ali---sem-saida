@@ -23,7 +23,7 @@ import {
   Eye,
   EyeOff,
 } from 'lucide-react';
-import { getAdminAuthHeaders } from '../../hooks/useAdminAuth';
+import { getAdminAuthHeaders, setAdminBearerToken } from '../../hooks/useAdminAuth';
 import { AdminAuditEvent, JuniorManagerRecord, Order, Product } from '../../types';
 import {
   exportOrdersAccountingCSV,
@@ -55,6 +55,8 @@ const ACTION_LABELS: Record<string, string> = {
   UPDATE_MANAGER: 'Atualizou Gestor Júnior',
   ROTATE_PASSWORDS: 'Alterou as 3 senhas',
   DELETE_MANAGER: 'Eliminou Gestor Júnior',
+  REVOKE_DEVICES: 'Desligou dispositivos reconhecidos',
+  REVOKE_ALL_DEVICES: 'Desligou todos os dispositivos',
   TOTP_ENABLED: 'Ativou 4ª camada (Authenticator)',
   TOTP_DISABLED: 'Desativou 4ª camada',
 };
@@ -100,6 +102,12 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
   const [rotLayer3, setRotLayer3] = useState('');
   const [showRotPasswords, setShowRotPasswords] = useState(false);
   const [rotating, setRotating] = useState(false);
+
+  // Device Revocation State
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [pendingRevokeId, setPendingRevokeId] = useState<string | null>(null);
+  const [revokingAll, setRevokingAll] = useState(false);
+  const [pendingRevokeAll, setPendingRevokeAll] = useState(false);
 
   const loadTotpStatus = useCallback(async () => {
     if (!isMasterAdmin) {
@@ -385,6 +393,71 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
     }
   };
 
+  const handleRevokeManagerDevices = async (manager: JuniorManagerRecord) => {
+    if (pendingRevokeId !== manager.id) {
+      setPendingRevokeId(manager.id);
+      return;
+    }
+    setPendingRevokeId(null);
+    setManagersError(null);
+    setRevokingId(manager.id);
+    try {
+      const res = await fetch(`/api/admin/managers/${manager.id}/revoke-devices`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAdminAuthHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setManagersError(data.error || 'Não foi possível desligar os dispositivos deste gestor.');
+        return;
+      }
+      showNotification(
+        data.message || `Dispositivos reconhecidos de "${manager.name}" desligados.`,
+        'info'
+      );
+      loadManagers();
+    } catch {
+      setManagersError('Erro de ligação ao servidor.');
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
+  const handleRevokeAllDevices = async () => {
+    if (!pendingRevokeAll) {
+      setPendingRevokeAll(true);
+      return;
+    }
+    setPendingRevokeAll(false);
+    setManagersError(null);
+    setRevokingAll(true);
+    try {
+      const res = await fetch('/api/admin/auth/revoke-all-devices', {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAdminAuthHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setManagersError(data.error || 'Não foi possível desligar os dispositivos reconhecidos.');
+        return;
+      }
+      if (typeof data.token === 'string' && data.token) {
+        setAdminBearerToken(data.token);
+      }
+      showNotification(
+        data.message || 'Todos os dispositivos reconhecidos foram desligados.',
+        'info'
+      );
+      loadManagers();
+    } catch {
+      setManagersError('Erro de ligação ao servidor.');
+    } finally {
+      setRevokingAll(false);
+    }
+  };
+
   const onlineCount = managers.filter((m) => m.isOnline).length;
 
   return (
@@ -412,15 +485,38 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={loadManagers}
-          disabled={managersLoading}
-          className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white text-xs font-bold flex items-center justify-center gap-2 transition shrink-0"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${managersLoading ? 'animate-spin' : ''}`} />
-          <span>Atualizar Estado</span>
-        </button>
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
+          <button
+            type="button"
+            onClick={handleRevokeAllDevices}
+            disabled={revokingAll}
+            onMouseLeave={() => setPendingRevokeAll(false)}
+            className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition shrink-0 ${
+              pendingRevokeAll
+                ? 'bg-rose-600 hover:bg-rose-700 border-rose-400 text-white'
+                : 'bg-rose-500/20 hover:bg-rose-500/35 border-rose-300/40 text-white'
+            } disabled:opacity-50`}
+            title="Obriga todos os telemóveis e computadores a inserir a senha novamente"
+          >
+            {revokingAll ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Power className="w-3.5 h-3.5 text-rose-200" />
+            )}
+            <span>
+              {pendingRevokeAll ? 'Confirmar Desligar Todos?' : 'Desligar Todos Dispositivos'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={loadManagers}
+            disabled={managersLoading}
+            className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white text-xs font-bold flex items-center justify-center gap-2 transition shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${managersLoading ? 'animate-spin' : ''}`} />
+            <span>Atualizar Estado</span>
+          </button>
+        </div>
       </div>
 
       {/* Central de Relatórios Excel (Exclusivo Master Admin) */}
@@ -703,6 +799,30 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
                     >
                       <KeyRound className="w-3.5 h-3.5" />
                       <span>Trocar 3 Senhas</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleRevokeManagerDevices(m)}
+                      disabled={revokingId === m.id}
+                      onMouseLeave={() => {
+                        if (pendingRevokeId === m.id) setPendingRevokeId(null);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1 transition ${
+                        pendingRevokeId === m.id
+                          ? 'bg-rose-600 hover:bg-rose-700 border-rose-600 text-white'
+                          : 'bg-white hover:bg-rose-50 border-gray-200 text-rose-700'
+                      } disabled:opacity-50`}
+                      title="Obriga este gestor a inserir novamente as 3 senhas nos dispositivos reconhecidos"
+                    >
+                      {revokingId === m.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Power className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {pendingRevokeId === m.id ? 'Confirmar Desligar?' : 'Desligar Dispositivos'}
+                      </span>
                     </button>
 
                     <button

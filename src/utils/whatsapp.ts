@@ -11,9 +11,9 @@ export function sanitizeWhatsAppPhone(rawPhone?: string): string {
 
 export function buildWhatsAppUrl(message?: string, phone?: string): string {
   const cleanPhone = sanitizeWhatsAppPhone(phone);
-  const base = `https://wa.me/${cleanPhone}`;
+  const base = `https://api.whatsapp.com/send?phone=${cleanPhone}`;
   if (!message) return base;
-  return `${base}?text=${encodeURIComponent(message)}`;
+  return `${base}&text=${encodeURIComponent(message)}`;
 }
 
 /**
@@ -26,11 +26,6 @@ export function openWhatsAppUrl(url: string): boolean {
   try {
     const popup = window.open(url, '_blank', 'noopener,noreferrer');
     if (popup) {
-      try {
-        popup.focus();
-      } catch {
-        // ignore cross-origin focus error
-      }
       return true;
     }
   } catch {
@@ -48,7 +43,12 @@ export function openWhatsAppUrl(url: string): boolean {
     document.body.removeChild(anchor);
     return true;
   } catch {
-    return false;
+    try {
+      window.location.href = url;
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 

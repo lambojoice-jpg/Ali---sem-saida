@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   CheckCircle2,
@@ -81,6 +81,22 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
   const [isTrackingOpen, setIsTrackingOpen] = useState(false);
 
+  // Stable ID for this checkout session so auto-captured drafts & final submit never duplicate
+  const draftOrderIdRef = useRef<string>(
+    `ord_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`
+  );
+  const draftOrderNumberRef = useRef<string>(generateNextOrderNumber());
+  const lastDraftSignatureRef = useRef<string>('');
+
+  // Reset draft identifiers whenever a new checkout opens
+  useEffect(() => {
+    if (isOpen && !completedOrder) {
+      draftOrderIdRef.current = `ord_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+      draftOrderNumberRef.current = generateNextOrderNumber();
+      lastDraftSignatureRef.current = '';
+    }
+  }, [isOpen, completedOrder]);
+
   // Efeito de escuta para telefone: reconhece cliente frequente automaticamente
   useEffect(() => {
     const clean = formData.phone.replace(/\D/g, '');
@@ -95,6 +111,112 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       setRecognizedCustomer(null);
     }
   }, [formData.phone, hasAppliedRecognition]);
+
+  // Auto-registo instantâneo assim que o cliente termina de preencher os dados obrigatórios
+  // Mesmo que não clique ou não conclua no WhatsApp, o pedido fica visível para os ADMs
+  useEffect(() => {
+    if (!isOpen || completedOrder || cartItems.length === 0) return;
+
+    const cleanName = formData.name.trim();
+    const cleanPhone = formData.phone.replace(/\D/g, '');
+    const cleanAddress = formData.address.trim();
+    const cleanRef = formData.reference.trim();
+
+    if (
+      cleanName.length < 3 ||
+      cleanPhone.length < 9 ||
+      cleanAddress.length < 4 ||
+      cleanRef.length < 3
+    ) {
+      return;
+    }
+
+    const signature = JSON.stringify({
+      name: cleanName,
+      phone: formData.phone.trim(),
+      zoneId: selectedZone.id,
+      address: cleanAddress,
+      reference: cleanRef,
+      notes: formData.notes.trim(),
+      paymentMethod,
+      cashChangeFor,
+      customChangeAmount,
+      total,
+      items: cartItems.map((i) => `${i.product.id}:${i.quantity}`),
+    });
+
+    if (signature === lastDraftSignatureRef.current) return;
+
+    const timer = setTimeout(() => {
+      if (completedOrder) return;
+      lastDraftSignatureRef.current = signature;
+
+      const customerInfo: CustomerInfo = {
+        name: cleanName,
+        phone: formData.phone.trim(),
+        zoneId: selectedZone.id,
+        zoneName: selectedZone.name,
+        address: cleanAddress,
+        reference: cleanRef,
+        notes: formData.notes.trim() || undefined,
+      };
+
+      const orderItems = cartItems.map((item) => ({
+        productId: item.product.id,
+        name: item.product.name,
+        sku: item.product.sku,
+        quantity: item.quantity,
+        unitPrice: item.product.currentPrice,
+        subtotal: item.product.currentPrice * item.quantity,
+      }));
+
+      let changeNum: number | undefined;
+      if (paymentMethod === 'DINHEIRO' && cashChangeFor !== 'none') {
+        const parsed =
+          cashChangeFor === 'custom'
+            ? parseFloat(customChangeAmount.replace(/\D/g, ''))
+            : parseFloat(cashChangeFor);
+        if (!isNaN(parsed)) changeNum = parsed;
+      }
+
+      const draftOrder: Order = {
+        id: draftOrderIdRef.current,
+        orderNumber: draftOrderNumberRef.current,
+        customer: customerInfo,
+        items: orderItems,
+        subtotal,
+        deliveryFee,
+        total,
+        status: 'PENDENTE',
+        paymentMethod,
+        cashChangeFor: changeNum,
+        paymentReceiptUrl: paymentReceiptUrl || undefined,
+        createdAt: new Date().toISOString(),
+        whatsappSent: false,
+      };
+
+      void registerOrder(draftOrder, { silent: true }).then((res) => {
+        if (res.order?.orderNumber) {
+          draftOrderNumberRef.current = res.order.orderNumber;
+        }
+      });
+    }, 850);
+
+    return () => clearTimeout(timer);
+  }, [
+    isOpen,
+    completedOrder,
+    cartItems,
+    formData,
+    selectedZone,
+    paymentMethod,
+    cashChangeFor,
+    customChangeAmount,
+    paymentReceiptUrl,
+    subtotal,
+    deliveryFee,
+    total,
+  ]);
 
   if (!isOpen) return null;
 
@@ -236,14 +358,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     return text;
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const finalizeOrder = (sendViaWhatsApp: boolean) => {
     if (isSubmitting || !validateForm()) return;
 
     setIsSubmitting(true);
 
     try {
-      const orderNumber = generateNextOrderNumber();
+      const orderNumber = draftOrderNumberRef.current || generateNextOrderNumber();
       const customerInfo: CustomerInfo = {
         name: formData.name.trim(),
         phone: formData.phone.trim(),
@@ -264,9 +385,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       }));
 
       const changeNum = calculateChangeAmountNumber();
+      const nowIso = new Date().toISOString();
 
       const newOrder: Order = {
-        id: `ord_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+        id: draftOrderIdRef.current,
         orderNumber,
         customer: customerInfo,
         items: orderItems,
@@ -277,27 +399,35 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         paymentMethod,
         cashChangeFor: changeNum,
         paymentReceiptUrl: paymentReceiptUrl || undefined,
-        createdAt: new Date().toISOString(),
-        whatsappSentAt: new Date().toISOString(),
+        createdAt: nowIso,
+        whatsappSent: sendViaWhatsApp,
+        whatsappSentAt: sendViaWhatsApp ? nowIso : undefined,
       };
 
-      // 1. Montar mensagem e abrir WhatsApp SINCRONAMENTE dentro do clique (evita bloqueio de popup e atrasos)
-      const rawMessage = buildWhatsAppMessage(orderNumber, customerInfo);
-      const whatsappUrl = buildWhatsAppUrl(rawMessage);
-      openWhatsAppUrl(whatsappUrl);
+      // 1. Se for envio via WhatsApp, abrir SINCRONAMENTE dentro do clique (zero atrasos)
+      if (sendViaWhatsApp) {
+        const rawMessage = buildWhatsAppMessage(orderNumber, customerInfo);
+        const whatsappUrl = buildWhatsAppUrl(rawMessage);
+        openWhatsAppUrl(whatsappUrl);
+      }
 
       // 2. Guardar imediatamente no dispositivo e concluir checkout sem esperar por rede
       saveOrderLocally(newOrder);
       setCompletedOrder(newOrder);
       onOrderCompleted();
 
-      // 3. Registar no servidor / fila resiliente em segundo plano
+      // 3. Registar/confirmar no servidor em segundo plano com keepalive
       void registerOrder(newOrder);
     } catch (err) {
       console.error('Erro ao finalizar pedido:', err);
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    finalizeOrder(true);
   };
 
   const completedWhatsAppUrl = completedOrder
@@ -383,7 +513,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </div>
 
               <p className="text-xs text-gray-600 px-4">
-                O seu pedido foi registrado no sistema e a janela do WhatsApp foi iniciada. Acompanhe a entrega no mapa ou reimprima o recibo:
+                {completedOrder.whatsappSent === false
+                  ? 'O seu pedido foi registado no sistema para a nossa equipa! Pode acompanhar a entrega no mapa, imprimir o recibo ou abrir no WhatsApp se preferir:'
+                  : 'O seu pedido foi registado no sistema e a janela do WhatsApp foi iniciada. Acompanhe a entrega no mapa ou reimprima o recibo:'}
               </p>
 
               <div className="space-y-2 pt-2">
@@ -824,18 +956,31 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 </div>
               </div>
 
-              {/* Submit Button */}
-              <button
-                id="checkout-confirm-whatsapp-btn"
-                type="submit"
-                disabled={isSubmitting}
-                className="w-full py-3.5 px-4 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] active:scale-98 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition disabled:opacity-50"
-              >
-                <WhatsAppIcon className="w-5 h-5" />
-                <span>
-                  {isSubmitting ? 'Registrando Pedido...' : 'Enviar Pedido para WhatsApp'}
-                </span>
-              </button>
+              {/* Submit Buttons */}
+              <div className="space-y-2">
+                <button
+                  id="checkout-confirm-whatsapp-btn"
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full py-3.5 px-4 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] active:scale-98 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition disabled:opacity-50"
+                >
+                  <WhatsAppIcon className="w-5 h-5" />
+                  <span>
+                    {isSubmitting ? 'A abrir WhatsApp...' : 'Enviar Pedido para WhatsApp'}
+                  </span>
+                </button>
+
+                <button
+                  id="checkout-confirm-direct-btn"
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => finalizeOrder(false)}
+                  className="w-full py-2.5 px-4 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5 text-[#70375E]" />
+                  <span>Concluir Pedido Sem WhatsApp</span>
+                </button>
+              </div>
             </form>
           )}
         </div>

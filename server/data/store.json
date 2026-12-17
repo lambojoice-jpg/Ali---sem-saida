@@ -1,6 +1,6 @@
 {
-  "version": 15,
-  "updatedAt": "2026-12-15T16:56:14.667Z",
+  "version": 17,
+  "updatedAt": "2026-12-17T11:05:15.213Z",
   "products": [
     {
       "id": "prod-fogao-4bocas-inox",
@@ -1493,8 +1493,40 @@
     }
   ],
   "customLogo": null,
-  "orders": [],
-  "orderSequence": 125,
+  "orders": [
+    {
+      "id": "ord_test_draft_1797505515208",
+      "orderNumber": "#LS-000126",
+      "customer": {
+        "name": "Cliente Teste",
+        "phone": "923000111",
+        "zoneId": "luanda",
+        "zoneName": "Luanda",
+        "address": "Rua 1",
+        "reference": "Mercado"
+      },
+      "items": [
+        {
+          "productId": "p1",
+          "name": "Teste",
+          "sku": "T1",
+          "quantity": 1,
+          "unitPrice": 1000,
+          "subtotal": 1000
+        }
+      ],
+      "subtotal": 1000,
+      "deliveryFee": 1500,
+      "total": 2500,
+      "status": "PENDENTE",
+      "paymentMethod": "TPA_ENTREGA",
+      "whatsappSent": true,
+      "whatsappSentAt": "2026-12-17T11:05:15.213Z",
+      "approved": false,
+      "createdAt": "2026-12-17T11:05:15.212Z"
+    }
+  ],
+  "orderSequence": 126,
   "invoiceSequence": 1001,
   "totp": {
     "enabled": false,
@@ -1516,6 +1548,7 @@
       "lastLoginAt": "2026-12-15T16:56:14.658Z"
     }
   ],
+  "masterTokenVersion": 1,
   "auditLogs": [
     {
       "id": "aud_2194a88c5619",

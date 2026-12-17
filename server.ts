@@ -17,19 +17,24 @@ import {
 import {
   AdminSession,
   buildOtpAuthUri,
+  clearDeviceRememberCookie,
   createAdminSession,
   createRateLimiter,
   createTotpChallenge,
   deleteTotpChallenge,
   extractBearerToken,
+  extractDeviceCookieToken,
   generateTotpSecret,
   getActiveSessionsSummary,
   getAdminSessionByToken,
   getTotpChallenge,
-  requireAdminAuth,
-  requireMasterAdmin,
+  isSameOriginOrSafeCookieRequest,
+  requireAdminAuth as baseRequireAdminAuth,
+  requireMasterAdmin as baseRequireMasterAdmin,
+  resolveRememberTtlMs,
   revokeAdminSession,
   revokeSessionsByManagerId,
+  setDeviceRememberCookie,
   verifyTotpToken,
 } from './server/security';
 import {
@@ -41,9 +46,11 @@ import {
   deleteJuniorManager,
   deleteOrder,
   disableTotp,
+  findJuniorManagerById,
   findMatchingJuniorManager,
   getAllOrders,
   getAuditLogs,
+  getMasterTokenVersion,
   getPublicCatalogSnapshot,
   getPublicJuniorManagers,
   getPublicOrderStatus,
@@ -60,6 +67,8 @@ import {
   replaceCatalogSnapshot,
   resetDeliveryZones,
   resetProductsToFactory,
+  revokeAllAdminDevices,
+  revokeJuniorManagerDevices,
   setCustomLogo,
   setPendingTotpSecret,
   updateJuniorManagerMeta,
@@ -83,8 +92,49 @@ import {
 dotenv.config();
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = 3000;
 const UPLOADS_DIR = path.resolve(process.cwd(), 'public', 'uploads');
+
+function isLiveSessionValid(session: AdminSession | null): boolean {
+  if (!session) return false;
+  if (session.role === 'GESTOR_JUNIOR') {
+    const mgr = findJuniorManagerById(session.managerId);
+    if (!mgr || !mgr.active) return false;
+    return (mgr.tokenVersion || 1) === (session.tokenVersion || 1);
+  }
+  const masterVer = getMasterTokenVersion();
+  if (masterVer !== (session.tokenVersion || 1)) return false;
+  const totp = getTotpState();
+  if (totp.enabled && !session.totpVerified) return false;
+  return true;
+}
+
+function requireAdminAuth(req: Request, res: express.Response, next: express.NextFunction): void {
+  baseRequireAdminAuth(req, res, () => {
+    const session = (req as Request & { adminSession?: AdminSession }).adminSession || null;
+    if (!isLiveSessionValid(session)) {
+      res.status(401).json({
+        error: 'Dispositivo revogado ou sessão desativada. Autentique-se novamente.',
+      });
+      return;
+    }
+    next();
+  });
+}
+
+function requireMasterAdmin(req: Request, res: express.Response, next: express.NextFunction): void {
+  baseRequireMasterAdmin(req, res, () => {
+    const session = (req as Request & { adminSession?: AdminSession }).adminSession || null;
+    if (!isLiveSessionValid(session)) {
+      res.status(401).json({
+        error: 'Dispositivo revogado ou sessão expirada. Autentique-se novamente.',
+      });
+      return;
+    }
+    next();
+  });
+}
 
 if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -287,10 +337,11 @@ app.post('/api/orders', orderRateLimiter, (req, res) => {
       return;
     }
     const headerKey = req.header('X-Idempotency-Key');
-    const idempotencyKey =
+    const rawKey =
       (typeof headerKey === 'string' && headerKey.trim()) ||
       (typeof body?.idempotencyKey === 'string' && body.idempotencyKey.trim()) ||
       '';
+    const idempotencyKey = rawKey ? `${rawKey}:${body?.whatsappSent ? 'sent' : 'draft'}` : '';
 
     if (idempotencyKey && orderIdempotencyMap.has(idempotencyKey)) {
       res.status(200).json({
@@ -361,7 +412,7 @@ app.post('/api/admin/auth/login', authRateLimiter, (req, res) => {
 });
 
 app.post('/api/admin/auth/enter-junior', authRateLimiter, (req, res) => {
-  const { challengeToken } = req.body || {};
+  const { challengeToken, rememberDevice = false, rememberDays = 365 } = req.body || {};
   const challenge = getTotpChallenge(challengeToken);
   if (!challenge) {
     res.status(401).json({
@@ -373,19 +424,39 @@ app.post('/api/admin/auth/enter-junior', authRateLimiter, (req, res) => {
 
   deleteTotpChallenge(challengeToken);
   recordManagerLogin(challenge.managerId);
+  const mgr = findJuniorManagerById(challenge.managerId);
+  const tokenVersion = mgr?.tokenVersion || 1;
   const session = createAdminSession({
     role: 'GESTOR_JUNIOR',
     managerId: challenge.managerId,
     name: challenge.managerName,
     totpVerified: false,
+    tokenVersion,
   });
+
+  const resolvedRemember = resolveRememberTtlMs(rememberDays);
+  if (rememberDevice === true) {
+    const deviceSession = createAdminSession({
+      role: 'GESTOR_JUNIOR',
+      managerId: challenge.managerId,
+      name: challenge.managerName,
+      totpVerified: false,
+      tokenVersion,
+      rememberedDevice: true,
+      ttlMs: resolvedRemember.ttlMs,
+    });
+    setDeviceRememberCookie(req, res, deviceSession.token, resolvedRemember.ttlMs);
+  }
 
   addAuditLog({
     managerId: challenge.managerId,
     managerName: challenge.managerName,
     role: 'GESTOR_JUNIOR',
     action: 'LOGIN_JUNIOR',
-    details: 'Entrou no painel como Gestor Júnior (3 camadas)',
+    details:
+      rememberDevice === true
+        ? `Entrou como Gestor Júnior (3 camadas + dispositivo reconhecido ${resolvedRemember.days} dias)`
+        : 'Entrou no painel como Gestor Júnior (3 camadas)',
   });
 
   const totp = getTotpState();
@@ -398,13 +469,14 @@ app.post('/api/admin/auth/enter-junior', authRateLimiter, (req, res) => {
       role: session.role,
       loginAt: new Date(session.createdAt).toISOString(),
       totpEnabled: totp.enabled,
+      rememberedDevice: rememberDevice === true,
     },
     message: `Bem-vindo(a), ${session.name}! Sessão iniciada como Gestor Júnior.`,
   });
 });
 
 app.post('/api/admin/auth/verify-totp', authRateLimiter, (req, res) => {
-  const { challengeToken, code } = req.body || {};
+  const { challengeToken, code, rememberDevice = false, rememberDays = 365 } = req.body || {};
   const challenge = getTotpChallenge(challengeToken);
   if (!challenge) {
     res.status(401).json({
@@ -433,19 +505,38 @@ app.post('/api/admin/auth/verify-totp', authRateLimiter, (req, res) => {
 
   deleteTotpChallenge(challengeToken);
   recordManagerLogin(challenge.managerId);
+  const masterTokenVersion = getMasterTokenVersion();
   const session = createAdminSession({
     role: 'MASTER_ADMIN',
     managerId: 'master-admin',
     name: 'Master Admin',
     totpVerified: true,
+    tokenVersion: masterTokenVersion,
   });
+
+  const resolvedRemember = resolveRememberTtlMs(rememberDays);
+  if (rememberDevice === true) {
+    const deviceSession = createAdminSession({
+      role: 'MASTER_ADMIN',
+      managerId: 'master-admin',
+      name: 'Master Admin',
+      totpVerified: true,
+      tokenVersion: masterTokenVersion,
+      rememberedDevice: true,
+      ttlMs: resolvedRemember.ttlMs,
+    });
+    setDeviceRememberCookie(req, res, deviceSession.token, resolvedRemember.ttlMs);
+  }
 
   addAuditLog({
     managerId: session.managerId,
     managerName: session.name,
     role: 'MASTER_ADMIN',
     action: 'LOGIN_MASTER',
-    details: 'Acedeu como Master Admin (3 camadas + Google Authenticator)',
+    details:
+      rememberDevice === true
+        ? `Acedeu como Master Admin (3 camadas + Authenticator + dispositivo reconhecido ${resolvedRemember.days} dias)`
+        : 'Acedeu como Master Admin (3 camadas + Google Authenticator)',
   });
 
   res.json({
@@ -457,6 +548,7 @@ app.post('/api/admin/auth/verify-totp', authRateLimiter, (req, res) => {
       role: session.role,
       loginAt: new Date(session.createdAt).toISOString(),
       totpEnabled: true,
+      rememberedDevice: rememberDevice === true,
     },
     message: '4ª camada validada! Bem-vindo(a), Master Admin.',
   });
@@ -491,7 +583,7 @@ app.post('/api/admin/auth/setup-totp-initial', authRateLimiter, async (req, res)
 });
 
 app.post('/api/admin/auth/confirm-totp-initial', authRateLimiter, (req, res) => {
-  const { challengeToken, code } = req.body || {};
+  const { challengeToken, code, rememberDevice = false, rememberDays = 365 } = req.body || {};
   const challenge = getTotpChallenge(challengeToken);
   if (!challenge) {
     res.status(401).json({ error: 'Sessão expirada. Introduza novamente as 3 camadas.' });
@@ -513,12 +605,28 @@ app.post('/api/admin/auth/confirm-totp-initial', authRateLimiter, (req, res) => 
 
   activateTotpWithPendingSecret();
   deleteTotpChallenge(challengeToken);
+  const masterTokenVersion = getMasterTokenVersion();
   const session = createAdminSession({
     role: 'MASTER_ADMIN',
     managerId: 'master-admin',
     name: 'Master Admin',
     totpVerified: true,
+    tokenVersion: masterTokenVersion,
   });
+
+  const resolvedRemember = resolveRememberTtlMs(rememberDays);
+  if (rememberDevice === true) {
+    const deviceSession = createAdminSession({
+      role: 'MASTER_ADMIN',
+      managerId: 'master-admin',
+      name: 'Master Admin',
+      totpVerified: true,
+      tokenVersion: masterTokenVersion,
+      rememberedDevice: true,
+      ttlMs: resolvedRemember.ttlMs,
+    });
+    setDeviceRememberCookie(req, res, deviceSession.token, resolvedRemember.ttlMs);
+  }
 
   addAuditLog({
     managerId: session.managerId,
@@ -537,40 +645,86 @@ app.post('/api/admin/auth/confirm-totp-initial', authRateLimiter, (req, res) => 
       role: session.role,
       loginAt: new Date(session.createdAt).toISOString(),
       totpEnabled: true,
+      rememberedDevice: rememberDevice === true,
     },
     message: 'Google Authenticator vinculado! Acesso Master Admin ativado com sucesso.',
   });
 });
 
 app.get('/api/admin/auth/session', (req, res) => {
-  const token = extractBearerToken(req);
-  const session = getAdminSessionByToken(token);
-  if (!session) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const bearer = extractBearerToken(req);
+  const deviceCookie = extractDeviceCookieToken(req);
+  const bearerSession = getAdminSessionByToken(bearer);
+  if (isLiveSessionValid(bearerSession)) {
+    const totp = getTotpState();
+    res.json({
+      authenticated: true,
+      rememberedDevice: Boolean(deviceCookie),
+      token: bearerSession!.token,
+      admin: {
+        id: bearerSession!.managerId,
+        name: bearerSession!.name,
+        role: bearerSession!.role,
+        loginAt: new Date(bearerSession!.createdAt).toISOString(),
+        totpEnabled: totp.enabled,
+        rememberedDevice: Boolean(deviceCookie),
+      },
+    });
+    return;
+  }
+
+  const deviceSession = getAdminSessionByToken(deviceCookie);
+  if (!isLiveSessionValid(deviceSession)) {
+    if (deviceCookie) {
+      clearDeviceRememberCookie(req, res);
+    }
     res.status(401).json({ authenticated: false });
     return;
   }
+
+  const freshBearer = createAdminSession({
+    role: deviceSession!.role,
+    managerId: deviceSession!.managerId,
+    name: deviceSession!.name,
+    totpVerified: deviceSession!.totpVerified,
+    tokenVersion: deviceSession!.tokenVersion || 1,
+  });
   const totp = getTotpState();
   res.json({
     authenticated: true,
+    rememberedDevice: true,
+    token: freshBearer.token,
     admin: {
-      id: session.managerId,
-      name: session.name,
-      role: session.role,
-      loginAt: new Date(session.createdAt).toISOString(),
+      id: freshBearer.managerId,
+      name: freshBearer.name,
+      role: freshBearer.role,
+      loginAt: new Date(deviceSession!.createdAt).toISOString(),
       totpEnabled: totp.enabled,
+      rememberedDevice: true,
     },
   });
 });
 
 app.post('/api/admin/auth/logout', (req, res) => {
-  const revoked = revokeAdminSession(extractBearerToken(req));
+  if (!isSameOriginOrSafeCookieRequest(req)) {
+    res.status(403).json({ error: 'Origem inválida para terminar sessão.' });
+    return;
+  }
+  const bearer = extractBearerToken(req);
+  const deviceCookie = extractDeviceCookieToken(req);
+  const revoked = revokeAdminSession(bearer) || revokeAdminSession(deviceCookie);
+  if (deviceCookie) {
+    revokeAdminSession(deviceCookie);
+  }
+  clearDeviceRememberCookie(req, res);
   if (revoked) {
     addAuditLog({
       managerId: revoked.managerId,
       managerName: revoked.name,
       role: revoked.role,
       action: 'LOGOUT',
-      details: 'Terminou sessão no painel',
+      details: 'Terminou sessão e desligou este dispositivo',
     });
   }
   res.json({ success: true });
@@ -670,6 +824,54 @@ app.delete('/api/admin/managers/:id', requireMasterAdmin, (req, res) => {
     details: `Removeu gestor (${req.params.id})`,
   });
   res.json({ success: true, managers: getPublicJuniorManagers() });
+});
+
+app.post('/api/admin/managers/:id/revoke-devices', requireMasterAdmin, (req, res) => {
+  const updated = revokeJuniorManagerDevices(req.params.id);
+  if (!updated) {
+    res.status(404).json({ error: 'Gestor não encontrado.' });
+    return;
+  }
+  revokeSessionsByManagerId(updated.id);
+  const session = (req as Request & { adminSession?: AdminSession }).adminSession;
+  addAuditLog({
+    managerId: session?.managerId || 'master-admin',
+    managerName: session?.name || 'Master Admin',
+    role: 'MASTER_ADMIN',
+    action: 'REVOKE_DEVICES',
+    details: `Desligou todos os dispositivos reconhecidos de ${updated.name}`,
+  });
+  res.json({
+    success: true,
+    managers: getPublicJuniorManagers(),
+    message: `Dispositivos de "${updated.name}" desligados. Será pedida a senha novamente.`,
+  });
+});
+
+app.post('/api/admin/auth/revoke-all-devices', requireMasterAdmin, (req, res) => {
+  revokeAllAdminDevices();
+  clearDeviceRememberCookie(req, res);
+  const prevSession = (req as Request & { adminSession?: AdminSession }).adminSession;
+  const freshSession = createAdminSession({
+    role: 'MASTER_ADMIN',
+    managerId: prevSession?.managerId || 'master-admin',
+    name: prevSession?.name || 'Master Admin',
+    totpVerified: true,
+    tokenVersion: getMasterTokenVersion(),
+  });
+  addAuditLog({
+    managerId: freshSession.managerId,
+    managerName: freshSession.name,
+    role: 'MASTER_ADMIN',
+    action: 'REVOKE_ALL_DEVICES',
+    details: 'Desligou todos os dispositivos reconhecidos de toda a gerência',
+  });
+  res.json({
+    success: true,
+    token: freshSession.token,
+    managers: getPublicJuniorManagers(),
+    message: 'Todos os dispositivos reconhecidos foram desligados.',
+  });
 });
 
 app.get('/api/admin/totp/status', requireMasterAdmin, (req, res) => {

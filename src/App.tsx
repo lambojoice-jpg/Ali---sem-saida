@@ -163,18 +163,21 @@ export default function App() {
 
   // Open admin modal/dashboard when landing directly on /admin
   useEffect(() => {
+    if (adminAuth.isRestoringSession) return;
     if (!initialRouteRef.current.wantAdmin) return;
     initialRouteRef.current.wantAdmin = false;
     if (adminAuth.isAdmin) {
+      setIsAdminLoginOpen(false);
       setIsAdminDashboardOpen(true);
     } else {
       setIsAdminLoginOpen(true);
     }
-  }, [adminAuth.isAdmin]);
+  }, [adminAuth.isAdmin, adminAuth.isRestoringSession]);
 
   // Keep browser URL clean & crawlable and support browser Back/Forward navigation
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    if (adminAuth.isRestoringSession && initialRouteRef.current.wantAdmin) return;
     const params = new URLSearchParams(window.location.search);
     if (params.has('track') || params.has('rastreio') || params.has('pedido')) return;
 
@@ -210,6 +213,7 @@ export default function App() {
     isCheckoutOpen,
     isAdminDashboardOpen,
     adminAuth.isAdmin,
+    adminAuth.isRestoringSession,
   ]);
 
   useEffect(() => {

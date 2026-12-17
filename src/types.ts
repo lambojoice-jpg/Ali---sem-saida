@@ -101,6 +101,7 @@ export interface Order {
   driverPhone?: string;           // Telefone do estafeta
   estimatedDeliveryMinutes?: number;
   createdAt: string;
+  whatsappSent?: boolean;
   whatsappSentAt?: string;
   approved?: boolean;
   approvedAt?: string;
@@ -198,6 +199,7 @@ export interface AdminUser {
   role: AdminRole;
   loginAt: string;
   totpEnabled?: boolean;
+  rememberedDevice?: boolean;
 }
 
 export interface JuniorManagerRecord {
@@ -208,6 +210,7 @@ export interface JuniorManagerRecord {
   updatedAt: string;
   lastLoginAt?: string | null;
   isOnline?: boolean;
+  tokenVersion?: number;
 }
 
 export interface AdminAuditEvent {

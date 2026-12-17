@@ -182,6 +182,8 @@ export interface AdminSession {
   lastSeenAt: number;
   expiresAt: number;
   totpVerified: boolean;
+  tokenVersion?: number;
+  rememberedDevice?: boolean;
 }
 
 export interface AuthChallenge {
@@ -192,8 +194,16 @@ export interface AuthChallenge {
   expiresAt: number;
 }
 
-const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours (in-memory Bearer)
+export const DEVICE_REMEMBER_TTL_MS = 365 * 24 * 60 * 60 * 1000; // Up to 1 year (HttpOnly trusted device cookie)
+export const DEVICE_COOKIE_NAME = 'semsaida_admin_device';
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+export function resolveRememberTtlMs(rememberDays?: unknown): { days: number; ttlMs: number } {
+  const num = Number(rememberDays);
+  const days = Number.isFinite(num) && num > 0 ? Math.min(365, Math.max(30, Math.round(num))) : 365;
+  return { days, ttlMs: days * 24 * 60 * 60 * 1000 };
+}
 
 const activeSessions = new Map<string, AdminSession>();
 const pendingChallenges = new Map<string, AuthChallenge>();
@@ -243,15 +253,21 @@ export function createAdminSession(options: {
   managerId: string;
   name: string;
   totpVerified: boolean;
+  tokenVersion?: number;
+  rememberedDevice?: boolean;
+  ttlMs?: number;
 }): AdminSession {
   const now = Date.now();
-  const expiresAt = now + SESSION_TTL_MS;
+  const ttl = options.rememberedDevice ? (options.ttlMs || DEVICE_REMEMBER_TTL_MS) : SESSION_TTL_MS;
+  const expiresAt = now + ttl;
+  const ver = options.tokenVersion || 1;
   const token = signStatelessPayload({
-    t: 'adm',
+    t: options.rememberedDevice ? 'dev' : 'adm',
     id: options.managerId,
     name: options.name,
     role: options.role,
     totp: options.totpVerified,
+    ver,
     iat: now,
     exp: expiresAt,
     jti: crypto.randomBytes(8).toString('hex'),
@@ -265,6 +281,8 @@ export function createAdminSession(options: {
     lastSeenAt: now,
     expiresAt,
     totpVerified: options.totpVerified,
+    tokenVersion: ver,
+    rememberedDevice: Boolean(options.rememberedDevice),
   };
   activeSessions.set(token, session);
   return session;
@@ -280,7 +298,9 @@ export function getAdminSessionByToken(token: string | undefined): AdminSession 
       return null;
     }
     session.lastSeenAt = now;
-    session.expiresAt = now + SESSION_TTL_MS;
+    if (!session.rememberedDevice) {
+      session.expiresAt = now + SESSION_TTL_MS;
+    }
     return session;
   }
 
@@ -290,10 +310,17 @@ export function getAdminSessionByToken(token: string | undefined): AdminSession 
     name?: string;
     role?: AdminRole;
     totp?: boolean;
+    ver?: number;
     iat?: number;
     exp?: number;
   }>(token);
-  if (!decoded || decoded.t !== 'adm' || !decoded.id || !decoded.name || !decoded.role) {
+  if (
+    !decoded ||
+    (decoded.t !== 'adm' && decoded.t !== 'dev') ||
+    !decoded.id ||
+    !decoded.name ||
+    !decoded.role
+  ) {
     return null;
   }
 
@@ -306,9 +333,75 @@ export function getAdminSessionByToken(token: string | undefined): AdminSession 
     lastSeenAt: now,
     expiresAt: decoded.exp || now + SESSION_TTL_MS,
     totpVerified: Boolean(decoded.totp),
+    tokenVersion: typeof decoded.ver === 'number' ? decoded.ver : 1,
+    rememberedDevice: decoded.t === 'dev',
   };
   activeSessions.set(token, restored);
   return restored;
+}
+
+export function parseCookieHeader(req: Request): Record<string, string> {
+  const raw = String(req.headers.cookie || '');
+  const out: Record<string, string> = {};
+  if (!raw) return out;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) {
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch {
+        out[key] = val;
+      }
+    }
+  }
+  return out;
+}
+
+export function extractDeviceCookieToken(req: Request): string | undefined {
+  const cookies = parseCookieHeader(req);
+  const token = cookies[DEVICE_COOKIE_NAME];
+  return token && token.trim() ? token.trim() : undefined;
+}
+
+function isHttpsReq(req: Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  return Boolean(req.secure || proto.includes('https') || process.env.VERCEL === '1');
+}
+
+export function setDeviceRememberCookie(
+  req: Request,
+  res: Response,
+  token: string,
+  ttlMs = DEVICE_REMEMBER_TTL_MS
+): void {
+  const maxAgeSec = Math.floor(ttlMs / 1000);
+  const encoded = encodeURIComponent(token);
+  const attrs = isHttpsReq(req)
+    ? `Path=/; Max-Age=${maxAgeSec}; HttpOnly; Secure; SameSite=None; Partitioned`
+    : `Path=/; Max-Age=${maxAgeSec}; HttpOnly; SameSite=Lax`;
+  res.setHeader('Set-Cookie', `${DEVICE_COOKIE_NAME}=${encoded}; ${attrs}`);
+}
+
+export function clearDeviceRememberCookie(req: Request, res: Response): void {
+  const attrs = isHttpsReq(req)
+    ? 'Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned'
+    : 'Path=/; Max-Age=0; HttpOnly; SameSite=Lax';
+  res.setHeader('Set-Cookie', `${DEVICE_COOKIE_NAME}=; ${attrs}`);
+}
+
+export function isSameOriginOrSafeCookieRequest(req: Request): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  if (!host) return false;
+  try {
+    return new URL(String(origin)).host === host;
+  } catch {
+    return false;
+  }
 }
 
 export function revokeAdminSession(token: string | undefined): AdminSession | null {
