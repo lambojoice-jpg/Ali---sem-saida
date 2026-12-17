@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import QRCode from 'qrcode';
+import { STORE_CONFIG } from '../src/config/storeConfig';
 
 const FIREBASE_PROJECT_ID = 'uplifted-reducer-9pthm';
 const FIRESTORE_DATABASE_ID = 'ai-studio-semsadalojaonlin-8c509a8b-4546-45ea-9579-d6f5c7845e02';
@@ -173,6 +174,7 @@ interface StoreState {
   campaigns: any[];
   deliveryZones: any[];
   customLogo: string | null;
+  bankDetails: any[];
   orders: any[];
   orderSequence: number;
   invoiceSequence: number;
@@ -635,6 +637,7 @@ function createInitialState(): StoreState {
     campaigns: JSON.parse(JSON.stringify(INITIAL_CAMPAIGNS)),
     deliveryZones: JSON.parse(JSON.stringify(SEED_DELIVERY_ZONES)),
     customLogo: null,
+    bankDetails: JSON.parse(JSON.stringify(STORE_CONFIG.bankDetails || [])),
     orders: [],
     orderSequence: 123,
     invoiceSequence: 1000,
@@ -666,6 +669,10 @@ function normalizeState(parsed: Partial<StoreState> | null | undefined): StoreSt
       Array.isArray(parsed.deliveryZones) && parsed.deliveryZones.length > 0
         ? parsed.deliveryZones
         : base.deliveryZones,
+    bankDetails:
+      Array.isArray(parsed.bankDetails) && parsed.bankDetails.length > 0
+        ? parsed.bankDetails
+        : base.bankDetails,
     orders: Array.isArray(parsed.orders) ? parsed.orders : [],
     totp: parsed.totp
       ? {
@@ -906,6 +913,9 @@ async function loadState(forceExternalRefresh = false): Promise<StoreState> {
     const settingsDoc = fsMeta.find((d: any) => d.id === 'settings') || fsMeta[0];
     if (settingsDoc && settingsDoc.customLogo !== undefined) {
       fresh.customLogo = settingsDoc.customLogo;
+    }
+    if (settingsDoc && Array.isArray(settingsDoc.bankDetails) && settingsDoc.bankDetails.length > 0) {
+      fresh.bankDetails = settingsDoc.bankDetails;
     }
   }
 
@@ -2216,6 +2226,22 @@ export default async function handler(req: any, res: any) {
       res.status(200).json({
         success: true,
         customLogo: state.customLogo,
+        version: state.version,
+      });
+      return;
+    }
+
+    if (reqPath === '/api/admin/bank-details' && method === 'POST') {
+      const { bankDetails } = parseJsonBody(req);
+      if (!Array.isArray(bankDetails)) {
+        res.status(400).json({ error: 'Lista de contas bancárias inválida.' });
+        return;
+      }
+      state.bankDetails = bankDetails;
+      await persistState(state);
+      res.status(200).json({
+        success: true,
+        bankDetails: state.bankDetails,
         version: state.version,
       });
       return;

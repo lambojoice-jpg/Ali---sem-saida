@@ -23,9 +23,9 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { WhatsAppIcon } from '../components/SocialIcons';
-import { CartItem, CustomerInfo, DeliveryZone, Order, PaymentMethod } from '../types';
+import { BankAccountDetails, CartItem, CustomerInfo, DeliveryZone, Order, PaymentMethod } from '../types';
 import { STORE_CONFIG, formatKwanza } from '../config/storeConfig';
-import { getStoredDeliveryZones } from '../lib/productsStore';
+import { getStoredDeliveryZones, getStoredBankDetails } from '../lib/productsStore';
 import { generateNextOrderNumber, registerOrder, saveOrderLocally } from '../lib/supabase';
 import { BrandLogo } from '../components/BrandLogo';
 import { ThermalReceiptModal } from '../components/admin/ThermalReceiptModal';
@@ -43,6 +43,7 @@ interface CheckoutModalProps {
   deliveryFee: number;
   total: number;
   onOrderCompleted: () => void;
+  bankDetails?: BankAccountDetails[];
 }
 
 export const CheckoutModal: React.FC<CheckoutModalProps> = ({
@@ -55,7 +56,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   deliveryFee,
   total,
   onOrderCompleted,
+  bankDetails,
 }) => {
+  const effectiveBankDetails = bankDetails && bankDetails.length > 0 ? bankDetails : getStoredBankDetails();
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
@@ -851,7 +854,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       </span>
                     </div>
 
-                    {STORE_CONFIG.bankDetails?.map((bank, i) => (
+                    {effectiveBankDetails?.map((bank, i) => (
                       <div key={i} className="bg-white rounded-xl p-2.5 border border-purple-200 space-y-1">
                         <div className="flex justify-between items-center">
                           <span className="font-bold text-gray-900">{bank.bankName}</span>

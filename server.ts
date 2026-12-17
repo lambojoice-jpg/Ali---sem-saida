@@ -75,6 +75,7 @@ import {
   updateJuniorManagerPasswords,
   updateOrderStatus,
   updateProductPriceById,
+  updateBankDetails,
   upsertBanner,
   upsertCampaign,
   upsertDeliveryZone,
@@ -1124,6 +1125,16 @@ app.post('/api/admin/logo', requireAdminAuth, (req, res) => {
   }
   setCustomLogo(logoUrl || null);
   res.json({ success: true, customLogo: logoUrl || null, version: getStoreState().version });
+});
+
+app.post('/api/admin/bank-details', requireAdminAuth, (req, res) => {
+  const { bankDetails } = req.body || {};
+  if (!Array.isArray(bankDetails)) {
+    res.status(400).json({ error: 'Lista de contas bancárias inválida.' });
+    return;
+  }
+  const updated = updateBankDetails(bankDetails);
+  res.json({ success: true, bankDetails: updated, version: getStoreState().version });
 });
 
 /* =====================================================================

@@ -5,6 +5,7 @@ import type {
   AdBanner,
   AdminAuditEvent,
   AdminRole,
+  BankAccountDetails,
   Campaign,
   DeliveryZone,
   JuniorManagerRecord,
@@ -14,7 +15,7 @@ import type {
   PromoVideo,
 } from '../src/types';
 import { PRODUCTS_CATALOG } from '../src/data/catalog';
-import { INITIAL_DELIVERY_ZONES } from '../src/config/storeConfig';
+import { INITIAL_DELIVERY_ZONES, STORE_CONFIG } from '../src/config/storeConfig';
 import {
   DEFAULT_LAYER_HASHES,
   generateDocumentVerificationHash,
@@ -174,6 +175,7 @@ export interface ServerStoreState {
   campaigns: Campaign[];
   deliveryZones: DeliveryZone[];
   customLogo: string | null;
+  bankDetails: BankAccountDetails[];
   orders: Order[];
   orderSequence: number;
   invoiceSequence: number;
@@ -227,6 +229,7 @@ function createInitialState(): ServerStoreState {
     campaigns: JSON.parse(JSON.stringify(INITIAL_CAMPAIGNS)),
     deliveryZones: JSON.parse(JSON.stringify(INITIAL_DELIVERY_ZONES)),
     customLogo: null,
+    bankDetails: JSON.parse(JSON.stringify(STORE_CONFIG.bankDetails || [])),
     orders: [],
     orderSequence: 123,
     invoiceSequence: 1000,
@@ -497,6 +500,14 @@ export function setCustomLogo(logoUrl: string | null): void {
   persistState(s);
 }
 
+export function updateBankDetails(bankDetails: BankAccountDetails[]): BankAccountDetails[] {
+  const s = getStoreState();
+  s.bankDetails = Array.isArray(bankDetails) ? bankDetails : [];
+  persistState(s);
+  notifyCatalogChange();
+  return s.bankDetails;
+}
+
 export function replaceCatalogSnapshot(payload: {
   products?: Product[];
   banners?: AdBanner[];
@@ -504,6 +515,7 @@ export function replaceCatalogSnapshot(payload: {
   campaigns?: Campaign[];
   deliveryZones?: DeliveryZone[];
   customLogo?: string | null;
+  bankDetails?: BankAccountDetails[];
 }) {
   const s = getStoreState();
   if (Array.isArray(payload.products) && payload.products.length > 0) {
@@ -523,6 +535,9 @@ export function replaceCatalogSnapshot(payload: {
   }
   if (payload.customLogo !== undefined) {
     s.customLogo = payload.customLogo || null;
+  }
+  if (Array.isArray(payload.bankDetails)) {
+    s.bankDetails = payload.bankDetails;
   }
   persistState(s);
   notifyCatalogChange();

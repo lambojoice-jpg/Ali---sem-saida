@@ -22,7 +22,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type { AdBanner, Campaign, DeliveryZone, Product, PromoVideo } from '../types';
+import type { AdBanner, BankAccountDetails, Campaign, DeliveryZone, Product, PromoVideo } from '../types';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -191,9 +191,12 @@ export function subscribeToFirestoreCatalog(
     doc(db, 'storeMeta', 'settings'),
     (snap) => {
       if (!snap.exists()) return;
-      const data = snap.data() as { customLogo?: string | null };
+      const data = snap.data() as { customLogo?: string | null; bankDetails?: BankAccountDetails[] };
       if (data.customLogo !== undefined) {
         onUpdate({ customLogo: data.customLogo });
+      }
+      if (Array.isArray(data.bankDetails)) {
+        onUpdate({ bankDetails: data.bankDetails });
       }
     },
     (error) => {
@@ -301,6 +304,24 @@ export async function saveLogoToFirestore(customLogo: string | null): Promise<bo
   }
 }
 
+export async function saveBankDetailsToFirestore(bankDetails: BankAccountDetails[]): Promise<boolean> {
+  if (!auth.currentUser) return false;
+  const path = 'storeMeta/settings';
+  try {
+    await setDoc(
+      doc(db, 'storeMeta', 'settings'),
+      {
+        bankDetails,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 /**
  * Explicit admin action: publishes the current local catalog snapshot to Firestore
  * so Vercel / any domain immediately serves the exact same products, banners, videos & zones.
@@ -312,6 +333,7 @@ export async function pushFullCatalogToFirestore(payload: {
   campaigns: Campaign[];
   deliveryZones: DeliveryZone[];
   customLogo: string | null;
+  bankDetails: BankAccountDetails[];
 }): Promise<{ uploaded: number; skipped: number }> {
   if (!auth.currentUser) {
     throw new Error('Inicie sessão com Google para sincronizar na nuvem.');
@@ -376,7 +398,7 @@ export async function pushFullCatalogToFirestore(payload: {
     await commitCollection('deliveryZones', payload.deliveryZones);
     await setDoc(
       doc(db, 'storeMeta', 'settings'),
-      { customLogo: payload.customLogo, updatedAt: new Date().toISOString() },
+      { customLogo: payload.customLogo, bankDetails: payload.bankDetails, updatedAt: new Date().toISOString() },
       { merge: true }
     );
     return { uploaded, skipped };

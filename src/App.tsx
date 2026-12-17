@@ -435,6 +435,9 @@ export default function App() {
               onResetDeliveryZones={catalog.resetDeliveryZones}
               onUpdateLogo={catalog.updateLogo}
               onResetLogo={catalog.resetLogo}
+              bankDetails={catalog.bankDetails}
+              onUpdateBankDetails={catalog.updateBankDetails}
+              onResetBankDetails={catalog.resetBankDetails}
               onBackToStore={() => {
                 setIsAdminDashboardOpen(false);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -628,6 +631,7 @@ export default function App() {
             subtotal={cart.subtotal}
             deliveryFee={cart.deliveryFee}
             total={cart.total}
+            bankDetails={catalog.bankDetails}
             onOrderCompleted={() => {
               cart.clearCart();
             }}

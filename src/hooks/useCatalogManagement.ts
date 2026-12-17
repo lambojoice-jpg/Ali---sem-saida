@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import { AdBanner, Campaign, DeliveryZone, Product, PromoVideo } from '../types';
+import { AdBanner, BankAccountDetails, Campaign, DeliveryZone, Product, PromoVideo } from '../types';
+import { STORE_CONFIG } from '../config/storeConfig';
 import {
   getStoredProducts,
   getStoredBanners,
@@ -34,6 +35,9 @@ import {
   getStoredLogo,
   updateStoredLogo,
   resetStoredLogo,
+  getStoredBankDetails,
+  updateStoredBankDetails,
+  resetStoredBankDetails,
 } from '../lib/productsStore';
 import { ensureLocalDbInitialized, localDb, saveCatalogEntityToLocalDb } from '../lib/localDb';
 import { enqueueSyncOperation, initSyncEngine } from '../lib/syncEngine';
@@ -41,6 +45,7 @@ import { getAdminAuthHeaders } from './useAdminAuth';
 import {
   deleteFirestoreCatalogItem,
   saveLogoToFirestore,
+  saveBankDetailsToFirestore,
   subscribeToFirestoreCatalog,
   upsertFirestoreCatalogItem,
   type CatalogCollectionName,
@@ -53,6 +58,7 @@ export function useCatalogManagement() {
   const [campaigns, setCampaigns] = useState<Campaign[]>(() => getStoredCampaigns());
   const [deliveryZones, setDeliveryZones] = useState<DeliveryZone[]>(() => getStoredDeliveryZones());
   const [customLogo, setCustomLogo] = useState<string | null>(() => getStoredLogo());
+  const [bankDetails, setBankDetails] = useState<BankAccountDetails[]>(() => getStoredBankDetails());
 
   // Sync live catalog from server so every visitor across the domain sees admin updates
   // Avoids overwriting local state with stale server data while pending offline syncs exist
@@ -127,6 +133,10 @@ export function useCatalogManagement() {
           resetStoredLogo();
         }
       }
+      if (Array.isArray(data.bankDetails) && data.bankDetails.length > 0) {
+        setBankDetails(data.bankDetails);
+        updateStoredBankDetails(data.bankDetails);
+      }
     } catch {
       // Keep local resilient cache when offline
     }
@@ -139,6 +149,7 @@ export function useCatalogManagement() {
     setCampaigns(getStoredCampaigns());
     setDeliveryZones(getStoredDeliveryZones());
     setCustomLogo(getStoredLogo());
+    setBankDetails(getStoredBankDetails());
   }, []);
 
   useEffect(() => {
@@ -179,6 +190,10 @@ export function useCatalogManagement() {
         } else {
           resetStoredLogo();
         }
+      }
+      if (Array.isArray(remote.bankDetails) && remote.bankDetails.length > 0) {
+        setBankDetails(remote.bankDetails);
+        updateStoredBankDetails(remote.bankDetails);
       }
     });
     const handleUpdate = () => {
@@ -559,6 +574,47 @@ export function useCatalogManagement() {
     void saveLogoToFirestore(null).catch(() => {});
   }, []);
 
+  const handleUpdateBankDetails = useCallback((details: BankAccountDetails[]) => {
+    updateStoredBankDetails(details);
+    setBankDetails(details);
+    void localDb.settings.put({
+      key: 'bankDetails',
+      value: JSON.stringify(details),
+      updatedAt: new Date().toISOString(),
+    });
+    void enqueueSyncOperation({
+      entity: 'bankDetails',
+      action: 'UPSERT',
+      entityId: 'bank-details',
+      payload: { bankDetails: details },
+    });
+    void saveBankDetailsToFirestore(details).catch(() => {});
+    fetch('/api/admin/bank-details', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAdminAuthHeaders(),
+      },
+      body: JSON.stringify({ bankDetails: details }),
+    }).catch(() => {});
+  }, []);
+
+  const handleResetBankDetails = useCallback(() => {
+    resetStoredBankDetails();
+    const defaults = STORE_CONFIG.bankDetails || [];
+    setBankDetails(defaults);
+    void localDb.settings.delete('bankDetails');
+    void saveBankDetailsToFirestore(defaults).catch(() => {});
+    fetch('/api/admin/bank-details', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAdminAuthHeaders(),
+      },
+      body: JSON.stringify({ bankDetails: defaults }),
+    }).catch(() => {});
+  }, []);
+
   return {
     products,
     banners,
@@ -566,6 +622,7 @@ export function useCatalogManagement() {
     campaigns,
     deliveryZones,
     customLogo,
+    bankDetails,
     refreshAll,
     syncFromServer,
     addProduct: handleAddProduct,
@@ -591,5 +648,7 @@ export function useCatalogManagement() {
     resetDeliveryZones: handleResetDeliveryZones,
     updateLogo: handleUpdateLogo,
     resetLogo: handleResetLogo,
+    updateBankDetails: handleUpdateBankDetails,
+    resetBankDetails: handleResetBankDetails,
   };
 }

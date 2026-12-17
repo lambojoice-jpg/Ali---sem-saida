@@ -1,9 +1,9 @@
 // Gestão Centralizada de Produtos, Preços, Banners de Publicidade e Vídeos
 // Sincronizado com o servidor seguro para atualização imediata em todo o domínio
 
-import { AdBanner, Campaign, DeliveryZone, Product, PromoVideo } from '../types';
+import { AdBanner, BankAccountDetails, Campaign, DeliveryZone, Product, PromoVideo } from '../types';
 import { PRODUCTS_CATALOG } from '../data/catalog';
-import { INITIAL_DELIVERY_ZONES } from '../config/storeConfig';
+import { INITIAL_DELIVERY_ZONES, STORE_CONFIG } from '../config/storeConfig';
 
 const STORAGE_KEY_PRODUCTS = 'semsaida_catalog_products_v3';
 const STORAGE_KEY_BANNERS = 'semsaida_catalog_banners_v3';
@@ -11,8 +11,10 @@ const STORAGE_KEY_VIDEOS = 'semsaida_catalog_videos_v4';
 const STORAGE_KEY_CAMPAIGNS = 'semsaida_catalog_campaigns_v1';
 const STORAGE_KEY_DELIVERY = 'semsaida_delivery_zones_v3';
 const STORAGE_KEY_LOGO = 'semsaida_store_logo_v2';
+const STORAGE_KEY_BANK_DETAILS = 'semsaida_bank_details_v1';
 const EVENT_CATALOG_UPDATED = 'semsaida:catalog_updated';
 export const EVENT_LOGO_UPDATED = 'semsaida:logo_updated';
+export const EVENT_BANK_DETAILS_UPDATED = 'semsaida:bank_details_updated';
 
 // Banners promocionais padrão da loja Sem Saída
 export const INITIAL_AD_BANNERS: AdBanner[] = [
@@ -818,6 +820,43 @@ export function resetStoredLogo(): void {
     window.dispatchEvent(new CustomEvent(EVENT_LOGO_UPDATED, { detail: null }));
   } catch (err) {
     console.error('Erro ao restaurar logotipo padrão:', err);
+  }
+}
+
+export function getStoredBankDetails(): BankAccountDetails[] {
+  if (typeof window === 'undefined') return STORE_CONFIG.bankDetails || [];
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_BANK_DETAILS);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (err) {
+    console.error('Erro ao ler contas bancárias:', err);
+  }
+  return STORE_CONFIG.bankDetails || [];
+}
+
+export function updateStoredBankDetails(details: BankAccountDetails[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_KEY_BANK_DETAILS, JSON.stringify(details));
+    window.dispatchEvent(new Event(EVENT_CATALOG_UPDATED));
+    window.dispatchEvent(new CustomEvent(EVENT_BANK_DETAILS_UPDATED, { detail: details }));
+  } catch (err) {
+    console.error('Erro ao guardar contas bancárias:', err);
+    throw err;
+  }
+}
+
+export function resetStoredBankDetails(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(STORAGE_KEY_BANK_DETAILS);
+    window.dispatchEvent(new Event(EVENT_CATALOG_UPDATED));
+    window.dispatchEvent(new CustomEvent(EVENT_BANK_DETAILS_UPDATED, { detail: STORE_CONFIG.bankDetails || [] }));
+  } catch (err) {
+    console.error('Erro ao restaurar contas bancárias padrão:', err);
   }
 }
 

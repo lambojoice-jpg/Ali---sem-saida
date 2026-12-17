@@ -49,7 +49,7 @@ import {
   sendOrderSystemNotification,
   requestPushNotificationPermission,
 } from '../utils/soundNotification';
-import { Product, ProductCategory, AdBanner, Campaign, PromoVideo, DeliveryZone, Order, OrderStatus, AdminUser } from '../types';
+import { Product, ProductCategory, AdBanner, Campaign, PromoVideo, DeliveryZone, Order, OrderStatus, AdminUser, BankAccountDetails } from '../types';
 import { CATEGORIES } from '../data/catalog';
 import { formatKwanza, STORE_CONFIG } from '../config/storeConfig';
 import { buildWhatsAppUrl } from '../utils/whatsapp';
@@ -86,6 +86,7 @@ interface AdminDashboardViewProps {
   campaigns: Campaign[];
   deliveryZones: DeliveryZone[];
   customLogo?: string | null;
+  bankDetails?: BankAccountDetails[];
   adminUser?: AdminUser | null;
   isMasterAdmin?: boolean;
   onAddProduct: (product: Product) => void;
@@ -110,6 +111,8 @@ interface AdminDashboardViewProps {
   onResetDeliveryZones: () => void;
   onUpdateLogo?: (logoDataUrl: string) => void;
   onResetLogo?: () => void;
+  onUpdateBankDetails?: (details: BankAccountDetails[]) => void;
+  onResetBankDetails?: () => void;
   onBackToStore?: () => void;
   onLogout: () => void;
   onSelectProductPreview: (product: Product) => void;
@@ -124,6 +127,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   campaigns,
   deliveryZones,
   customLogo,
+  bankDetails,
   adminUser,
   isMasterAdmin = false,
   onAddProduct,
@@ -148,10 +152,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onResetDeliveryZones,
   onUpdateLogo,
   onResetLogo,
+  onUpdateBankDetails,
+  onResetBankDetails,
   onBackToStore,
   onLogout,
   onSelectProductPreview,
 }) => {
+  const [editingBanks, setEditingBanks] = useState<BankAccountDetails[]>(() =>
+    bankDetails && bankDetails.length > 0 ? bankDetails : STORE_CONFIG.bankDetails || []
+  );
+
+  useEffect(() => {
+    if (bankDetails && bankDetails.length > 0) {
+      setEditingBanks(bankDetails);
+    }
+  }, [bankDetails]);
   const [activeTab, setActiveTab] = useState<AdminTab>('orders');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -2296,6 +2311,143 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     </button>
                   )}
                 </div>
+              </div>
+            </div>
+
+            {/* Box: Gestão de IBANs e Contas Bancárias */}
+            <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-purple-100 text-purple-700 flex items-center justify-center">
+                    <CreditCard className="w-6 h-6 text-purple-700" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-black text-gray-900">
+                      Gestão de Contas Bancárias &amp; IBANs
+                    </h3>
+                    <p className="text-xs text-gray-500">
+                      Atualize os IBANs, titulares e números Multicaixa exibidos aos clientes no checkout e nas faturas
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingBanks((prev) => [
+                      ...prev,
+                      { bankName: 'Novo Banco', iban: 'AO06.', accountHolder: 'Azenide (SU), LDA', mcxPhone: '951000202' },
+                    ]);
+                  }}
+                  className="px-3.5 py-2 bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs rounded-xl transition flex items-center gap-1.5 shadow-xs"
+                >
+                  <span>+ Adicionar Banco</span>
+                </button>
+              </div>
+
+              <div className="space-y-3 pt-2">
+                {editingBanks.map((bank, index) => (
+                  <div key={index} className="p-4 bg-gray-50 rounded-2xl border border-gray-200 space-y-3 relative">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black text-gray-700 uppercase">Conta #{index + 1}</span>
+                      {editingBanks.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingBanks((prev) => prev.filter((_, i) => i !== index));
+                          }}
+                          className="text-xs text-rose-600 hover:text-rose-800 font-bold"
+                        >
+                          Remover Conta
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-black text-gray-600 mb-1">Nome do Banco</label>
+                        <input
+                          type="text"
+                          value={bank.bankName}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEditingBanks((prev) => prev.map((b, i) => i === index ? { ...b, bankName: val } : b));
+                          }}
+                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs font-bold text-gray-900 focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                          placeholder="Ex: Banco BAI"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-black text-gray-600 mb-1">Telemóvel Multicaixa (MCX)</label>
+                        <input
+                          type="text"
+                          value={bank.mcxPhone}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEditingBanks((prev) => prev.map((b, i) => i === index ? { ...b, mcxPhone: val } : b));
+                          }}
+                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs font-bold text-gray-900 focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                          placeholder="Ex: 951 000 202"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] font-black text-gray-600 mb-1">IBAN Angolano</label>
+                        <input
+                          type="text"
+                          value={bank.iban}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEditingBanks((prev) => prev.map((b, i) => i === index ? { ...b, iban: val } : b));
+                          }}
+                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs font-mono font-bold text-gray-900 focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                          placeholder="Ex: AO06.0040.0000...."
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] font-black text-gray-600 mb-1">Titular da Conta</label>
+                        <input
+                          type="text"
+                          value={bank.accountHolder}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEditingBanks((prev) => prev.map((b, i) => i === index ? { ...b, accountHolder: val } : b));
+                          }}
+                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs font-bold text-gray-900 focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                          placeholder="Ex: Azenide - Comércio e Serviços (SU), LDA"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-gray-100">
+                {onResetBankDetails && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm('Deseja restaurar as contas bancárias padrão de fábrica?')) {
+                        onResetBankDetails();
+                        setEditingBanks(STORE_CONFIG.bankDetails || []);
+                        showNotification('Contas bancárias padrão restauradas com sucesso!');
+                      }
+                    }}
+                    className="px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs rounded-xl border border-rose-200 transition"
+                  >
+                    Restaurar Padrão
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onUpdateBankDetails) {
+                      onUpdateBankDetails(editingBanks);
+                      showNotification('Contas bancárias e IBANs atualizados com sucesso em todo o domínio!');
+                    }
+                  }}
+                  className="px-5 py-2.5 bg-[#70375E] hover:bg-[#5D2C4E] text-white font-black text-xs rounded-xl shadow-xs transition flex items-center gap-1.5 active:scale-95"
+                >
+                  <Check className="w-4 h-4 text-[#ECA172]" />
+                  <span>Guardar IBANs &amp; Contas</span>
+                </button>
               </div>
             </div>
 
