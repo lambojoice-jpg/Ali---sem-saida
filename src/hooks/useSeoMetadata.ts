@@ -54,7 +54,6 @@ function upsertCanonicalLink(href: string) {
 }
 
 function updateJsonLdScripts(schemas: Array<Record<string, unknown>>) {
-  // Remove previous dynamic scripts (keep SSR scripts replaced cleanly)
   document.head
     .querySelectorAll('script[type="application/ld+json"]')
     .forEach((node) => node.remove());
@@ -65,6 +64,46 @@ function updateJsonLdScripts(schemas: Array<Record<string, unknown>>) {
     script.textContent = JSON.stringify(schema);
     document.head.appendChild(script);
   }
+}
+
+function buildBrandSchemas() {
+  const orgSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    '@id': `${CANONICAL_ORIGIN}/#organization`,
+    name: 'Ali Sem Saída',
+    legalName: STORE_CONFIG.legalName,
+    url: `${CANONICAL_ORIGIN}/`,
+    logo: `${CANONICAL_ORIGIN}/logo.png`,
+    image: `${CANONICAL_ORIGIN}/icon-512.png`,
+    telephone: STORE_CONFIG.phonePrimary,
+    address: {
+      '@type': 'PostalAddress',
+      streetAddress: 'Morro Bento, em frente ao Hotel Fleuma',
+      addressLocality: 'Luanda',
+      addressCountry: 'AO',
+    },
+    sameAs: [
+      STORE_CONFIG.instagramUrl,
+      STORE_CONFIG.tiktokUrl,
+      STORE_CONFIG.facebookUrl,
+      STORE_CONFIG.youtubeUrl,
+    ].filter(Boolean),
+  };
+
+  const websiteSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    '@id': `${CANONICAL_ORIGIN}/#website`,
+    name: 'Ali Sem Saída',
+    url: `${CANONICAL_ORIGIN}/`,
+    inLanguage: 'pt-AO',
+    publisher: {
+      '@id': `${CANONICAL_ORIGIN}/#organization`,
+    },
+  };
+
+  return [orgSchema, websiteSchema];
 }
 
 interface UseSeoMetadataParams {
@@ -87,9 +126,9 @@ export function useSeoMetadata({
   useEffect(() => {
     if (typeof document === 'undefined') return;
 
-    let title = 'Ali Sem Saída – Loja Online em Luanda, Angola';
+    let title = 'Ali Sem Saída | Loja Online em Angola';
     let description =
-      'Compre eletrodomésticos, utensílios de cozinha, eletrónicos, material escolar, escritório e utilidades na Ali Sem Saída com entregas rápidas em Luanda.';
+      'Ali Sem Saída é a sua loja online em Angola com produtos para casa, cozinha, eletrónicos, escritório e material escolar, com entregas rápidas em Luanda.';
     let canonical = `${CANONICAL_ORIGIN}/`;
     let robots = 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
     let ogType: 'website' | 'product' = 'website';
@@ -123,10 +162,10 @@ export function useSeoMetadata({
         selectedProduct.currentPrice > 0
           ? `${Math.round(selectedProduct.currentPrice).toLocaleString('pt-AO')} Kz`
           : '';
-      title = truncateText(`${selectedProduct.name} | Ali Sem Saída Luanda`, 65);
+      title = truncateText(`${selectedProduct.name} | Ali Sem Saída`, 65);
       description = truncateText(
         priceText
-          ? `${selectedProduct.description || selectedProduct.name} Preço: ${priceText}. Entregas em Luanda.`
+          ? `${selectedProduct.description || selectedProduct.name} Preço: ${priceText}. Loja online Ali Sem Saída em Angola com entregas em Luanda.`
           : selectedProduct.description || selectedProduct.name,
         158
       );
@@ -161,47 +200,40 @@ export function useSeoMetadata({
           itemCondition: 'https://schema.org/NewCondition',
           seller: {
             '@type': 'Organization',
-            name: STORE_CONFIG.legalName,
+            name: 'Ali Sem Saída',
           },
         },
       });
     } else if (activeTab === 'categories' && selectedCategory) {
       const catInfo = CATEGORIES.find((c) => c.id === selectedCategory);
       if (catInfo) {
-        title = truncateText(`${catInfo.name} em Luanda | Ali Sem Saída`, 60);
+        title = truncateText(`${catInfo.name} | Ali Sem Saída`, 60);
         description = truncateText(
-          `${catInfo.description}. Compra online com entrega em Luanda na Ali Sem Saída.`,
+          `${catInfo.description}. Compra online na Ali Sem Saída em Angola com entregas em Luanda.`,
           158
         );
         canonical = `${CANONICAL_ORIGIN}/categoria/${encodeURIComponent(catInfo.id)}`;
       }
     } else if (activeTab === 'categories') {
-      title = 'Categorias de Produtos | Ali Sem Saída Luanda';
+      title = 'Categorias de Produtos | Ali Sem Saída';
       description =
-        'Explore todas as categorias da Ali Sem Saída: eletrodomésticos, utensílios de cozinha, eletrónicos, malas, material escolar, escritório e plásticos.';
+        'Explore todas as categorias da loja online Ali Sem Saída em Angola: produtos para casa, cozinha, eletrónicos, malas, material escolar, escritório e plásticos.';
       canonical = `${CANONICAL_ORIGIN}/categorias`;
     } else if (activeTab === 'more') {
-      title = 'Sobre a Loja & Contactos em Luanda | Ali Sem Saída';
+      title = 'Sobre a Loja e Contactos | Ali Sem Saída';
       description =
-        'Conheça as lojas físicas da Ali Sem Saída no Morro Bento e São Paulo em Luanda, horários de atendimento, entregas ao domicílio e contactos oficiais.';
+        'Conheça a Ali Sem Saída em Angola: lojas no Morro Bento e São Paulo em Luanda, horários de atendimento, entregas e contactos oficiais.';
       canonical = `${CANONICAL_ORIGIN}/sobre`;
+      schemas.push(...buildBrandSchemas());
     } else {
-      schemas.push({
-        '@context': 'https://schema.org',
-        '@type': 'Store',
-        name: 'Ali Sem Saída',
-        legalName: STORE_CONFIG.legalName,
-        url: `${CANONICAL_ORIGIN}/`,
-        logo: `${CANONICAL_ORIGIN}/logo.png`,
-        telephone: STORE_CONFIG.phonePrimary,
-        currenciesAccepted: 'AOA',
-      });
+      schemas.push(...buildBrandSchemas());
     }
 
     document.title = title;
     upsertMetaTag('name', 'description', description);
     upsertMetaTag('name', 'robots', robots);
     upsertCanonicalLink(canonical);
+    upsertMetaTag('property', 'og:site_name', 'Ali Sem Saída');
     upsertMetaTag('property', 'og:type', ogType);
     upsertMetaTag('property', 'og:title', title);
     upsertMetaTag('property', 'og:description', description);

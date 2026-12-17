@@ -178,16 +178,14 @@ interface SeoRoutePayload {
 function buildOrganizationSchema() {
   return {
     '@context': 'https://schema.org',
-    '@type': 'Store',
+    '@type': 'Organization',
+    '@id': `${CANONICAL_ORIGIN}/#organization`,
     name: 'Ali Sem Saída',
     legalName: STORE_META.legalName,
     url: `${CANONICAL_ORIGIN}/`,
     logo: `${CANONICAL_ORIGIN}/logo.png`,
     image: `${CANONICAL_ORIGIN}/icon-512.png`,
     telephone: STORE_META.phonePrimary,
-    priceRange: 'Kz',
-    currenciesAccepted: 'AOA',
-    paymentAccepted: 'Cash, TPA, Multicaixa Express, Bank Transfer',
     address: {
       '@type': 'PostalAddress',
       streetAddress: 'Morro Bento, em frente ao Hotel Fleuma',
@@ -200,6 +198,20 @@ function buildOrganizationSchema() {
       STORE_META.facebookUrl,
       STORE_META.youtubeUrl,
     ].filter(Boolean),
+  };
+}
+
+function buildWebsiteSchema() {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    '@id': `${CANONICAL_ORIGIN}/#website`,
+    name: 'Ali Sem Saída',
+    url: `${CANONICAL_ORIGIN}/`,
+    inLanguage: 'pt-AO',
+    publisher: {
+      '@id': `${CANONICAL_ORIGIN}/#organization`,
+    },
   };
 }
 
@@ -276,10 +288,10 @@ function resolveSeoForRoute(
     const ogImage = toAbsoluteImageUrl(product.mainImage);
     const isOutOfStock = (product.stock ?? 0) <= 0 || product.status === 'ESGOTADO';
     const priceText = product.currentPrice > 0 ? formatKwanzaPlain(product.currentPrice) : '';
-    const title = truncateText(`${product.name} | Ali Sem Saída Luanda`, 65);
-    const descBase = product.description || `${product.name} disponível na Ali Sem Saída em Luanda, Angola.`;
+    const title = truncateText(`${product.name} | Ali Sem Saída`, 65);
+    const descBase = product.description || `${product.name} disponível na Ali Sem Saída em Angola.`;
     const description = truncateText(
-      priceText ? `${descBase} Preço: ${priceText}. Entregas em Luanda.` : descBase,
+      priceText ? `${descBase} Preço: ${priceText}. Loja online Ali Sem Saída em Angola com entregas em Luanda.` : descBase,
       158
     );
 
@@ -312,7 +324,7 @@ function resolveSeoForRoute(
         itemCondition: 'https://schema.org/NewCondition',
         seller: {
           '@type': 'Organization',
-          name: STORE_META.legalName,
+          name: 'Ali Sem Saída',
         },
       },
     };
@@ -389,8 +401,8 @@ function resolveSeoForRoute(
 
     return {
       statusCode: 200,
-      title: truncateText(`${catInfo.name} em Luanda | Ali Sem Saída`, 60),
-      description: truncateText(`${catInfo.description}. Compra online com entrega em Luanda na Ali Sem Saída.`, 158),
+      title: truncateText(`${catInfo.name} | Ali Sem Saída`, 60),
+      description: truncateText(`${catInfo.description}. Compra online na Ali Sem Saída em Angola com entregas em Luanda.`, 158),
       canonicalUrl,
       robots: 'index, follow, max-image-preview:large, max-snippet:-1',
       ogType: 'website',
@@ -414,7 +426,7 @@ function resolveSeoForRoute(
           },
         },
       ],
-      ssrHtml: `<main id="seo-ssr-category"><h1>${escapeHtml(catInfo.name)}</h1><p>${escapeHtml(catInfo.description)}</p><ul>${listItemsHtml}</ul></main>`,
+      ssrHtml: `<main id="seo-ssr-category"><h1>${escapeHtml(catInfo.name)} — Ali Sem Saída</h1><p>${escapeHtml(catInfo.description)}</p><ul>${listItemsHtml}</ul></main>`,
     };
   }
 
@@ -425,51 +437,42 @@ function resolveSeoForRoute(
 
     return {
       statusCode: 200,
-      title: 'Categorias de Produtos | Ali Sem Saída Luanda',
-      description: 'Explore todas as categorias da Ali Sem Saída: eletrodomésticos, utensílios de cozinha, eletrónicos, malas, material escolar, escritório e plásticos.',
+      title: 'Categorias de Produtos | Ali Sem Saída',
+      description: 'Explore todas as categorias da loja online Ali Sem Saída em Angola: produtos para casa, cozinha, eletrónicos, malas, material escolar, escritório e plásticos.',
       canonicalUrl: `${CANONICAL_ORIGIN}/categorias`,
       robots: 'index, follow, max-image-preview:large',
       ogType: 'website',
       ogImage: `${CANONICAL_ORIGIN}/icon-512.png`,
-      jsonLdList: [buildOrganizationSchema()],
-      ssrHtml: `<main id="seo-ssr-categories"><h1>Categorias Ali Sem Saída Luanda</h1><ul>${catsHtml}</ul></main>`,
+      jsonLdList: [buildOrganizationSchema(), buildWebsiteSchema()],
+      ssrHtml: `<main id="seo-ssr-categories"><h1>Categorias de Produtos — Ali Sem Saída</h1><ul>${catsHtml}</ul></main>`,
     };
   }
 
   if (cleanPath === '/sobre') {
     return {
       statusCode: 200,
-      title: 'Sobre a Loja & Contactos em Luanda | Ali Sem Saída',
-      description: 'Conheça as lojas físicas da Ali Sem Saída no Morro Bento e São Paulo em Luanda, horários de atendimento, entregas ao domicílio e contactos oficiais.',
+      title: 'Sobre a Loja e Contactos | Ali Sem Saída',
+      description: 'Conheça a Ali Sem Saída em Angola: lojas no Morro Bento e São Paulo em Luanda, horários de atendimento, entregas e contactos oficiais.',
       canonicalUrl: `${CANONICAL_ORIGIN}/sobre`,
       robots: 'index, follow',
       ogType: 'website',
       ogImage: `${CANONICAL_ORIGIN}/icon-512.png`,
-      jsonLdList: [buildOrganizationSchema()],
-      ssrHtml: `<main id="seo-ssr-about"><h1>Sobre a Ali Sem Saída — Luanda, Angola</h1><p>${escapeHtml(STORE_META.legalName)} (NIF ${escapeHtml(STORE_META.nif)}).</p><p>Morro Bento: ${escapeHtml(STORE_META.addressMain)}.</p><p>São Paulo: ${escapeHtml(STORE_META.addressBranch)}.</p></main>`,
+      jsonLdList: [buildOrganizationSchema(), buildWebsiteSchema()],
+      ssrHtml: `<main id="seo-ssr-about"><h1>Ali Sem Saída — Sobre a Loja em Angola</h1><p>${escapeHtml(STORE_META.legalName)} (NIF ${escapeHtml(STORE_META.nif)}).</p><p>Morro Bento: ${escapeHtml(STORE_META.addressMain)}.</p><p>São Paulo: ${escapeHtml(STORE_META.addressBranch)}.</p></main>`,
     };
   }
 
   if (cleanPath === '' || cleanPath === '/') {
     return {
       statusCode: 200,
-      title: 'Ali Sem Saída – Loja Online em Luanda, Angola',
-      description: 'Compre eletrodomésticos, utensílios de cozinha, eletrónicos, material escolar, escritório e utilidades na Ali Sem Saída com entregas rápidas em Luanda.',
+      title: 'Ali Sem Saída | Loja Online em Angola',
+      description: 'Ali Sem Saída é a sua loja online em Angola com produtos para casa, cozinha, eletrónicos, escritório e material escolar, com entregas rápidas em Luanda.',
       canonicalUrl: `${CANONICAL_ORIGIN}/`,
       robots: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
       ogType: 'website',
       ogImage: `${CANONICAL_ORIGIN}/icon-512.png`,
-      jsonLdList: [
-        buildOrganizationSchema(),
-        {
-          '@context': 'https://schema.org',
-          '@type': 'WebSite',
-          name: 'Ali Sem Saída',
-          url: `${CANONICAL_ORIGIN}/`,
-          inLanguage: 'pt-AO',
-        },
-      ],
-      ssrHtml: `<main id="seo-ssr-home"><h1>Ali Sem Saída – Loja Online em Luanda, Angola</h1></main>`,
+      jsonLdList: [buildOrganizationSchema(), buildWebsiteSchema()],
+      ssrHtml: `<main id="seo-ssr-home"><h1>Ali Sem Saída — Loja Online em Angola</h1><p>Ali Sem Saída é uma loja online independente sediada em Angola com produtos para casa, cozinha, eletrónicos, escritório e material escolar, com entregas rápidas em Luanda.</p></main>`,
     };
   }
 

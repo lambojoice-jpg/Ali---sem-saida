@@ -149,7 +149,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
 
             <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-[1.1] text-white drop-shadow-sm">
-              A Loja Mais Completa de Luanda <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#ECA172] to-[#E27B88]">na Palma da Sua Mão</span>
+              <span className="sr-only">Ali Sem Saída — </span>A Loja Mais Completa de Luanda <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#ECA172] to-[#E27B88]">na Palma da Sua Mão</span>
             </h1>
 
             <p className="text-xs sm:text-sm text-white/90 leading-relaxed font-normal">
