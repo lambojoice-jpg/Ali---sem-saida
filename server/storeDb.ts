@@ -320,6 +320,7 @@ export function getPublicCatalogSnapshot() {
     campaigns: s.campaigns,
     deliveryZones: s.deliveryZones,
     customLogo: s.customLogo,
+    bankDetails: s.bankDetails,
   };
 }
 

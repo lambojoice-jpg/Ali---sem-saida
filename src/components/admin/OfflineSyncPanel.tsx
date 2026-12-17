@@ -30,6 +30,7 @@ import {
   getStoredLogo,
   getStoredProducts,
   getStoredVideos,
+  getStoredBankDetails,
 } from '../../lib/productsStore';
 import {
   createAutoBackup,
@@ -132,6 +133,7 @@ export const OfflineSyncPanel: React.FC<OfflineSyncPanelProps> = ({ showNotifica
         campaigns: getStoredCampaigns(),
         deliveryZones: getStoredDeliveryZones(),
         customLogo: getStoredLogo(),
+        bankDetails: getStoredBankDetails(),
       });
       if (result.skipped > 0) {
         showNotification(

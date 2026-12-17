@@ -94,6 +94,7 @@ service cloud.firestore {
 
     function isValidStoreMeta(data) {
       return (!('customLogo' in data) || data.customLogo == null || (data.customLogo is string && data.customLogo.size() <= 500000)) &&
+        (!('bankDetails' in data) || (data.bankDetails is list && data.bankDetails.size() <= 20)) &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 

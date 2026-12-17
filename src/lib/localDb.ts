@@ -22,6 +22,7 @@ export type SyncEntity =
   | 'order'
   | 'customer'
   | 'logo'
+  | 'bankDetails'
   | 'settings';
 
 export type SyncAction = 'UPSERT' | 'DELETE' | 'UPDATE_PRICE' | 'UPDATE_STATUS' | 'RESET';

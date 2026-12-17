@@ -77,10 +77,11 @@
     },
     "StoreMeta": {
       "title": "StoreMeta",
-      "description": "Public storefront metadata such as custom logo",
+      "description": "Public storefront metadata such as custom logo and bank accounts",
       "type": "object",
       "properties": {
         "customLogo": { "type": "string", "maxLength": 500000 },
+        "bankDetails": { "type": "array" },
         "updatedAt": { "type": "string", "maxLength": 64 }
       }
     },

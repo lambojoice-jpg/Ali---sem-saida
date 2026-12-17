@@ -1070,6 +1070,7 @@ export default async function handler(req: any, res: any) {
         campaigns: state.campaigns,
         deliveryZones: state.deliveryZones,
         customLogo: state.customLogo,
+        bankDetails: state.bankDetails,
       });
       return;
     }
@@ -2111,6 +2112,9 @@ export default async function handler(req: any, res: any) {
       }
       if (payload.customLogo !== undefined) {
         state.customLogo = payload.customLogo || null;
+      }
+      if (Array.isArray(payload.bankDetails)) {
+        state.bankDetails = payload.bankDetails;
       }
       addAuditLog(state, {
         managerId: adminSession.managerId,

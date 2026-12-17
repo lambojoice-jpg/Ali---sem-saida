@@ -151,6 +151,7 @@ export interface FirestoreCatalogSnapshot {
   campaigns?: Campaign[];
   deliveryZones?: DeliveryZone[];
   customLogo?: string | null;
+  bankDetails?: BankAccountDetails[];
 }
 
 /**
