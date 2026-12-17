@@ -38,6 +38,13 @@ import {
 import { ensureLocalDbInitialized, localDb, saveCatalogEntityToLocalDb } from '../lib/localDb';
 import { enqueueSyncOperation, initSyncEngine } from '../lib/syncEngine';
 import { getAdminAuthHeaders } from './useAdminAuth';
+import {
+  deleteFirestoreCatalogItem,
+  saveLogoToFirestore,
+  subscribeToFirestoreCatalog,
+  upsertFirestoreCatalogItem,
+  type CatalogCollectionName,
+} from '../lib/firebase';
 
 export function useCatalogManagement() {
   const [products, setProducts] = useState<Product[]>(() => getStoredProducts());
@@ -120,26 +127,80 @@ export function useCatalogManagement() {
     void ensureLocalDbInitialized().then(() => {
       syncFromServer();
     });
+    const unsubscribeFirestore = subscribeToFirestoreCatalog((remote) => {
+      if (Array.isArray(remote.products) && remote.products.length > 0) {
+        setProducts(remote.products);
+        saveProducts(remote.products);
+        void saveCatalogEntityToLocalDb('products', remote.products);
+      }
+      if (Array.isArray(remote.banners)) {
+        setBanners(remote.banners);
+        saveBanners(remote.banners);
+        void saveCatalogEntityToLocalDb('banners', remote.banners);
+      }
+      if (Array.isArray(remote.videos)) {
+        setVideos(remote.videos);
+        saveVideos(remote.videos);
+        void saveCatalogEntityToLocalDb('videos', remote.videos);
+      }
+      if (Array.isArray(remote.campaigns)) {
+        setCampaigns(remote.campaigns);
+        saveCampaigns(remote.campaigns);
+        void saveCatalogEntityToLocalDb('campaigns', remote.campaigns);
+      }
+      if (Array.isArray(remote.deliveryZones) && remote.deliveryZones.length > 0) {
+        setDeliveryZones(remote.deliveryZones);
+        saveDeliveryZones(remote.deliveryZones);
+        void saveCatalogEntityToLocalDb('deliveryZones', remote.deliveryZones);
+      }
+      if (remote.customLogo !== undefined) {
+        setCustomLogo(remote.customLogo);
+        if (remote.customLogo) {
+          updateStoredLogo(remote.customLogo);
+        } else {
+          resetStoredLogo();
+        }
+      }
+    });
     const handleUpdate = () => {
       refreshAll();
     };
     window.addEventListener('semsaida:catalog_updated', handleUpdate);
     window.addEventListener('storage', handleUpdate);
     return () => {
+      unsubscribeFirestore();
       window.removeEventListener('semsaida:catalog_updated', handleUpdate);
       window.removeEventListener('storage', handleUpdate);
     };
   }, [refreshAll, syncFromServer]);
 
-  // Helper to persist locally immediately + mirror in IndexedDB + enqueue for resilient sync
+  // Helper to persist locally immediately + mirror in IndexedDB + sync to Firestore + enqueue for resilient server sync
   const persistAndQueue = useCallback(
     <T>(
-      table: 'products' | 'banners' | 'videos' | 'campaigns' | 'deliveryZones',
+      table: CatalogCollectionName,
       updated: T[],
       syncOp: Parameters<typeof enqueueSyncOperation>[0]
     ) => {
       void saveCatalogEntityToLocalDb(table, updated);
       void enqueueSyncOperation(syncOp);
+      if (syncOp.action === 'DELETE') {
+        void deleteFirestoreCatalogItem(table, syncOp.entityId).catch(() => {});
+      } else if (syncOp.action === 'UPSERT' && syncOp.payload && typeof syncOp.payload === 'object') {
+        void upsertFirestoreCatalogItem(
+          table,
+          syncOp.entityId,
+          syncOp.payload as Record<string, unknown>
+        ).catch(() => {});
+      } else if (syncOp.action === 'UPDATE_PRICE') {
+        const matched = (updated as Array<{ id?: string }>).find((item) => item?.id === syncOp.entityId);
+        if (matched) {
+          void upsertFirestoreCatalogItem(
+            table,
+            syncOp.entityId,
+            matched as Record<string, unknown>
+          ).catch(() => {});
+        }
+      }
     },
     []
   );
@@ -463,6 +524,7 @@ export function useCatalogManagement() {
       entityId: 'store-logo',
       payload: { logoUrl: logoDataUrl },
     });
+    void saveLogoToFirestore(logoDataUrl).catch(() => {});
   }, []);
 
   const handleResetLogo = useCallback(() => {
@@ -475,6 +537,7 @@ export function useCatalogManagement() {
       entityId: 'store-logo',
       payload: { logoUrl: null },
     });
+    void saveLogoToFirestore(null).catch(() => {});
   }, []);
 
   return {

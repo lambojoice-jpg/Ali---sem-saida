@@ -3,11 +3,65 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|sw\\.js|workbox-.*\\.js|manifest\\.webmanifest|icon-.*\\.png|logo\\.png|icon\\.svg).*)",
-      "destination": "/index.html"
+      "source": "/sitemap.xml",
+      "destination": "/api/sitemap"
+    },
+    {
+      "source": "/produto/:slug",
+      "destination": "/api/seo-page?route=/produto/:slug"
+    },
+    {
+      "source": "/categoria/:id",
+      "destination": "/api/seo-page?route=/categoria/:id"
+    },
+    {
+      "source": "/categorias",
+      "destination": "/api/seo-page?route=/categorias"
+    },
+    {
+      "source": "/sobre",
+      "destination": "/api/seo-page?route=/sobre"
+    },
+    {
+      "source": "/admin",
+      "destination": "/api/seo-page?route=/admin"
+    },
+    {
+      "source": "/admin/(.*)",
+      "destination": "/api/seo-page?route=/admin"
+    },
+    {
+      "source": "/carrinho",
+      "destination": "/api/seo-page?route=/carrinho"
+    },
+    {
+      "source": "/checkout",
+      "destination": "/api/seo-page?route=/checkout"
+    },
+    {
+      "source": "/pesquisa",
+      "destination": "/api/seo-page?route=/pesquisa"
+    },
+    {
+      "source": "/((?!api/|assets/|uploads/|robots\\.txt|sitemap\\.xml|sw\\.js|workbox-.*\\.js|manifest\\.webmanifest|icon-.*\\.png|logo\\..*|icon\\.svg|favicon\\.ico).*)",
+      "destination": "/api/seo-page?route=/$1"
     }
   ],
   "headers": [
+    {
+      "source": "/robots.txt",
+      "headers": [
+        { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=3600, s-maxage=3600" }
+      ]
+    },
+    {
+      "source": "/sitemap.xml",
+      "headers": [
+        { "key": "Content-Type", "value": "application/xml; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=60, s-maxage=300, stale-while-revalidate=600" }
+      ]
+    },
     {
       "source": "/sw.js",
       "headers": [

@@ -14,7 +14,23 @@ import {
   History,
   Trash2,
   RotateCcw,
+  Cloud,
+  LogOut,
 } from 'lucide-react';
+import {
+  pushFullCatalogToFirestore,
+  signInFirebaseWithGoogle,
+  signOutFirebase,
+  subscribeFirebaseAuth,
+} from '../../lib/firebase';
+import {
+  getStoredBanners,
+  getStoredCampaigns,
+  getStoredDeliveryZones,
+  getStoredLogo,
+  getStoredProducts,
+  getStoredVideos,
+} from '../../lib/productsStore';
 import {
   createAutoBackup,
   exportFullBackupJson,
@@ -51,8 +67,60 @@ export const OfflineSyncPanel: React.FC<OfflineSyncPanelProps> = ({ showNotifica
   const [queue, setQueue] = useState<SyncQueueItem[]>([]);
   const [backups, setBackups] = useState<LocalBackupSnapshot[]>([]);
   const [busy, setBusy] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudEmail, setCloudEmail] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const unsub = subscribeFirebaseAuth((user) => {
+      setCloudEmail(user?.email || null);
+    });
+    return unsub;
+  }, []);
+
+  const handleConnectCloud = async () => {
+    setCloudBusy(true);
+    setErrorMsg(null);
+    try {
+      const user = await signInFirebaseWithGoogle();
+      setCloudEmail(user.email || null);
+      showNotification(`Nuvem ligada com ${user.email}. As edições passam a refletir no domínio em tempo real.`, 'success');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Não foi possível ligar a conta Google à nuvem.');
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handlePublishCatalogToCloud = async () => {
+    setCloudBusy(true);
+    setErrorMsg(null);
+    try {
+      const result = await pushFullCatalogToFirestore({
+        products: getStoredProducts(),
+        banners: getStoredBanners(),
+        videos: getStoredVideos(),
+        campaigns: getStoredCampaigns(),
+        deliveryZones: getStoredDeliveryZones(),
+        customLogo: getStoredLogo(),
+      });
+      showNotification(
+        `Catálogo publicado na nuvem com sucesso (${result.uploaded} registo(s) sincronizado(s)).`,
+        'success'
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Falha ao publicar catálogo na nuvem.');
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleDisconnectCloud = async () => {
+    await signOutFirebase();
+    setCloudEmail(null);
+    showNotification('Sessão na nuvem terminada.', 'info');
+  };
 
   const refreshData = useCallback(async () => {
     const [st, q, b] = await Promise.all([
@@ -246,6 +314,60 @@ export const OfflineSyncPanel: React.FC<OfflineSyncPanelProps> = ({ showNotifica
           <RefreshCw className={`w-3.5 h-3.5 ${busy || status?.isSyncing ? 'animate-spin' : ''}`} />
           <span>Sincronizar Agora</span>
         </button>
+      </div>
+
+      {/* Live Cloud Sync Card (Firebase Firestore — reflects across Vercel & all domains) */}
+      <div className="p-4 rounded-2xl border border-[#70375E]/20 bg-[#70375E]/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 rounded-xl bg-white text-[#70375E] flex items-center justify-center shadow-sm shrink-0">
+            <Cloud className="w-4 h-4" />
+          </div>
+          <div>
+            <p className="text-xs font-black text-gray-900">
+              {cloudEmail ? `Nuvem ativa (${cloudEmail})` : 'Publicação em Tempo Real no Domínio (Firebase)'}
+            </p>
+            <p className="text-[11px] text-gray-600">
+              {cloudEmail
+                ? 'Qualquer alteração de foto, produto, banner ou preço feita aqui atualiza automaticamente todos os clientes.'
+                : 'Ligue a sua conta Google autorizada para gravar fotos e alterações diretamente na nuvem (funciona também na Vercel).'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {!cloudEmail ? (
+            <button
+              type="button"
+              disabled={cloudBusy}
+              onClick={handleConnectCloud}
+              className="px-3.5 py-2 rounded-xl bg-[#70375E] hover:bg-[#582749] text-white text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-50"
+            >
+              {cloudBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cloud className="w-3.5 h-3.5" />}
+              <span>Ligar Conta Google</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={cloudBusy}
+                onClick={handlePublishCatalogToCloud}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-50"
+              >
+                {cloudBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                <span>Publicar Catálogo</span>
+              </button>
+              <button
+                type="button"
+                disabled={cloudBusy}
+                onClick={handleDisconnectCloud}
+                className="px-3 py-2 rounded-xl bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-bold flex items-center gap-1 transition disabled:opacity-50"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sair</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* 6 System State Indicators */}

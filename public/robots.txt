@@ -1,0 +1,19 @@
+User-agent: *
+Allow: /
+Allow: /categorias
+Allow: /categoria/
+Allow: /produto/
+Allow: /sobre
+Allow: /assets/
+
+Disallow: /admin
+Disallow: /admin/
+Disallow: /carrinho
+Disallow: /checkout
+Disallow: /pesquisa
+Disallow: /api/
+Disallow: /*?track=
+Disallow: /*?rastreio=
+Disallow: /*?pedido=
+
+Sitemap: https://alisemsaida.com/sitemap.xml

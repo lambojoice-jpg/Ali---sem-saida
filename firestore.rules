@@ -1,0 +1,191 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Core Primitives ----------
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedMaster() {
+      return isVerified() && request.auth.token.email == 'lambojoice@gmail.com';
+    }
+
+    function isMasterAdmin() {
+      return isBootstrappedMaster() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'MASTER'
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrappedMaster() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['MASTER', 'JUNIOR']
+      );
+    }
+
+    // ---------- Validation Blueprints ----------
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'currentPrice', 'status']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 64 &&
+        data.currentPrice is number && data.currentPrice >= 0 &&
+        data.status in ['ATIVO', 'INATIVO', 'ESGOTADO', 'RASCUNHO'] &&
+        (!('sku' in data) || (data.sku is string && data.sku.size() <= 64)) &&
+        (!('slug' in data) || (data.slug is string && data.slug.size() <= 220)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 4000)) &&
+        (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0)) &&
+        (!('discountPercentage' in data) || (data.discountPercentage is number && data.discountPercentage >= 0 && data.discountPercentage <= 100)) &&
+        (!('stock' in data) || (data.stock is number && data.stock >= 0)) &&
+        (!('mainImage' in data) || (data.mainImage is string && data.mainImage.size() <= 600000)) &&
+        (!('gallery' in data) || (data.gallery is list && data.gallery.size() <= 12)) &&
+        (!('features' in data) || (data.features is list && data.features.size() <= 30));
+    }
+
+    function isValidBanner(data) {
+      return data.keys().hasAll(['id', 'title', 'isActive']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.isActive is bool &&
+        (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 500)) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 600000)) &&
+        (!('order' in data) || (data.order is number && data.order >= 0));
+    }
+
+    function isValidVideo(data) {
+      return data.keys().hasAll(['id', 'title']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 1000)) &&
+        (!('isActive' in data) || data.isActive is bool);
+    }
+
+    function isValidCampaign(data) {
+      return data.keys().hasAll(['id', 'title']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        (!('isActive' in data) || data.isActive is bool);
+    }
+
+    function isValidDeliveryZone(data) {
+      return data.keys().hasAll(['id', 'name', 'fee', 'status']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.fee is number && data.fee >= 0 &&
+        data.status in ['ATIVO', 'INATIVO'] &&
+        (!('estimatedTime' in data) || (data.estimatedTime is string && data.estimatedTime.size() <= 100));
+    }
+
+    function isValidStoreMeta(data) {
+      return (!('customLogo' in data) || data.customLogo == null || (data.customLogo is string && data.customLogo.size() <= 500000)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidAdminMember(data) {
+      return data.keys().hasAll(['role', 'email', 'active']) &&
+        data.keys().hasOnly(['role', 'email', 'displayName', 'active', 'updatedAt']) &&
+        data.role in ['MASTER', 'JUNIOR'] &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.active is bool &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120));
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['id', 'orderNumber', 'status', 'total']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 64 &&
+        data.status is string && data.status.size() >= 1 && data.status.size() <= 40 &&
+        data.total is number && data.total >= 0 &&
+        (!('subtotal' in data) || (data.subtotal is number && data.subtotal >= 0)) &&
+        (!('deliveryFee' in data) || (data.deliveryFee is number && data.deliveryFee >= 0));
+    }
+
+    // ---------- Public Storefront Catalog Collections ----------
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming());
+      allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming());
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    match /banners/{bannerId} {
+      allow get: if isValidId(bannerId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(bannerId) && isValidBanner(incoming());
+      allow update: if isAdmin() && isValidId(bannerId) && isValidBanner(incoming());
+      allow delete: if isAdmin() && isValidId(bannerId);
+    }
+
+    match /videos/{videoId} {
+      allow get: if isValidId(videoId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(videoId) && isValidVideo(incoming());
+      allow update: if isAdmin() && isValidId(videoId) && isValidVideo(incoming());
+      allow delete: if isAdmin() && isValidId(videoId);
+    }
+
+    match /campaigns/{campaignId} {
+      allow get: if isValidId(campaignId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(campaignId) && isValidCampaign(incoming());
+      allow update: if isAdmin() && isValidId(campaignId) && isValidCampaign(incoming());
+      allow delete: if isAdmin() && isValidId(campaignId);
+    }
+
+    match /deliveryZones/{zoneId} {
+      allow get: if isValidId(zoneId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(zoneId) && isValidDeliveryZone(incoming());
+      allow update: if isAdmin() && isValidId(zoneId) && isValidDeliveryZone(incoming());
+      allow delete: if isAdmin() && isValidId(zoneId);
+    }
+
+    match /storeMeta/{metaId} {
+      allow get: if isValidId(metaId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(metaId) && isValidStoreMeta(incoming());
+      allow update: if isAdmin() && isValidId(metaId) && isValidStoreMeta(incoming());
+      allow delete: if isMasterAdmin() && isValidId(metaId);
+    }
+
+    // ---------- Admin RBAC Registry (Master Only Writes) ----------
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isMasterAdmin() || (isVerified() && request.auth.uid == uid));
+      allow list: if isMasterAdmin();
+      allow create: if isMasterAdmin() && isValidId(uid) && isValidAdminMember(incoming());
+      allow update: if isMasterAdmin() && isValidId(uid) && isValidAdminMember(incoming());
+      allow delete: if isMasterAdmin() && isValidId(uid);
+    }
+
+    // ---------- Orders (PII Isolated: Public Create, Admin Read/Manage) ----------
+    match /orders/{orderId} {
+      allow get: if isAdmin() && isValidId(orderId);
+      allow list: if isAdmin();
+      allow create: if isValidId(orderId) && isValidOrder(incoming()) && incoming().status == 'PENDENTE';
+      allow update: if isAdmin() && isValidId(orderId) && isValidOrder(incoming());
+      allow delete: if isMasterAdmin() && isValidId(orderId);
+    }
+
+    // ---------- Connection Health Check ----------
+    match /test/connection {
+      allow get: if true;
+    }
+  }
+}

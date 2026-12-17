@@ -1,0 +1,149 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Catalog product displayed on the Sem Saida storefront",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 200 },
+        "slug": { "type": "string", "maxLength": 220 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "category": { "type": "string", "maxLength": 64 },
+        "originalPrice": { "type": "number" },
+        "currentPrice": { "type": "number" },
+        "discountPercentage": { "type": "number" },
+        "stock": { "type": "number" },
+        "status": { "type": "string", "enum": ["ATIVO", "INATIVO", "ESGOTADO", "RASCUNHO"] },
+        "mainImage": { "type": "string", "maxLength": 600000 },
+        "gallery": { "type": "array" },
+        "features": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "category", "currentPrice", "status"]
+    },
+    "Banner": {
+      "title": "Banner",
+      "description": "Promotional banner displayed on the storefront",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "subtitle": { "type": "string", "maxLength": 500 },
+        "imageUrl": { "type": "string", "maxLength": 600000 },
+        "isActive": { "type": "boolean" },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "isActive"]
+    },
+    "PromoVideo": {
+      "title": "PromoVideo",
+      "description": "Promotional video entry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "videoUrl": { "type": "string", "maxLength": 1000 },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "title"]
+    },
+    "Campaign": {
+      "title": "Campaign",
+      "description": "Seasonal campaign or marquee banner",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "title"]
+    },
+    "DeliveryZone": {
+      "title": "DeliveryZone",
+      "description": "Delivery zone in Luanda with fee and status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "fee": { "type": "number" },
+        "estimatedTime": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["ATIVO", "INATIVO"] }
+      },
+      "required": ["id", "name", "fee", "status"]
+    },
+    "StoreMeta": {
+      "title": "StoreMeta",
+      "description": "Public storefront metadata such as custom logo",
+      "type": "object",
+      "properties": {
+        "customLogo": { "type": "string", "maxLength": 500000 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      }
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Trusted admin role mapping (MASTER or JUNIOR)",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["MASTER", "JUNIOR"] },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" }
+      },
+      "required": ["role", "email", "active"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order submitted from checkout (PII protected)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "maxLength": 40 },
+        "subtotal": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "total": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "orderNumber", "status", "total"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Public storefront product catalog; writable by Master and Junior admins"
+    },
+    "/banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/Banner" },
+      "description": "Public storefront banners; writable by Master and Junior admins"
+    },
+    "/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/PromoVideo" },
+      "description": "Public storefront promo videos; writable by Master and Junior admins"
+    },
+    "/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/Campaign" },
+      "description": "Public storefront campaigns; writable by Master and Junior admins"
+    },
+    "/deliveryZones/{zoneId}": {
+      "schema": { "$ref": "#/entities/DeliveryZone" },
+      "description": "Luanda delivery zones; writable by Master and Junior admins"
+    },
+    "/storeMeta/{metaId}": {
+      "schema": { "$ref": "#/entities/StoreMeta" },
+      "description": "Storefront configuration metadata (e.g., customLogo)"
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Trusted RBAC registry for Master and Junior managers"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders containing PII; read/list/update/delete restricted to admins"
+    }
+  }
+}

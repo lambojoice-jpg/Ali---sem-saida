@@ -9,6 +9,12 @@ import { GoogleGenAI } from '@google/genai';
 import { generateFormalKnowledgeResponse } from './server/formalKnowledgeEngine';
 import { STORE_KNOWLEDGE_SYSTEM_PROMPT } from './server/storeKnowledge';
 import {
+  CANONICAL_ORIGIN,
+  buildSitemapXml,
+  injectSeoIntoHtml,
+  resolveSeoForPath,
+} from './server/seo';
+import {
   AdminSession,
   buildOtpAuthUri,
   createAdminSession,
@@ -239,6 +245,31 @@ app.get('/api/products', (req, res) => {
     cachedProductsVer = s.version;
   }
   sendPrecompressedJson(req, res, cachedProductsJson, cachedProductsGzip);
+});
+
+/* =====================================================================
+   TECHNICAL SEO ENDPOINTS: ROBOTS.TXT & DYNAMIC SITEMAP.XML
+   ===================================================================== */
+
+app.get('/robots.txt', (req, res) => {
+  const robotsPath = path.resolve(process.cwd(), 'public', 'robots.txt');
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
+  if (fs.existsSync(robotsPath)) {
+    res.send(fs.readFileSync(robotsPath, 'utf8'));
+    return;
+  }
+  res.send(
+    `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /carrinho\nDisallow: /checkout\nDisallow: /pesquisa\nDisallow: /api/\nSitemap: ${CANONICAL_ORIGIN}/sitemap.xml\n`
+  );
+});
+
+app.get('/sitemap.xml', (req, res) => {
+  const s = getStoreState();
+  const xml = buildSitemapXml(s.products, undefined, CANONICAL_ORIGIN);
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+  res.status(200).send(xml);
 });
 
 /* =====================================================================
@@ -1163,31 +1194,84 @@ app.post('/api/ai/product-assistant', aiRateLimiter, async (req, res) => {
   });
 });
 
-// Vite and Static serving setup
+function isHtmlPageRequest(req: Request): boolean {
+  if (req.method !== 'GET') return false;
+  const p = req.path;
+  if (
+    p.startsWith('/api/') ||
+    p.startsWith('/uploads/') ||
+    p.startsWith('/assets/') ||
+    p.startsWith('/@') ||
+    p.startsWith('/src/') ||
+    p.startsWith('/node_modules/')
+  ) {
+    return false;
+  }
+  const ext = path.extname(p);
+  if (ext && ext !== '.html') return false;
+  return true;
+}
+
+// Vite and Static serving setup with full SSR SEO metadata & semantic HTML injection
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
-      appType: 'spa',
+      appType: 'custom',
     });
-    app.use(vite.middlewares);
+
+    app.use(async (req, res, next) => {
+      if (!isHtmlPageRequest(req)) {
+        return vite.middlewares(req, res, next);
+      }
+      try {
+        const indexPath = path.resolve(process.cwd(), 'index.html');
+        const rawHtml = fs.readFileSync(indexPath, 'utf8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const s = getStoreState();
+        const urlObj = new URL(req.originalUrl, CANONICAL_ORIGIN);
+        const seo = resolveSeoForPath(urlObj.pathname, urlObj.searchParams, s.products, undefined, CANONICAL_ORIGIN);
+        const finalHtml = injectSeoIntoHtml(transformed, seo);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        if (seo.robots.includes('noindex')) {
+          res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        }
+        res.status(seo.statusCode).send(finalHtml);
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        next(err);
+      }
+    });
   } else {
     const distPath = path.join(process.cwd(), 'dist');
+    const distIndexPath = path.join(distPath, 'index.html');
+    const distHtmlTemplate = fs.existsSync(distIndexPath) ? fs.readFileSync(distIndexPath, 'utf8') : '';
+
     app.use('/assets', express.static(path.join(distPath, 'assets'), { maxAge: '1y', immutable: true }));
     app.use(
       express.static(distPath, {
+        index: false,
         maxAge: '1h',
         setHeaders: (res, filePath) => {
-          if (filePath.endsWith('sw.js') || filePath.endsWith('index.html') || filePath.endsWith('manifest.webmanifest')) {
+          if (filePath.endsWith('sw.js') || filePath.endsWith('manifest.webmanifest')) {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           }
         },
       })
     );
     app.get('*', (req, res) => {
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      res.sendFile(path.join(distPath, 'index.html'));
+      const s = getStoreState();
+      const urlObj = new URL(req.originalUrl, CANONICAL_ORIGIN);
+      const seo = resolveSeoForPath(urlObj.pathname, urlObj.searchParams, s.products, undefined, CANONICAL_ORIGIN);
+      const finalHtml = distHtmlTemplate ? injectSeoIntoHtml(distHtmlTemplate, seo) : seo.ssrHtml;
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', seo.robots.includes('noindex') ? 'no-cache, no-store, must-revalidate' : 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+      if (seo.robots.includes('noindex')) {
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      }
+      res.status(seo.statusCode).send(finalHtml);
     });
   }
 

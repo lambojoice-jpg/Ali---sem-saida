@@ -1,12 +1,14 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Headphones } from 'lucide-react';
 import { WhatsAppIcon } from './components/SocialIcons';
 import { Product, ProductCategory, AdBanner, PromoVideo, Order } from './types';
+import { CATEGORIES } from './data/catalog';
 import { STORE_CONFIG } from './config/storeConfig';
 import { useCart } from './hooks/useCart';
 import { useFavorites } from './hooks/useFavorites';
 import { useAdminAuth } from './hooks/useAdminAuth';
 import { useCatalogManagement } from './hooks/useCatalogManagement';
+import { getProductCanonicalSlug, useSeoMetadata } from './hooks/useSeoMetadata';
 import { Header } from './components/Header';
 import { CampaignBanner } from './components/CampaignBanner';
 import { BottomNav, NavTab } from './components/BottomNav';
@@ -31,10 +33,49 @@ import { getLocalOrders } from './lib/supabase';
 import { FlyingCartProvider } from './lib/FlyingCartContext';
 import { LuxuryMotionExperience } from './components/luxury/LuxuryMotionExperience';
 
+function parseInitialRoute(): {
+  tab: NavTab;
+  category: ProductCategory | null;
+  productSlug: string | null;
+  wantAdmin: boolean;
+} {
+  if (typeof window === 'undefined') {
+    return { tab: 'home', category: null, productSlug: null, wantAdmin: false };
+  }
+  const p = window.location.pathname !== '/' ? window.location.pathname.replace(/\/+$/, '') : '/';
+  if (p.startsWith('/produto/')) {
+    return {
+      tab: 'home',
+      category: null,
+      productSlug: decodeURIComponent(p.slice('/produto/'.length)).trim() || null,
+      wantAdmin: false,
+    };
+  }
+  if (p.startsWith('/categoria/')) {
+    const catId = decodeURIComponent(p.slice('/categoria/'.length)).trim();
+    const valid = CATEGORIES.find((c) => c.id === catId);
+    return { tab: 'categories', category: valid ? valid.id : null, productSlug: null, wantAdmin: false };
+  }
+  if (p === '/categorias') return { tab: 'categories', category: null, productSlug: null, wantAdmin: false };
+  if (p === '/sobre') return { tab: 'more', category: null, productSlug: null, wantAdmin: false };
+  if (p === '/carrinho') return { tab: 'cart', category: null, productSlug: null, wantAdmin: false };
+  if (p === '/pesquisa') return { tab: 'search', category: null, productSlug: null, wantAdmin: false };
+  if (p === '/admin' || p.startsWith('/admin/')) {
+    return { tab: 'home', category: null, productSlug: null, wantAdmin: true };
+  }
+  return { tab: 'home', category: null, productSlug: null, wantAdmin: false };
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const initialRouteRef = useRef(parseInitialRoute());
+  const [activeTab, setActiveTab] = useState<NavTab>(initialRouteRef.current.tab);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-  const [selectedCategory, setSelectedCategory] = useState<ProductCategory | null>(null);
+  const [pendingProductSlug, setPendingProductSlug] = useState<string | null>(
+    initialRouteRef.current.productSlug
+  );
+  const [selectedCategory, setSelectedCategory] = useState<ProductCategory | null>(
+    initialRouteRef.current.category
+  );
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isAIAssistantOpen, setIsAIAssistantOpen] = useState(false);
   const [isAPKModalOpen, setIsAPKModalOpen] = useState(false);
@@ -61,6 +102,112 @@ export default function App() {
   // Custom persistent hooks
   const cart = useCart();
   const favorites = useFavorites();
+
+  // Sync dynamic client SEO metadata & structured JSON-LD
+  useSeoMetadata({
+    activeTab,
+    selectedCategory,
+    selectedProduct,
+    isCheckoutOpen,
+    isAdminDashboardOpen,
+    isAdminLoginOpen,
+  });
+
+  // Resolve initial /produto/:slug as soon as catalog products are available
+  useEffect(() => {
+    if (!pendingProductSlug) return;
+    const target = pendingProductSlug.toLowerCase();
+    const match = catalog.products.find(
+      (prod) =>
+        (prod.status === 'ATIVO' || prod.status === 'ESGOTADO') &&
+        (getProductCanonicalSlug(prod) === target ||
+          prod.slug === pendingProductSlug ||
+          prod.id === pendingProductSlug)
+    );
+    if (match) {
+      setSelectedProduct(match);
+      setPendingProductSlug(null);
+    }
+  }, [pendingProductSlug, catalog.products]);
+
+  // Open admin modal/dashboard when landing directly on /admin
+  useEffect(() => {
+    if (!initialRouteRef.current.wantAdmin) return;
+    initialRouteRef.current.wantAdmin = false;
+    if (adminAuth.isAdmin) {
+      setIsAdminDashboardOpen(true);
+    } else {
+      setIsAdminLoginOpen(true);
+    }
+  }, [adminAuth.isAdmin]);
+
+  // Keep browser URL clean & crawlable and support browser Back/Forward navigation
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('track') || params.has('rastreio') || params.has('pedido')) return;
+
+    let targetPath = '/';
+    if (isAdminDashboardOpen && adminAuth.isAdmin) {
+      targetPath = '/admin';
+    } else if (isCheckoutOpen) {
+      targetPath = '/checkout';
+    } else if (selectedProduct) {
+      targetPath = `/produto/${encodeURIComponent(getProductCanonicalSlug(selectedProduct))}`;
+    } else if (pendingProductSlug) {
+      targetPath = `/produto/${encodeURIComponent(pendingProductSlug)}`;
+    } else if (activeTab === 'categories' && selectedCategory) {
+      targetPath = `/categoria/${encodeURIComponent(selectedCategory)}`;
+    } else if (activeTab === 'categories') {
+      targetPath = '/categorias';
+    } else if (activeTab === 'more') {
+      targetPath = '/sobre';
+    } else if (activeTab === 'cart') {
+      targetPath = '/carrinho';
+    } else if (activeTab === 'search') {
+      targetPath = '/pesquisa';
+    }
+
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, '', targetPath);
+    }
+  }, [
+    activeTab,
+    selectedCategory,
+    selectedProduct,
+    pendingProductSlug,
+    isCheckoutOpen,
+    isAdminDashboardOpen,
+    adminAuth.isAdmin,
+  ]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const parsed = parseInitialRoute();
+      setIsAdminDashboardOpen(parsed.wantAdmin && adminAuth.isAdmin);
+      setIsCheckoutOpen(false);
+      setActiveTab(parsed.tab);
+      setSelectedCategory(parsed.category);
+      if (parsed.productSlug) {
+        const target = parsed.productSlug.toLowerCase();
+        const match = catalog.products.find(
+          (prod) =>
+            (prod.status === 'ATIVO' || prod.status === 'ESGOTADO') &&
+            (getProductCanonicalSlug(prod) === target ||
+              prod.slug === parsed.productSlug ||
+              prod.id === parsed.productSlug)
+        );
+        setSelectedProduct(match || null);
+        setPendingProductSlug(match ? null : parsed.productSlug);
+      } else {
+        setSelectedProduct(null);
+        setPendingProductSlug(null);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [adminAuth.isAdmin, catalog.products]);
 
   // Listen for order tracking links and Ctrl+Shift+A admin shortcut (primary trigger is 10 clicks on logo)
   useEffect(() => {
