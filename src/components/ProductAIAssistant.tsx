@@ -14,6 +14,7 @@ import { WhatsAppIcon } from './SocialIcons';
 import { Product } from '../types';
 import { askProductAI, ChatMessage, sanitizeAIText } from '../lib/aiService';
 import { STORE_CONFIG } from '../config/storeConfig';
+import { openWhatsAppChat } from '../utils/whatsapp';
 
 interface ProductAIAssistantProps {
   product: Product;
@@ -92,14 +93,10 @@ export const ProductAIAssistant: React.FC<ProductAIAssistantProps> = ({ product 
   };
 
   const handleWhatsAppConsult = (issueText?: string) => {
-    const text = encodeURIComponent(
+    openWhatsAppChat(
       `Olá, Sem Saída! Gostaria de falar com um atendente da loja para encomendar o produto ${product.name} (SKU: ${product.sku}) com entrega em Luanda:\n\n${
         issueText || 'Como posso agendar a entrega?'
       }`
-    );
-    window.open(
-      `https://wa.me/${STORE_CONFIG.phonePrimary.replace(/[^0-9]/g, '')}?text=${text}`,
-      '_blank'
     );
   };
 

@@ -652,23 +652,28 @@ async function loadFromExternalBackend(): Promise<Partial<StoreState> | null> {
   return null;
 }
 
-async function saveToExternalBackend(state: StoreState): Promise<boolean> {
+async function saveToExternalBackend(state: StoreState): Promise<{ ok: boolean; error?: string }> {
   const cfg = getExternalBackendConfig();
-  if (cfg.kind === 'none') return false;
+  if (cfg.kind === 'none') return { ok: true };
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
+  const timer = setTimeout(() => controller.abort(), 4500);
   try {
     if (cfg.kind === 'kv') {
+      const serialized = JSON.stringify(state);
       const res = await fetch(`${cfg.url}/set/${encodeURIComponent(KV_KEY)}`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${cfg.token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(state),
+        body: serialized,
         signal: controller.signal,
       });
-      return res.ok;
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        return { ok: false, error: `KV/Redis HTTP ${res.status}: ${text.slice(0, 140)}` };
+      }
+      return { ok: true };
     }
     if (cfg.kind === 'supabase') {
       const res = await fetch(`${cfg.url}/rest/v1/${SUPABASE_TABLE}`, {
@@ -686,14 +691,18 @@ async function saveToExternalBackend(state: StoreState): Promise<boolean> {
         }),
         signal: controller.signal,
       });
-      return res.ok;
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        return { ok: false, error: `Supabase HTTP ${res.status}: ${text.slice(0, 140)}` };
+      }
+      return { ok: true };
     }
-  } catch {
-    return false;
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Falha ao gravar na base de dados externa.' };
   } finally {
     clearTimeout(timer);
   }
-  return false;
+  return { ok: false, error: 'Backend externo inválido.' };
 }
 
 function decodeFirestoreValue(val: any): any {
@@ -748,8 +757,9 @@ async function fetchFirestorePublicCollection(colName: string, pageSize = 250): 
 async function loadState(forceExternalRefresh = false): Promise<StoreState> {
   const cfg = getExternalBackendConfig();
   const now = Date.now();
+  const ttl = forceExternalRefresh ? 1200 : 5000;
 
-  if (cachedState && (!forceExternalRefresh || cfg.kind === 'none' || now - lastExternalLoadAt < 5000)) {
+  if (cachedState && (cfg.kind === 'none' || now - lastExternalLoadAt < ttl)) {
     return cachedState;
   }
 
@@ -758,6 +768,9 @@ async function loadState(forceExternalRefresh = false): Promise<StoreState> {
     lastExternalLoadAt = now;
     if (external) {
       cachedState = normalizeState(external);
+      return cachedState;
+    }
+    if (cachedState) {
       return cachedState;
     }
   }
@@ -777,18 +790,25 @@ async function loadState(forceExternalRefresh = false): Promise<StoreState> {
   const fresh = createInitialState();
 
   // Opportunistically hydrate published catalog from Firestore if populated
-  const [fsProducts, fsBanners, fsVideos, fsCampaigns, fsZones] = await Promise.all([
+  const [fsProducts, fsBanners, fsVideos, fsCampaigns, fsZones, fsMeta] = await Promise.all([
     fetchFirestorePublicCollection('products', 250),
     fetchFirestorePublicCollection('banners', 40),
     fetchFirestorePublicCollection('videos', 40),
     fetchFirestorePublicCollection('campaigns', 40),
     fetchFirestorePublicCollection('deliveryZones', 80),
+    fetchFirestorePublicCollection('storeMeta', 5),
   ]);
   if (fsProducts && fsProducts.length > 0) fresh.products = fsProducts;
   if (fsBanners && fsBanners.length > 0) fresh.banners = fsBanners;
   if (fsVideos && fsVideos.length > 0) fresh.videos = fsVideos;
   if (fsCampaigns && fsCampaigns.length > 0) fresh.campaigns = fsCampaigns;
   if (fsZones && fsZones.length > 0) fresh.deliveryZones = fsZones;
+  if (fsMeta && fsMeta.length > 0) {
+    const settingsDoc = fsMeta.find((d: any) => d.id === 'settings') || fsMeta[0];
+    if (settingsDoc && settingsDoc.customLogo !== undefined) {
+      fresh.customLogo = settingsDoc.customLogo;
+    }
+  }
 
   cachedState = fresh;
   return cachedState;
@@ -798,12 +818,16 @@ async function persistState(state: StoreState): Promise<void> {
   state.version = (state.version || 0) + 1;
   state.updatedAt = new Date().toISOString();
   cachedState = state;
+  lastExternalLoadAt = Date.now();
   try {
     fs.writeFileSync(TMP_DB_FILE, JSON.stringify(state), 'utf8');
   } catch {
     // ignore read-only fs errors
   }
-  await saveToExternalBackend(state);
+  const externalRes = await saveToExternalBackend(state);
+  if (!externalRes.ok) {
+    throw new Error(externalRes.error || 'Falha ao persistir alterações na base de dados na nuvem.');
+  }
 }
 
 function addAuditLog(
@@ -1726,15 +1750,78 @@ export default async function handler(req: any, res: any) {
 
     if (reqPath === '/api/admin/videos' && method === 'POST') {
       const video = parseJsonBody(req);
-      if (!video?.id || !video?.title) {
-        res.status(400).json({ error: 'Dados do vídeo inválidos.' });
+      if (!video?.id || !video?.title || !video?.videoUrl) {
+        res.status(400).json({ error: 'Dados do vídeo inválidos (título e link obrigatórios).' });
         return;
       }
-      const idx = state.videos.findIndex((v) => v.id === video.id);
-      if (idx >= 0) state.videos[idx] = video;
-      else state.videos.unshift(video);
+      const rawUrl = String(video.videoUrl).trim();
+      const isHttpUrl = /^https?:\/\//i.test(rawUrl);
+      const isLocalPath = rawUrl.startsWith('/uploads/');
+      const isDataVideo = rawUrl.startsWith('data:video/');
+      if (!isHttpUrl && !isLocalPath && !isDataVideo) {
+        res.status(400).json({ error: 'Link de vídeo inválido. Use YouTube, TikTok, Instagram, Facebook, Vimeo ou MP4.' });
+        return;
+      }
+      if (isDataVideo && rawUrl.length > 2_800_000) {
+        res.status(400).json({ error: 'Vídeo demasiado grande para base web. Use link do YouTube, TikTok, Instagram ou Facebook.' });
+        return;
+      }
+      const cleanVideo = {
+        ...video,
+        title: String(video.title).trim().slice(0, 200),
+        videoUrl: rawUrl,
+        updatedAt: new Date().toISOString(),
+        createdAt: video.createdAt || new Date().toISOString(),
+      };
+      const idx = state.videos.findIndex((v) => v.id === cleanVideo.id);
+      if (idx >= 0) state.videos[idx] = cleanVideo;
+      else state.videos.unshift(cleanVideo);
       await persistState(state);
-      res.status(200).json({ success: true, videos: state.videos, version: state.version });
+      res.status(200).json({ success: true, videos: state.videos, version: state.version, persistent: isPersistent });
+      return;
+    }
+
+    if (reqPath === '/api/admin/push-catalog' && method === 'POST') {
+      const payload = parseJsonBody(req);
+      if (Array.isArray(payload.products) && payload.products.length > 0) {
+        state.products = payload.products;
+      }
+      if (Array.isArray(payload.banners)) {
+        state.banners = payload.banners;
+      }
+      if (Array.isArray(payload.videos)) {
+        state.videos = payload.videos;
+      }
+      if (Array.isArray(payload.campaigns)) {
+        state.campaigns = payload.campaigns;
+      }
+      if (Array.isArray(payload.deliveryZones) && payload.deliveryZones.length > 0) {
+        state.deliveryZones = payload.deliveryZones;
+      }
+      if (payload.customLogo !== undefined) {
+        state.customLogo = payload.customLogo || null;
+      }
+      addAuditLog(state, {
+        managerId: adminSession.managerId,
+        managerName: adminSession.name,
+        role: adminSession.role,
+        action: 'PUSH_FULL_CATALOG',
+        details: `Sincronizou catálogo completo (${state.products.length} produtos, ${state.videos.length} vídeos)`,
+      });
+      await persistState(state);
+      res.status(200).json({
+        success: true,
+        persistent: isPersistent,
+        engine: cfg.kind,
+        version: state.version,
+        counts: {
+          products: state.products.length,
+          banners: state.banners.length,
+          videos: state.videos.length,
+          campaigns: state.campaigns.length,
+          deliveryZones: state.deliveryZones.length,
+        },
+      });
       return;
     }
 

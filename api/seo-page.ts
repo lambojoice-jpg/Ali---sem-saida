@@ -58,7 +58,58 @@ function decodeFirestoreValue(val: any): any {
   return undefined;
 }
 
+let cachedLiveProducts: SeoProduct[] | null = null;
+let cachedLiveProductsAt = 0;
+const CATALOG_CACHE_TTL_MS = 60_000;
+
+async function fetchExternalStoreProducts(): Promise<any[] | null> {
+  const kvUrl = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim();
+  const kvToken = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+  const supaUrl = (process.env.SUPABASE_URL || '').trim();
+  const supaKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!kvUrl && !supaUrl) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 900);
+  try {
+    if (kvUrl && kvToken) {
+      const res = await fetch(`${kvUrl.replace(/\/+$/, '')}/get/${encodeURIComponent('semsaida:store:v1')}`, {
+        headers: { Authorization: `Bearer ${kvToken}` },
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const json: any = await res.json();
+        const parsed = typeof json?.result === 'string' ? JSON.parse(json.result) : json?.result;
+        if (Array.isArray(parsed?.products)) return parsed.products;
+      }
+    } else if (supaUrl && supaKey) {
+      const res = await fetch(
+        `${supaUrl.replace(/\/+$/, '')}/rest/v1/semsaida_store_state?id=eq.main&select=payload`,
+        {
+          headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}` },
+          signal: controller.signal,
+        }
+      );
+      if (res.ok) {
+        const rows: any = await res.json();
+        if (Array.isArray(rows) && Array.isArray(rows[0]?.payload?.products)) {
+          return rows[0].payload.products;
+        }
+      }
+    }
+  } catch {
+    // fallback gracefully
+  } finally {
+    clearTimeout(timer);
+  }
+  return null;
+}
+
 async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
+  if (cachedLiveProducts && Date.now() - cachedLiveProductsAt < CATALOG_CACHE_TTL_MS) {
+    return cachedLiveProducts;
+  }
+
   const byId = new Map<string, SeoProduct>();
   for (const p of SEED_PRODUCTS) {
     byId.set(p.id, { ...p });
@@ -70,36 +121,56 @@ async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
     )}/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/documents/products?pageSize=300`;
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
-    try {
-      const res = await fetch(endpoint, { signal: controller.signal });
-      if (res.ok) {
-        const json: any = await res.json();
-        const docs = Array.isArray(json?.documents) ? json.documents : [];
-        for (const doc of docs) {
-          const decoded = decodeFirestoreValue({ mapValue: { fields: doc?.fields || {} } });
-          if (decoded && decoded.name) {
-            const docId = decoded.id || String(doc.name || '').split('/').pop() || '';
-            if (docId) {
-              byId.set(docId, {
-                ...decoded,
-                id: docId,
-                currentPrice: Number(decoded.currentPrice) || 0,
-                stock: decoded.stock !== undefined ? Number(decoded.stock) : 0,
-                status: String(decoded.status || 'ATIVO'),
-              });
-            }
-          }
+    const timer = setTimeout(() => controller.abort(), 900);
+    const firestorePromise = fetch(endpoint, { signal: controller.signal })
+      .then(async (res) => (res.ok ? res.json() : null))
+      .catch(() => null)
+      .finally(() => clearTimeout(timer));
+
+    const [externalProducts, fsJson] = await Promise.all([
+      fetchExternalStoreProducts(),
+      firestorePromise,
+    ]);
+
+    if (externalProducts && externalProducts.length > 0) {
+      byId.clear();
+      for (const decoded of externalProducts) {
+        if (decoded && decoded.id && decoded.name) {
+          byId.set(String(decoded.id), {
+            ...decoded,
+            id: String(decoded.id),
+            currentPrice: Number(decoded.currentPrice) || 0,
+            stock: decoded.stock !== undefined ? Number(decoded.stock) : 0,
+            status: String(decoded.status || 'ATIVO'),
+          });
         }
       }
-    } finally {
-      clearTimeout(timer);
+    }
+
+    const docs = Array.isArray((fsJson as any)?.documents) ? (fsJson as any).documents : [];
+    for (const doc of docs) {
+      const decoded = decodeFirestoreValue({ mapValue: { fields: doc?.fields || {} } });
+      if (decoded && decoded.name) {
+        const docId = decoded.id || String(doc.name || '').split('/').pop() || '';
+        if (docId) {
+          byId.set(docId, {
+            ...decoded,
+            id: docId,
+            currentPrice: Number(decoded.currentPrice) || 0,
+            stock: decoded.stock !== undefined ? Number(decoded.stock) : 0,
+            status: String(decoded.status || 'ATIVO'),
+          });
+        }
+      }
     }
   } catch {
     // Graceful fallback to embedded seed catalog
   }
 
-  return Array.from(byId.values());
+  const result = Array.from(byId.values());
+  cachedLiveProducts = result;
+  cachedLiveProductsAt = Date.now();
+  return result;
 }
 
 function getProductCanonicalSlug(product: Pick<SeoProduct, 'id' | 'slug'>): string {
@@ -523,7 +594,11 @@ function injectSeoIntoHtml(baseHtml: string, seo: SeoRoutePayload): string {
     /<!-- SEO:START -->[\s\S]*?<!-- SEO:END -->/i,
     `<!-- SEO:START -->\n    ${seoHeadBlock}\n    <!-- SEO:END -->`
   );
-  html = html.replace(/<div id="root">[\s\S]*?<\/div>(\s*<script|\s*<\/body>)/i, `<div id="root">${seo.ssrHtml}</div>$1`);
+  html = html.replace(/<noscript id="seo-noscript">[\s\S]*?<\/noscript>/i, '');
+  html = html.replace(
+    /<div id="root">[\s\S]*?<\/div>(\s*<script|\s*<\/body>)/i,
+    `<div id="root"></div>\n    <noscript id="seo-noscript">${seo.ssrHtml}</noscript>$1`
+  );
   return html;
 }
 
@@ -551,7 +626,7 @@ export default async function handler(req: any, res: any) {
     'Cache-Control',
     seo.robots.includes('noindex')
       ? 'no-cache, no-store, must-revalidate'
-      : 'public, max-age=0, s-maxage=60, stale-while-revalidate=300'
+      : 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600'
   );
   if (seo.robots.includes('noindex')) {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');

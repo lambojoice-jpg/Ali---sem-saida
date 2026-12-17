@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { Campaign, CampaignSeason } from '../../types';
-import { getEmbedVideoUrl } from '../../lib/productsStore';
+import { resolveVideoMedia } from '../../lib/productsStore';
 import { optimizeThumbnailImage } from '../../lib/imageUtils';
 
 interface CampaignFormModalProps {
@@ -155,8 +155,8 @@ export const CampaignFormModal: React.FC<CampaignFormModalProps> = ({
     onClose();
   };
 
-  const embedPreview =
-    mediaType === 'video' && mediaUrl.trim() ? getEmbedVideoUrl(mediaUrl) : null;
+  const campaignVideoPreview =
+    mediaType === 'video' && mediaUrl.trim() ? resolveVideoMedia(mediaUrl) : null;
 
   return (
     <div
@@ -362,26 +362,30 @@ export const CampaignFormModal: React.FC<CampaignFormModalProps> = ({
                     type="url"
                     value={mediaUrl}
                     onChange={(e) => setMediaUrl(e.target.value)}
-                    placeholder="Cole o link do YouTube, Shorts, Vimeo ou MP4"
+                    placeholder="Cole o link do YouTube, TikTok, Instagram, Facebook, Vimeo ou MP4"
                     className="flex-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono focus:bg-white focus:ring-2 focus:ring-[#70375E] focus:outline-none"
                   />
                 </div>
-                {mediaUrl.trim() && (
+                {mediaUrl.trim() && campaignVideoPreview && (
                   <div className="aspect-video bg-black rounded-2xl overflow-hidden border border-gray-200">
-                    {embedPreview &&
-                    (embedPreview.includes('youtube.com/embed') ||
-                      embedPreview.includes('player.vimeo.com')) ? (
+                    {campaignVideoPreview.mode === 'iframe' ? (
                       <iframe
-                        src={embedPreview}
+                        src={campaignVideoPreview.src}
                         title="Pré-visualização do vídeo da campanha"
                         className="w-full h-full border-0"
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                         allowFullScreen
                       />
+                    ) : campaignVideoPreview.mode === 'video' ? (
+                      <video
+                        src={campaignVideoPreview.src}
+                        controls
+                        className="w-full h-full object-contain"
+                      />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-white text-xs gap-2">
                         <Play className="w-4 h-4" />
-                        <span>Link de vídeo pronto para exibição</span>
+                        <span>{campaignVideoPreview.platformLabel} — pronto para exibição</span>
                       </div>
                     )}
                   </div>

@@ -29,7 +29,8 @@ import { Product } from '../types';
 import { formatKwanza, STORE_CONFIG } from '../config/storeConfig';
 import { CATEGORY_GUIDANCE } from '../data/productGuidance';
 import { ProductAIAssistant } from './ProductAIAssistant';
-import { getEmbedVideoUrl } from '../lib/productsStore';
+import { resolveVideoMedia } from '../lib/productsStore';
+import { openWhatsAppChat } from '../utils/whatsapp';
 
 type ModalTab = 'detalhes' | 'modo-uso' | 'problemas' | 'ia-assistente' | 'video';
 
@@ -110,10 +111,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   };
 
   const handleAskOnWhatsApp = () => {
-    const text = encodeURIComponent(
+    openWhatsAppChat(
       `Olá, Sem Saída! Gostaria de tirar uma dúvida sobre o produto:\n\n*${product.name}*\nCódigo/SKU: ${product.sku}\nPreço: ${formatKwanza(product.currentPrice)}\n\nPoderiam me confirmar a disponibilidade na loja de Luanda?`
     );
-    window.open(`https://wa.me/${STORE_CONFIG.phonePrimary.replace(/[^0-9]/g, '')}?text=${text}`, '_blank');
   };
 
   return (
@@ -665,38 +665,64 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           )}
 
           {/* TAB 5: VÍDEO DEMONSTRATIVO */}
-          {activeModalTab === 'video' && product.videoUrl && (
-            <div className="space-y-3 animate-in fade-in duration-150">
-              <div className="flex items-center gap-2 text-xs font-bold text-gray-700">
-                <Video className="w-4 h-4 text-emerald-600" />
-                <span>Vídeo &amp; Demonstração Prática do Artigo</span>
-              </div>
+          {activeModalTab === 'video' && product.videoUrl && (() => {
+            const productMedia = resolveVideoMedia(product.videoUrl);
+            return (
+              <div className="space-y-3 animate-in fade-in duration-150">
+                <div className="flex items-center justify-between gap-2 text-xs font-bold text-gray-700">
+                  <div className="flex items-center gap-2">
+                    <Video className="w-4 h-4 text-emerald-600" />
+                    <span>Vídeo &amp; Demonstração Prática ({productMedia.platformLabel})</span>
+                  </div>
+                  {productMedia.originalUrl && !productMedia.originalUrl.startsWith('data:video/') && (
+                    <a
+                      href={productMedia.originalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] font-bold text-[#70375E] hover:underline"
+                    >
+                      {productMedia.actionLabel}
+                    </a>
+                  )}
+                </div>
 
-              <div className="aspect-video w-full rounded-2xl overflow-hidden bg-black border border-gray-200 shadow-inner">
-                {getEmbedVideoUrl(product.videoUrl) &&
-                (getEmbedVideoUrl(product.videoUrl)!.includes('youtube.com/embed') ||
-                  getEmbedVideoUrl(product.videoUrl)!.includes('player.vimeo.com')) ? (
-                  <iframe
-                    src={getEmbedVideoUrl(product.videoUrl)!}
-                    title={product.name}
-                    className="w-full h-full border-0"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                  />
-                ) : (
-                  <video
-                    src={product.videoUrl}
-                    controls
-                    className="w-full h-full object-contain"
-                  />
-                )}
-              </div>
+                <div className="aspect-video w-full rounded-2xl overflow-hidden bg-black border border-gray-200 shadow-inner">
+                  {productMedia.mode === 'iframe' ? (
+                    <iframe
+                      src={productMedia.src}
+                      title={product.name}
+                      className="w-full h-full border-0"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    />
+                  ) : productMedia.mode === 'video' ? (
+                    <video
+                      src={productMedia.src}
+                      controls
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center text-white gap-3 bg-neutral-900">
+                      <span className="text-xs font-bold">{productMedia.platformLabel}</span>
+                      <a
+                        href={productMedia.originalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-4 py-2 rounded-xl bg-[#70375E] hover:bg-[#582749] text-white font-bold text-xs inline-flex items-center gap-2 transition"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        <span>{productMedia.actionLabel}</span>
+                      </a>
+                    </div>
+                  )}
+                </div>
 
-              <p className="text-xs text-gray-500">
-                Demonstração de funcionamento e dicas de utilização deste artigo na Sem Saída.
-              </p>
-            </div>
-          )}
+                <p className="text-xs text-gray-500">
+                  Demonstração de funcionamento e dicas de utilização deste artigo na Sem Saída.
+                </p>
+              </div>
+            );
+          })()}
 
           {/* WhatsApp Direct Product Inquiry (Always handy) */}
           <button

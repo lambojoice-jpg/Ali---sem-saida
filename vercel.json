@@ -71,7 +71,7 @@
       "destination": "/api/seo-page?route=/pesquisa"
     },
     {
-      "source": "/((?!api/|assets/|uploads/|robots\\.txt|sitemap\\.xml|sw\\.js|workbox-.*\\.js|manifest\\.webmanifest|icon-.*\\.png|logo\\..*|icon\\.svg|favicon\\.ico).*)",
+      "source": "/((?!api/|assets/|uploads/|robots\\.txt|sitemap\\.xml|sw\\.js|workbox-.*\\.js|manifest\\.webmanifest|icon-.*\\.png|logo\\..*|icon\\.svg|favicon\\.ico).+)",
       "destination": "/api/seo-page?route=/$1"
     }
   ],

@@ -1,9 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { Headphones } from 'lucide-react';
 import { WhatsAppIcon } from './components/SocialIcons';
 import { Product, ProductCategory, AdBanner, PromoVideo, Order } from './types';
 import { CATEGORIES } from './data/catalog';
-import { STORE_CONFIG } from './config/storeConfig';
 import { useCart } from './hooks/useCart';
 import { useFavorites } from './hooks/useFavorites';
 import { useAdminAuth } from './hooks/useAdminAuth';
@@ -13,25 +12,57 @@ import { Header } from './components/Header';
 import { CampaignBanner } from './components/CampaignBanner';
 import { BottomNav, NavTab } from './components/BottomNav';
 import { OfflineBadge } from './components/OfflineBadge';
-import { ProductDetailModal } from './components/ProductDetailModal';
-import { GeneralAIAssistantModal } from './components/GeneralAIAssistantModal';
-import { CheckoutModal } from './views/CheckoutModal';
 import { HomeView } from './views/HomeView';
-import { CategoriesView } from './views/CategoriesView';
-import { SearchView } from './views/SearchView';
-import { CartView } from './views/CartView';
-import { MoreView } from './views/MoreView';
-import { AdminDashboardView } from './views/AdminDashboardView';
-import { AdminBar } from './components/admin/AdminBar';
-import { AdminLoginModal } from './components/admin/AdminLoginModal';
-import { ProductFormModal } from './components/admin/ProductFormModal';
-import { BannerFormModal } from './components/admin/BannerFormModal';
-import { VideoFormModal } from './components/admin/VideoFormModal';
-import { OrderTrackingModal } from './components/OrderTrackingModal';
-import { APKInstallModal } from './components/APKInstallModal';
 import { getLocalOrders } from './lib/supabase';
 import { FlyingCartProvider } from './lib/FlyingCartContext';
 import { LuxuryMotionExperience } from './components/luxury/LuxuryMotionExperience';
+import { openWhatsAppChat } from './utils/whatsapp';
+
+const ProductDetailModal = lazy(() =>
+  import('./components/ProductDetailModal').then((m) => ({ default: m.ProductDetailModal }))
+);
+const GeneralAIAssistantModal = lazy(() =>
+  import('./components/GeneralAIAssistantModal').then((m) => ({ default: m.GeneralAIAssistantModal }))
+);
+const CheckoutModal = lazy(() =>
+  import('./views/CheckoutModal').then((m) => ({ default: m.CheckoutModal }))
+);
+const CategoriesView = lazy(() =>
+  import('./views/CategoriesView').then((m) => ({ default: m.CategoriesView }))
+);
+const SearchView = lazy(() =>
+  import('./views/SearchView').then((m) => ({ default: m.SearchView }))
+);
+const CartView = lazy(() =>
+  import('./views/CartView').then((m) => ({ default: m.CartView }))
+);
+const MoreView = lazy(() =>
+  import('./views/MoreView').then((m) => ({ default: m.MoreView }))
+);
+const AdminDashboardView = lazy(() =>
+  import('./views/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
+);
+const AdminBar = lazy(() =>
+  import('./components/admin/AdminBar').then((m) => ({ default: m.AdminBar }))
+);
+const AdminLoginModal = lazy(() =>
+  import('./components/admin/AdminLoginModal').then((m) => ({ default: m.AdminLoginModal }))
+);
+const ProductFormModal = lazy(() =>
+  import('./components/admin/ProductFormModal').then((m) => ({ default: m.ProductFormModal }))
+);
+const BannerFormModal = lazy(() =>
+  import('./components/admin/BannerFormModal').then((m) => ({ default: m.BannerFormModal }))
+);
+const VideoFormModal = lazy(() =>
+  import('./components/admin/VideoFormModal').then((m) => ({ default: m.VideoFormModal }))
+);
+const OrderTrackingModal = lazy(() =>
+  import('./components/OrderTrackingModal').then((m) => ({ default: m.OrderTrackingModal }))
+);
+const APKInstallModal = lazy(() =>
+  import('./components/APKInstallModal').then((m) => ({ default: m.APKInstallModal }))
+);
 
 function parseInitialRoute(): {
   tab: NavTab;
@@ -280,12 +311,8 @@ export default function App() {
   };
 
   const handleOpenWhatsAppGeneral = () => {
-    const text = encodeURIComponent(
+    openWhatsAppChat(
       'Olá, Sem Saída! Gostaria de obter informações sobre os produtos e entregas em Luanda.'
-    );
-    window.open(
-      `https://wa.me/${STORE_CONFIG.phonePrimary.replace(/[^0-9]/g, '')}?text=${text}`,
-      '_blank'
     );
   };
 
@@ -314,32 +341,34 @@ export default function App() {
 
       {/* Admin Top Utility Bar (Visible only when logged in as admin) */}
       {adminAuth.isAdmin && (
-        <AdminBar
-          onOpenDashboard={() => {
-            setIsAdminDashboardOpen(true);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onOpenNewProduct={() => {
-            setEditingProduct(null);
-            setIsProductFormOpen(true);
-          }}
-          onOpenNewBanner={() => {
-            setEditingBanner(null);
-            setIsBannerFormOpen(true);
-          }}
-          onOpenNewVideo={() => {
-            setEditingVideo(null);
-            setIsVideoFormOpen(true);
-          }}
-          onOpenDeliveryZones={() => {
-            setIsAdminDashboardOpen(true);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onLogout={() => {
-            adminAuth.logout();
-            setIsAdminDashboardOpen(false);
-          }}
-        />
+        <Suspense fallback={null}>
+          <AdminBar
+            onOpenDashboard={() => {
+              setIsAdminDashboardOpen(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenNewProduct={() => {
+              setEditingProduct(null);
+              setIsProductFormOpen(true);
+            }}
+            onOpenNewBanner={() => {
+              setEditingBanner(null);
+              setIsBannerFormOpen(true);
+            }}
+            onOpenNewVideo={() => {
+              setEditingVideo(null);
+              setIsVideoFormOpen(true);
+            }}
+            onOpenDeliveryZones={() => {
+              setIsAdminDashboardOpen(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onLogout={() => {
+              adminAuth.logout();
+              setIsAdminDashboardOpen(false);
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Main Header */}
@@ -370,49 +399,51 @@ export default function App() {
       {/* Main Content Area: Either Admin Dashboard or Store Tabs */}
       <main className="flex-1">
         {isAdminDashboardOpen && adminAuth.isAdmin ? (
-          <AdminDashboardView
-            products={catalog.products}
-            banners={catalog.banners}
-            videos={catalog.videos}
-            campaigns={catalog.campaigns}
-            deliveryZones={catalog.deliveryZones}
-            customLogo={catalog.customLogo}
-            adminUser={adminAuth.adminUser}
-            isMasterAdmin={adminAuth.isMasterAdmin}
-            onAddProduct={catalog.addProduct}
-            onUpdateProduct={catalog.updateProduct}
-            onDeleteProduct={catalog.deleteProduct}
-            onUpdatePrice={catalog.updatePrice}
-            onResetCatalog={catalog.resetToFactory}
-            onAddBanner={catalog.addBanner}
-            onUpdateBanner={catalog.updateBanner}
-            onDeleteBanner={catalog.deleteBanner}
-            onAddVideo={catalog.addVideo}
-            onUpdateVideo={catalog.updateVideo}
-            onDeleteVideo={catalog.deleteVideo}
-            onAddCampaign={catalog.addCampaign}
-            onUpdateCampaign={catalog.updateCampaign}
-            onDeleteCampaign={catalog.deleteCampaign}
-            onAddDeliveryZone={catalog.addDeliveryZone}
-            onUpdateDeliveryZone={catalog.updateDeliveryZone}
-            onUpdateDeliveryZoneFee={catalog.updateDeliveryZoneFee}
-            onDeleteDeliveryZone={catalog.deleteDeliveryZone}
-            onToggleDeliveryZoneStatus={catalog.toggleDeliveryZoneStatus}
-            onResetDeliveryZones={catalog.resetDeliveryZones}
-            onUpdateLogo={catalog.updateLogo}
-            onResetLogo={catalog.resetLogo}
-            onBackToStore={() => {
-              setIsAdminDashboardOpen(false);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onLogout={() => {
-              adminAuth.logout();
-              setIsAdminDashboardOpen(false);
-            }}
-            onSelectProductPreview={(p) => {
-              setSelectedProduct(p);
-            }}
-          />
+          <Suspense fallback={null}>
+            <AdminDashboardView
+              products={catalog.products}
+              banners={catalog.banners}
+              videos={catalog.videos}
+              campaigns={catalog.campaigns}
+              deliveryZones={catalog.deliveryZones}
+              customLogo={catalog.customLogo}
+              adminUser={adminAuth.adminUser}
+              isMasterAdmin={adminAuth.isMasterAdmin}
+              onAddProduct={catalog.addProduct}
+              onUpdateProduct={catalog.updateProduct}
+              onDeleteProduct={catalog.deleteProduct}
+              onUpdatePrice={catalog.updatePrice}
+              onResetCatalog={catalog.resetToFactory}
+              onAddBanner={catalog.addBanner}
+              onUpdateBanner={catalog.updateBanner}
+              onDeleteBanner={catalog.deleteBanner}
+              onAddVideo={catalog.addVideo}
+              onUpdateVideo={catalog.updateVideo}
+              onDeleteVideo={catalog.deleteVideo}
+              onAddCampaign={catalog.addCampaign}
+              onUpdateCampaign={catalog.updateCampaign}
+              onDeleteCampaign={catalog.deleteCampaign}
+              onAddDeliveryZone={catalog.addDeliveryZone}
+              onUpdateDeliveryZone={catalog.updateDeliveryZone}
+              onUpdateDeliveryZoneFee={catalog.updateDeliveryZoneFee}
+              onDeleteDeliveryZone={catalog.deleteDeliveryZone}
+              onToggleDeliveryZoneStatus={catalog.toggleDeliveryZoneStatus}
+              onResetDeliveryZones={catalog.resetDeliveryZones}
+              onUpdateLogo={catalog.updateLogo}
+              onResetLogo={catalog.resetLogo}
+              onBackToStore={() => {
+                setIsAdminDashboardOpen(false);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onLogout={() => {
+                adminAuth.logout();
+                setIsAdminDashboardOpen(false);
+              }}
+              onSelectProductPreview={(p) => {
+                setSelectedProduct(p);
+              }}
+            />
+          </Suspense>
         ) : (
           <>
             {activeTab === 'home' && (
@@ -434,58 +465,66 @@ export default function App() {
             )}
 
             {activeTab === 'categories' && (
-              <CategoriesView
-                products={catalog.products}
-                selectedCategory={selectedCategory}
-                onSelectCategory={setSelectedCategory}
-                onSelectProduct={(p) => setSelectedProduct(p)}
-                onAddToCart={(p) => cart.addToCart(p, 1)}
-                isFavorite={favorites.isFavorite}
-                onToggleFavorite={favorites.toggleFavorite}
-                cartProductIds={cartProductIds}
-              />
+              <Suspense fallback={null}>
+                <CategoriesView
+                  products={catalog.products}
+                  selectedCategory={selectedCategory}
+                  onSelectCategory={setSelectedCategory}
+                  onSelectProduct={(p) => setSelectedProduct(p)}
+                  onAddToCart={(p) => cart.addToCart(p, 1)}
+                  isFavorite={favorites.isFavorite}
+                  onToggleFavorite={favorites.toggleFavorite}
+                  cartProductIds={cartProductIds}
+                />
+              </Suspense>
             )}
 
             {activeTab === 'search' && (
-              <SearchView
-                products={catalog.products}
-                onSelectProduct={(p) => setSelectedProduct(p)}
-                onAddToCart={(p) => cart.addToCart(p, 1)}
-                isFavorite={favorites.isFavorite}
-                onToggleFavorite={favorites.toggleFavorite}
-                cartProductIds={cartProductIds}
-              />
+              <Suspense fallback={null}>
+                <SearchView
+                  products={catalog.products}
+                  onSelectProduct={(p) => setSelectedProduct(p)}
+                  onAddToCart={(p) => cart.addToCart(p, 1)}
+                  isFavorite={favorites.isFavorite}
+                  onToggleFavorite={favorites.toggleFavorite}
+                  cartProductIds={cartProductIds}
+                />
+              </Suspense>
             )}
 
             {activeTab === 'cart' && (
-              <CartView
-                items={cart.items}
-                onUpdateQuantity={cart.updateQuantity}
-                onRemoveItem={cart.removeFromCart}
-                onClearCart={cart.clearCart}
-                selectedZone={cart.selectedZone}
-                onSelectZone={cart.setSelectedZone}
-                subtotal={cart.subtotal}
-                deliveryFee={cart.deliveryFee}
-                total={cart.total}
-                onProceedToCheckout={() => setIsCheckoutOpen(true)}
-                onContinueShopping={() => setActiveTab('home')}
-              />
+              <Suspense fallback={null}>
+                <CartView
+                  items={cart.items}
+                  onUpdateQuantity={cart.updateQuantity}
+                  onRemoveItem={cart.removeFromCart}
+                  onClearCart={cart.clearCart}
+                  selectedZone={cart.selectedZone}
+                  onSelectZone={cart.setSelectedZone}
+                  subtotal={cart.subtotal}
+                  deliveryFee={cart.deliveryFee}
+                  total={cart.total}
+                  onProceedToCheckout={() => setIsCheckoutOpen(true)}
+                  onContinueShopping={() => setActiveTab('home')}
+                />
+              </Suspense>
             )}
 
             {activeTab === 'more' && (
-              <MoreView
-                onSelectProduct={(p) => setSelectedProduct(p)}
-                onAddToCart={(p) => cart.addToCart(p, 1)}
-                favoriteProducts={favorites.favoriteProducts}
-                isFavorite={favorites.isFavorite}
-                onToggleFavorite={favorites.toggleFavorite}
-                cartProductIds={cartProductIds}
-                isAdmin={adminAuth.isAdmin}
-                onOpenAdmin={handleAdminTrigger}
-                onOpenAdminLogin={() => setIsAdminLoginOpen(true)}
-                onOpenAPKModal={() => setIsAPKModalOpen(true)}
-              />
+              <Suspense fallback={null}>
+                <MoreView
+                  onSelectProduct={(p) => setSelectedProduct(p)}
+                  onAddToCart={(p) => cart.addToCart(p, 1)}
+                  favoriteProducts={favorites.favoriteProducts}
+                  isFavorite={favorites.isFavorite}
+                  onToggleFavorite={favorites.toggleFavorite}
+                  cartProductIds={cartProductIds}
+                  isAdmin={adminAuth.isAdmin}
+                  onOpenAdmin={handleAdminTrigger}
+                  onOpenAdminLogin={() => setIsAdminLoginOpen(true)}
+                  onOpenAPKModal={() => setIsAPKModalOpen(true)}
+                />
+              </Suspense>
             )}
           </>
         )}
@@ -542,137 +581,149 @@ export default function App() {
         cartItemCount={cart.totalItems}
       />
 
-      {/* Product Detail Modal */}
-      <ProductDetailModal
-        product={selectedProduct}
-        onClose={() => setSelectedProduct(null)}
-        onAddToCart={(p, qty) => cart.addToCart(p, qty)}
-        onBuyNow={handleBuyNow}
-        isFavorite={selectedProduct ? favorites.isFavorite(selectedProduct.id) : false}
-        onToggleFavorite={favorites.toggleFavorite}
-        isAdmin={adminAuth.isAdmin}
-        onEditProduct={(p) => {
-          setSelectedProduct(null);
-          setEditingProduct(p);
-          setIsProductFormOpen(true);
-        }}
-      />
+      <Suspense fallback={null}>
+        {/* Product Detail Modal */}
+        {selectedProduct && (
+          <ProductDetailModal
+            product={selectedProduct}
+            onClose={() => setSelectedProduct(null)}
+            onAddToCart={(p, qty) => cart.addToCart(p, qty)}
+            onBuyNow={handleBuyNow}
+            isFavorite={selectedProduct ? favorites.isFavorite(selectedProduct.id) : false}
+            onToggleFavorite={favorites.toggleFavorite}
+            isAdmin={adminAuth.isAdmin}
+            onEditProduct={(p) => {
+              setSelectedProduct(null);
+              setEditingProduct(p);
+              setIsProductFormOpen(true);
+            }}
+          />
+        )}
 
-      {/* Global AI Assistant Modal */}
-      <GeneralAIAssistantModal
-        isOpen={isAIAssistantOpen}
-        onClose={() => setIsAIAssistantOpen(false)}
-        products={catalog.products}
-        onSelectProduct={(p) => {
-          setSelectedProduct(p);
-          setIsAIAssistantOpen(false);
-        }}
-      />
+        {/* Global AI Assistant Modal */}
+        {isAIAssistantOpen && (
+          <GeneralAIAssistantModal
+            isOpen={isAIAssistantOpen}
+            onClose={() => setIsAIAssistantOpen(false)}
+            products={catalog.products}
+            onSelectProduct={(p) => {
+              setSelectedProduct(p);
+              setIsAIAssistantOpen(false);
+            }}
+          />
+        )}
 
-      {/* Checkout and WhatsApp Modal */}
-      <CheckoutModal
-        isOpen={isCheckoutOpen}
-        onClose={() => setIsCheckoutOpen(false)}
-        cartItems={cart.items}
-        selectedZone={cart.selectedZone}
-        onZoneChange={cart.setSelectedZone}
-        subtotal={cart.subtotal}
-        deliveryFee={cart.deliveryFee}
-        total={cart.total}
-        onOrderCompleted={() => {
-          cart.clearCart();
-        }}
-      />
+        {/* Checkout and WhatsApp Modal */}
+        {isCheckoutOpen && (
+          <CheckoutModal
+            isOpen={isCheckoutOpen}
+            onClose={() => setIsCheckoutOpen(false)}
+            cartItems={cart.items}
+            selectedZone={cart.selectedZone}
+            onZoneChange={cart.setSelectedZone}
+            subtotal={cart.subtotal}
+            deliveryFee={cart.deliveryFee}
+            total={cart.total}
+            onOrderCompleted={() => {
+              cart.clearCart();
+            }}
+          />
+        )}
 
-      {/* MODAL: Admin Login Modal (3 Layers + Optional Layer 4 Google Authenticator) */}
-      {isAdminLoginOpen && (
-        <AdminLoginModal
-          isOpen={isAdminLoginOpen}
-          onClose={() => setIsAdminLoginOpen(false)}
-          loginThreeLayersFn={adminAuth.loginThreeLayers}
-          enterAsJuniorFn={adminAuth.enterAsJunior}
-          verifyTotpLayerFn={adminAuth.verifyTotpLayer}
-          startInitialMasterTotpFn={adminAuth.startInitialMasterTotpSetup}
-          confirmInitialMasterTotpFn={adminAuth.confirmInitialMasterTotp}
-          onSuccessLogin={() => {
-            setIsAdminLoginOpen(false);
-            setIsAdminDashboardOpen(true);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        />
-      )}
+        {/* MODAL: Admin Login Modal (3 Layers + Optional Layer 4 Google Authenticator) */}
+        {isAdminLoginOpen && (
+          <AdminLoginModal
+            isOpen={isAdminLoginOpen}
+            onClose={() => setIsAdminLoginOpen(false)}
+            loginThreeLayersFn={adminAuth.loginThreeLayers}
+            enterAsJuniorFn={adminAuth.enterAsJunior}
+            verifyTotpLayerFn={adminAuth.verifyTotpLayer}
+            startInitialMasterTotpFn={adminAuth.startInitialMasterTotpSetup}
+            confirmInitialMasterTotpFn={adminAuth.confirmInitialMasterTotp}
+            onSuccessLogin={() => {
+              setIsAdminLoginOpen(false);
+              setIsAdminDashboardOpen(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
 
-      {/* MODAL: Product Form (Add / Edit) */}
-      {isProductFormOpen && (
-        <ProductFormModal
-          isOpen={isProductFormOpen}
-          onClose={() => {
-            setIsProductFormOpen(false);
-            setEditingProduct(null);
-          }}
-          productToEdit={editingProduct}
-          onSave={(savedProduct) => {
-            if (editingProduct) {
-              catalog.updateProduct(savedProduct);
-            } else {
-              catalog.addProduct(savedProduct);
-            }
-          }}
-        />
-      )}
+        {/* MODAL: Product Form (Add / Edit) */}
+        {isProductFormOpen && (
+          <ProductFormModal
+            isOpen={isProductFormOpen}
+            onClose={() => {
+              setIsProductFormOpen(false);
+              setEditingProduct(null);
+            }}
+            productToEdit={editingProduct}
+            onSave={(savedProduct) => {
+              if (editingProduct) {
+                catalog.updateProduct(savedProduct);
+              } else {
+                catalog.addProduct(savedProduct);
+              }
+            }}
+          />
+        )}
 
-      {/* MODAL: Banner Form (Add / Edit) */}
-      {isBannerFormOpen && (
-        <BannerFormModal
-          isOpen={isBannerFormOpen}
-          onClose={() => {
-            setIsBannerFormOpen(false);
-            setEditingBanner(null);
-          }}
-          bannerToEdit={editingBanner}
-          onSave={(savedBanner) => {
-            if (editingBanner) {
-              catalog.updateBanner(savedBanner);
-            } else {
-              catalog.addBanner(savedBanner);
-            }
-          }}
-        />
-      )}
+        {/* MODAL: Banner Form (Add / Edit) */}
+        {isBannerFormOpen && (
+          <BannerFormModal
+            isOpen={isBannerFormOpen}
+            onClose={() => {
+              setIsBannerFormOpen(false);
+              setEditingBanner(null);
+            }}
+            bannerToEdit={editingBanner}
+            onSave={(savedBanner) => {
+              if (editingBanner) {
+                catalog.updateBanner(savedBanner);
+              } else {
+                catalog.addBanner(savedBanner);
+              }
+            }}
+          />
+        )}
 
-      {/* MODAL: Video Form (Add / Edit) */}
-      {isVideoFormOpen && (
-        <VideoFormModal
-          isOpen={isVideoFormOpen}
-          onClose={() => {
-            setIsVideoFormOpen(false);
-            setEditingVideo(null);
-          }}
-          videoToEdit={editingVideo}
-          onSave={(savedVideo) => {
-            if (editingVideo) {
-              catalog.updateVideo(savedVideo);
-            } else {
-              catalog.addVideo(savedVideo);
-            }
-          }}
-        />
-      )}
+        {/* MODAL: Video Form (Add / Edit) */}
+        {isVideoFormOpen && (
+          <VideoFormModal
+            key={editingVideo?.id || 'new-video'}
+            isOpen={isVideoFormOpen}
+            onClose={() => {
+              setIsVideoFormOpen(false);
+              setEditingVideo(null);
+            }}
+            videoToEdit={editingVideo}
+            products={catalog.products}
+            onSave={(savedVideo) => {
+              if (editingVideo) {
+                catalog.updateVideo(savedVideo);
+              } else {
+                catalog.addVideo(savedVideo);
+              }
+            }}
+          />
+        )}
 
-      {/* MODAL: Rastreio de Pedido em Tempo Real (Link Direto) */}
-      {directTrackOrder && (
-        <OrderTrackingModal
-          order={directTrackOrder}
-          isOpen={Boolean(directTrackOrder)}
-          onClose={() => setDirectTrackOrder(null)}
-        />
-      )}
+        {/* MODAL: Rastreio de Pedido em Tempo Real (Link Direto) */}
+        {directTrackOrder && (
+          <OrderTrackingModal
+            order={directTrackOrder}
+            isOpen={Boolean(directTrackOrder)}
+            onClose={() => setDirectTrackOrder(null)}
+          />
+        )}
 
-      {/* MODAL: Instalação PWA & Gerador de APK Android */}
-      <APKInstallModal
-        isOpen={isAPKModalOpen}
-        onClose={() => setIsAPKModalOpen(false)}
-      />
+        {/* MODAL: Instalação PWA & Gerador de APK Android */}
+        {isAPKModalOpen && (
+          <APKInstallModal
+            isOpen={isAPKModalOpen}
+            onClose={() => setIsAPKModalOpen(false)}
+          />
+        )}
+      </Suspense>
         </div>
       </LuxuryMotionExperience>
     </FlyingCartProvider>

@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   X,
   Video,
@@ -9,11 +9,11 @@ import {
   Image as ImageIcon,
   AlertCircle,
   FileVideo,
-  Sparkles,
+  ExternalLink,
 } from 'lucide-react';
 import { PromoVideo, ProductCategory, Product } from '../../types';
 import { CATEGORIES } from '../../data/catalog';
-import { getEmbedVideoUrl, getYouTubeThumbnail } from '../../lib/productsStore';
+import { resolveVideoMedia, getYouTubeThumbnail } from '../../lib/productsStore';
 import { processVideoFile, optimizeThumbnailImage } from '../../lib/imageUtils';
 
 interface VideoFormModalProps {
@@ -33,9 +33,11 @@ export const VideoFormModal: React.FC<VideoFormModalProps> = ({
 }) => {
   const isEditing = Boolean(videoToEdit);
 
-  // Modo de inserção do vídeo: 'upload' (ficheiro direto) ou 'url' (YouTube / link)
+  const DEFAULT_THUMB =
+    'https://images.unsplash.com/photo-1555421689-491a97ff2040?w=800&q=80';
+
   const [videoSourceMode, setVideoSourceMode] = useState<'upload' | 'url'>(
-    videoToEdit?.videoUrl.startsWith('data:video') ? 'upload' : 'url'
+    videoToEdit?.videoUrl?.startsWith('data:video') ? 'upload' : 'url'
   );
 
   const [title, setTitle] = useState(videoToEdit?.title || '');
@@ -43,8 +45,7 @@ export const VideoFormModal: React.FC<VideoFormModalProps> = ({
   const [badge, setBadge] = useState(videoToEdit?.badge || '');
   const [videoUrl, setVideoUrl] = useState(videoToEdit?.videoUrl || '');
   const [thumbnailUrl, setThumbnailUrl] = useState(
-    videoToEdit?.thumbnailUrl ||
-      'https://images.unsplash.com/photo-1555421689-491a97ff2040?w=800&q=80'
+    videoToEdit?.thumbnailUrl || DEFAULT_THUMB
   );
   const [category, setCategory] = useState<ProductCategory | ''>(videoToEdit?.category || '');
   const [productId, setProductId] = useState<string>(videoToEdit?.productId || '');
@@ -56,8 +57,8 @@ export const VideoFormModal: React.FC<VideoFormModalProps> = ({
     name: string;
     sizeMb: number;
   } | null>(
-    videoToEdit?.videoUrl.startsWith('data:video')
-      ? { name: 'Vídeo Carregado', sizeMb: 2.5 }
+    videoToEdit?.videoUrl?.startsWith('data:video')
+      ? { name: 'Vídeo Carregado', sizeMb: 1.2 }
       : null
   );
   const [isProcessingThumbnail, setIsProcessingThumbnail] = useState(false);
@@ -66,15 +67,28 @@ export const VideoFormModal: React.FC<VideoFormModalProps> = ({
   const videoFileInputRef = useRef<HTMLInputElement>(null);
   const thumbnailFileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    setVideoSourceMode(videoToEdit?.videoUrl?.startsWith('data:video') ? 'upload' : 'url');
+    setTitle(videoToEdit?.title || '');
+    setDescription(videoToEdit?.description || '');
+    setBadge(videoToEdit?.badge || '');
+    setVideoUrl(videoToEdit?.videoUrl || '');
+    setThumbnailUrl(videoToEdit?.thumbnailUrl || DEFAULT_THUMB);
+    setCategory(videoToEdit?.category || '');
+    setProductId(videoToEdit?.productId || '');
+    setIsActive(videoToEdit?.isActive ?? true);
+    setVideoFileInfo(
+      videoToEdit?.videoUrl?.startsWith('data:video')
+        ? { name: 'Vídeo Carregado', sizeMb: 1.2 }
+        : null
+    );
+    setUploadError(null);
+  }, [isOpen, videoToEdit]);
+
   if (!isOpen) return null;
 
-  const embedUrl = getEmbedVideoUrl(videoUrl);
-  const isDirectVideo =
-    videoUrl.startsWith('data:video/') ||
-    videoUrl.startsWith('blob:') ||
-    videoUrl.endsWith('.mp4') ||
-    videoUrl.endsWith('.webm') ||
-    videoUrl.endsWith('.mov');
+  const mediaInfo = resolveVideoMedia(videoUrl);
 
   // Manipulador de upload de vídeo direto
   const handleVideoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -85,7 +99,7 @@ export const VideoFormModal: React.FC<VideoFormModalProps> = ({
     setIsProcessingVideo(true);
 
     try {
-      const result = await processVideoFile(file, 25);
+      const result = await processVideoFile(file, 1.8);
       setVideoUrl(result.dataUrl);
       setVideoFileInfo({
         name: result.fileName,
@@ -235,7 +249,7 @@ export const VideoFormModal: React.FC<VideoFormModalProps> = ({
                 }`}
               >
                 <LinkIcon className="w-3.5 h-3.5" />
-                <span>Link (YouTube / Web)</span>
+                <span>Link (Redes Sociais / YouTube)</span>
               </button>
             </div>
 
@@ -261,10 +275,10 @@ export const VideoFormModal: React.FC<VideoFormModalProps> = ({
                     <span className="font-bold text-gray-900 block text-xs sm:text-sm">
                       {isProcessingVideo
                         ? 'A processar vídeo do dispositivo...'
-                        : 'Clique para selecionar o vídeo do telemóvel ou computador'}
+                        : 'Clique para selecionar vídeo curto do dispositivo (até 1.8MB)'}
                     </span>
                     <span className="text-[11px] text-gray-500 block mt-0.5">
-                      Suporta MP4, WebM ou MOV (gravações de telemóvel, câmara ou WhatsApp)
+                      Para vídeos mais longos com sincronização rápida no domínio, publique no YouTube, TikTok, Instagram ou Facebook e cole o link ao lado.
                     </span>
                   </div>
 
@@ -280,9 +294,9 @@ export const VideoFormModal: React.FC<VideoFormModalProps> = ({
               </div>
             )}
 
-            {/* B) Link URL */}
+            {/* B) Link URL (YouTube, TikTok, Instagram, Facebook, Vimeo, Google Drive, MP4) */}
             {videoSourceMode === 'url' && (
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <input
                   type="url"
                   required
@@ -292,43 +306,82 @@ export const VideoFormModal: React.FC<VideoFormModalProps> = ({
                     setVideoUrl(newUrl);
                     setVideoFileInfo(null);
                     const ytThumb = getYouTubeThumbnail(newUrl);
-                    if (ytThumb && (!thumbnailUrl || thumbnailUrl.includes('unsplash.com'))) {
+                    if (
+                      ytThumb &&
+                      (!thumbnailUrl ||
+                        thumbnailUrl.includes('unsplash.com') ||
+                        thumbnailUrl.includes('img.youtube.com'))
+                    ) {
                       setThumbnailUrl(ytThumb);
                     }
                   }}
-                  placeholder="https://www.youtube.com/watch?v=... ou link direto .mp4"
+                  placeholder="https://www.youtube.com/watch?v=... | https://www.tiktok.com/@.../video/... | https://www.instagram.com/reel/... | Facebook"
                   className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-[#70375E] focus:outline-none font-mono text-xs"
                 />
-                <span className="text-[11px] text-gray-500">
-                  Suporta vídeos do YouTube, Shorts, Vimeo ou link direto .mp4 online.
-                </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-500">
+                  <span>
+                    Aceita links do <strong>YouTube</strong> (Normal, Shorts, Live), <strong>TikTok</strong>, <strong>Instagram Reels</strong>, <strong>Facebook</strong>, <strong>Vimeo</strong>, <strong>Google Drive</strong> e <strong>.mp4</strong>.
+                  </span>
+                  {videoUrl.trim() && mediaInfo.mode !== 'none' && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#FAF0F5] text-[#70375E] border border-[#70375E]/20 font-bold text-[10px]">
+                      Detetado: {mediaInfo.platformLabel}
+                    </span>
+                  )}
+                </div>
               </div>
             )}
           </div>
 
           {/* PRÉ-VISUALIZAÇÃO DO REPRODUTOR DE VÍDEO */}
-          {videoUrl.trim() && (
+          {videoUrl.trim() && mediaInfo.mode !== 'none' && (
             <div className="space-y-1.5 pt-1">
-              <span className="font-bold text-gray-800 block flex items-center gap-1 text-xs">
-                <Play className="w-3.5 h-3.5 text-[#70375E]" />
-                <span>Pré-visualização do Reprodutor na Loja:</span>
-              </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-gray-800 flex items-center gap-1 text-xs">
+                  <Play className="w-3.5 h-3.5 text-[#70375E]" />
+                  <span>Pré-visualização do Reprodutor na Loja ({mediaInfo.platformLabel}):</span>
+                </span>
+                <a
+                  href={mediaInfo.originalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[11px] font-bold text-[#70375E] hover:underline flex items-center gap-1"
+                >
+                  <span>Testar link</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
               <div className="relative aspect-video rounded-2xl overflow-hidden bg-black border border-gray-200 shadow-inner">
-                {embedUrl && embedUrl.includes('youtube.com/embed') ? (
+                {mediaInfo.mode === 'iframe' ? (
                   <iframe
-                    src={embedUrl}
+                    src={mediaInfo.src}
                     title="Pré-visualização do Vídeo"
                     className="w-full h-full border-0"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     allowFullScreen
                   />
-                ) : (
+                ) : mediaInfo.mode === 'video' ? (
                   <video
-                    src={videoUrl}
+                    src={mediaInfo.src}
                     controls
                     poster={thumbnailUrl}
                     className="w-full h-full object-contain"
                   />
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center gap-2 p-4 text-center text-white bg-neutral-900">
+                    <span className="text-xs font-bold">{mediaInfo.platformLabel}</span>
+                    <p className="text-[11px] text-gray-300 max-w-sm">
+                      Este link abre diretamente na rede social para os clientes assistirem sem restrições. Recomendamos definir também uma imagem de capa abaixo.
+                    </p>
+                    <a
+                      href={mediaInfo.originalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3.5 py-1.5 rounded-xl bg-[#70375E] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>{mediaInfo.actionLabel}</span>
+                    </a>
+                  </div>
                 )}
               </div>
             </div>

@@ -48,6 +48,17 @@ import {
   subscribeSyncStatus,
   type SyncStatusSnapshot,
 } from '../../lib/syncEngine';
+import { getAdminAuthHeaders } from '../../hooks/useAdminAuth';
+
+interface ServerPersistenceStatus {
+  online: boolean;
+  engine: string;
+  persistent: boolean;
+  externalDbConfigured?: boolean;
+  catalogVersion?: number;
+  totalProducts?: number;
+  totalOrders?: number;
+}
 
 interface OfflineSyncPanelProps {
   showNotification: (msg: string, type?: 'success' | 'info' | 'warning') => void;
@@ -69,8 +80,25 @@ export const OfflineSyncPanel: React.FC<OfflineSyncPanelProps> = ({ showNotifica
   const [busy, setBusy] = useState(false);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudEmail, setCloudEmail] = useState<string | null>(null);
+  const [serverStatus, setServerStatus] = useState<ServerPersistenceStatus | null>(null);
+  const [serverStatusLoading, setServerStatusLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const refreshServerStatus = useCallback(async () => {
+    setServerStatusLoading(true);
+    try {
+      const res = await fetch(`/api/store-status?_t=${Date.now()}`, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        setServerStatus(data);
+      }
+    } catch {
+      // ignore offline error
+    } finally {
+      setServerStatusLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     const unsub = subscribeFirebaseAuth((user) => {
@@ -105,10 +133,17 @@ export const OfflineSyncPanel: React.FC<OfflineSyncPanelProps> = ({ showNotifica
         deliveryZones: getStoredDeliveryZones(),
         customLogo: getStoredLogo(),
       });
-      showNotification(
-        `Catálogo publicado na nuvem com sucesso (${result.uploaded} registo(s) sincronizado(s)).`,
-        'success'
-      );
+      if (result.skipped > 0) {
+        showNotification(
+          `Catálogo publicado na nuvem (${result.uploaded} registo(s)). ${result.skipped} ficheiro(s) locais >1MB foram ignorados — use links (YouTube/TikTok/Instagram) para vídeos grandes.`,
+          'warning'
+        );
+      } else {
+        showNotification(
+          `Catálogo publicado na nuvem com sucesso (${result.uploaded} registo(s) sincronizado(s)).`,
+          'success'
+        );
+      }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Falha ao publicar catálogo na nuvem.');
     } finally {
@@ -139,16 +174,55 @@ export const OfflineSyncPanel: React.FC<OfflineSyncPanelProps> = ({ showNotifica
       void refreshData();
     });
     void refreshData();
+    void refreshServerStatus();
     return unsub;
-  }, [refreshData]);
+  }, [refreshData, refreshServerStatus]);
+
+  const pushSnapshotToServerApi = async () => {
+    const adminHeaders = getAdminAuthHeaders();
+    if (!adminHeaders.Authorization) return null;
+    const res = await fetch('/api/admin/push-catalog', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...adminHeaders,
+      },
+      body: JSON.stringify({
+        products: getStoredProducts(),
+        banners: getStoredBanners(),
+        videos: getStoredVideos(),
+        campaigns: getStoredCampaigns(),
+        deliveryZones: getStoredDeliveryZones(),
+        customLogo: getStoredLogo(),
+      }),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `Servidor respondeu ${res.status}`);
+    }
+    return res.json();
+  };
 
   const handleSyncNow = async () => {
     setBusy(true);
     setErrorMsg(null);
     try {
       const res = await processSyncQueue(true);
-      await refreshData();
-      if (res.processed === 0) {
+      const snapshotRes = await pushSnapshotToServerApi();
+      await Promise.all([refreshData(), refreshServerStatus()]);
+      if (snapshotRes?.success) {
+        if (snapshotRes.persistent) {
+          showNotification(
+            `Catálogo sincronizado no servidor permanente (versão ${snapshotRes.version}, ${snapshotRes.counts?.products ?? 0} produtos, ${snapshotRes.counts?.videos ?? 0} vídeos).`,
+            'success'
+          );
+        } else {
+          showNotification(
+            'Catálogo enviado ao servidor, mas a Vercel está em modo temporário (sem KV/Supabase). Ligue a Conta Google (Firebase) ou configure Vercel KV.',
+            'warning'
+          );
+        }
+      } else if (res.processed === 0) {
         showNotification('Nenhuma operação pendente para sincronizar.', 'info');
       } else {
         showNotification(
@@ -156,6 +230,8 @@ export const OfflineSyncPanel: React.FC<OfflineSyncPanelProps> = ({ showNotifica
           res.failed > 0 ? 'warning' : 'success'
         );
       }
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Falha ao enviar catálogo para o servidor.');
     } finally {
       setBusy(false);
     }
@@ -315,6 +391,45 @@ export const OfflineSyncPanel: React.FC<OfflineSyncPanelProps> = ({ showNotifica
           <span>Sincronizar Agora</span>
         </button>
       </div>
+
+      {/* Real-time Server Persistence Status Banner */}
+      {serverStatus && (
+        <div
+          className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+            serverStatus.persistent
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            {serverStatus.persistent ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            )}
+            <div className="space-y-0.5">
+              <p className="font-black">
+                {serverStatus.persistent
+                  ? `Persistência Permanente Ativa no Domínio (${serverStatus.engine})`
+                  : 'Servidor Vercel sem Base Externa (KV / Redis / Supabase)'}
+              </p>
+              <p className="text-[11px] opacity-90">
+                {serverStatus.persistent
+                  ? `Versão do catálogo no servidor: v${serverStatus.catalogVersion ?? 1} • ${serverStatus.totalProducts ?? 0} produtos públicos. Alterações de qualquer admin ficam gravadas para todos os visitantes.`
+                  : 'Sem KV_REST_API_* / UPSTASH_REDIS_REST_* ou SUPABASE_* na Vercel, o servidor usa cache temporário (/tmp). Para garantir permanência no domínio alisemsaida.com, ligue a Conta Google (Firebase) abaixo ou configure o Redis/KV na Vercel.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={serverStatusLoading}
+            onClick={() => void refreshServerStatus()}
+            className="px-2.5 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-black/10 text-[11px] font-bold shrink-0 self-start sm:self-center"
+          >
+            {serverStatusLoading ? 'A verificar...' : 'Reverificar'}
+          </button>
+        </div>
+      )}
 
       {/* Live Cloud Sync Card (Firebase Firestore — reflects across Vercel & all domains) */}
       <div className="p-4 rounded-2xl border border-[#70375E]/20 bg-[#70375E]/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

@@ -523,16 +523,6 @@ export function resolveSeoForPath(
   // 5. Home Page: /
   if (cleanPath === '' || cleanPath === '/') {
     const canonicalUrl = `${origin}/`;
-    const catsLinks = categories
-      .map((c) => `<li><a href="${origin}/categoria/${escapeHtml(c.id)}">${escapeHtml(c.name)}</a></li>`)
-      .join('');
-    const featuredLinks = publishedProducts
-      .slice(0, 30)
-      .map(
-        (p) =>
-          `<li><a href="${origin}/produto/${escapeHtml(getProductCanonicalSlug(p))}">${escapeHtml(p.name)} — ${escapeHtml(formatKwanzaPlain(p.currentPrice))}</a></li>`
-      )
-      .join('');
 
     return {
       statusCode: 200,
@@ -543,7 +533,7 @@ export function resolveSeoForPath(
       ogType: 'website',
       ogImage: `${origin}/icon-512.png`,
       jsonLdList: [buildOrganizationSchema(origin), buildWebsiteSchema(origin)],
-      ssrHtml: `<main id="seo-ssr-home"><h1>Ali Sem Saída — Loja Online em Angola</h1><p>Ali Sem Saída é uma loja online independente sediada em Angola com produtos para casa, cozinha, eletrónicos, escritório e material escolar, com entregas rápidas em Luanda.</p><section><h2>Categorias</h2><ul>${catsLinks}</ul></section><section><h2>Artigos em Destaque</h2><ul>${featuredLinks}</ul></section></main>`,
+      ssrHtml: `<main id="seo-ssr-home"><h1>Ali Sem Saída — Loja Online em Angola</h1><p>Ali Sem Saída é uma loja online independente sediada em Angola com produtos para casa, cozinha, eletrónicos, escritório e material escolar, com entregas rápidas em Luanda.</p><nav><a href="${origin}/categorias">Categorias</a> | <a href="${origin}/sobre">Sobre a Loja</a></nav></main>`,
     };
   }
 
@@ -603,8 +593,13 @@ export function injectSeoIntoHtml(baseHtml: string, seo: SeoRoutePayload): strin
       .replace('</head>', `    ${seoHeadBlock}\n  </head>`);
   }
 
-  // Populate initial semantic HTML inside <div id="root">...</div> so crawlers without JS see real content
-  html = html.replace(/<div id="root">[\s\S]*?<\/div>(\s*<script|\s*<\/body>)/i, `<div id="root">${seo.ssrHtml}</div>$1`);
+  // Keep <div id="root"></div> empty so browsers never flash raw unstyled SEO markup before React mounts.
+  // Place semantic HTML fallback inside <noscript id="seo-noscript"> for non-JS HTTP consumers.
+  html = html.replace(/<noscript id="seo-noscript">[\s\S]*?<\/noscript>/i, '');
+  html = html.replace(
+    /<div id="root">[\s\S]*?<\/div>(\s*<script|\s*<\/body>)/i,
+    `<div id="root"></div>\n    <noscript id="seo-noscript">${seo.ssrHtml}</noscript>$1`
+  );
 
   return html;
 }

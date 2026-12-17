@@ -42,7 +42,57 @@ function decodeFirestoreValue(val: any): any {
   return undefined;
 }
 
+let cachedSitemapProducts: SitemapProduct[] | null = null;
+let cachedSitemapProductsAt = 0;
+
+async function fetchExternalStoreProducts(): Promise<any[] | null> {
+  const kvUrl = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim();
+  const kvToken = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+  const supaUrl = (process.env.SUPABASE_URL || '').trim();
+  const supaKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!kvUrl && !supaUrl) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 900);
+  try {
+    if (kvUrl && kvToken) {
+      const res = await fetch(`${kvUrl.replace(/\/+$/, '')}/get/${encodeURIComponent('semsaida:store:v1')}`, {
+        headers: { Authorization: `Bearer ${kvToken}` },
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const json: any = await res.json();
+        const parsed = typeof json?.result === 'string' ? JSON.parse(json.result) : json?.result;
+        if (Array.isArray(parsed?.products)) return parsed.products;
+      }
+    } else if (supaUrl && supaKey) {
+      const res = await fetch(
+        `${supaUrl.replace(/\/+$/, '')}/rest/v1/semsaida_store_state?id=eq.main&select=payload`,
+        {
+          headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}` },
+          signal: controller.signal,
+        }
+      );
+      if (res.ok) {
+        const rows: any = await res.json();
+        if (Array.isArray(rows) && Array.isArray(rows[0]?.payload?.products)) {
+          return rows[0].payload.products;
+        }
+      }
+    }
+  } catch {
+    // fallback gracefully
+  } finally {
+    clearTimeout(timer);
+  }
+  return null;
+}
+
 async function fetchLivePublishedProducts(): Promise<SitemapProduct[]> {
+  if (cachedSitemapProducts && Date.now() - cachedSitemapProductsAt < 60_000) {
+    return cachedSitemapProducts;
+  }
+
   const byId = new Map<string, SitemapProduct>();
   for (const p of SEED_PRODUCTS) {
     byId.set(p.id, { ...p });
@@ -54,40 +104,64 @@ async function fetchLivePublishedProducts(): Promise<SitemapProduct[]> {
     )}/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/documents/products?pageSize=300`;
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
-    try {
-      const res = await fetch(endpoint, { signal: controller.signal });
-      if (res.ok) {
-        const json: any = await res.json();
-        const docs = Array.isArray(json?.documents) ? json.documents : [];
-        for (const doc of docs) {
-          const decoded = decodeFirestoreValue({ mapValue: { fields: doc?.fields || {} } });
-          if (decoded && decoded.name) {
-            const docId = decoded.id || String(doc.name || '').split('/').pop() || '';
-            if (docId) {
-              byId.set(docId, {
-                id: docId,
-                name: String(decoded.name),
-                slug: decoded.slug ? String(decoded.slug) : undefined,
-                status: String(decoded.status || 'ATIVO'),
-                mainImage: decoded.mainImage ? String(decoded.mainImage) : undefined,
-                isFeatured: Boolean(decoded.isFeatured),
-                isPromo: Boolean(decoded.isPromo),
-                createdAt: decoded.createdAt ? String(decoded.createdAt) : undefined,
-                updatedAt: decoded.updatedAt ? String(decoded.updatedAt) : undefined,
-              });
-            }
-          }
+    const timer = setTimeout(() => controller.abort(), 900);
+    const firestorePromise = fetch(endpoint, { signal: controller.signal })
+      .then(async (res) => (res.ok ? res.json() : null))
+      .catch(() => null)
+      .finally(() => clearTimeout(timer));
+
+    const [externalProducts, fsJson] = await Promise.all([
+      fetchExternalStoreProducts(),
+      firestorePromise,
+    ]);
+
+    if (externalProducts && externalProducts.length > 0) {
+      byId.clear();
+      for (const decoded of externalProducts) {
+        if (decoded && decoded.id && decoded.name) {
+          byId.set(String(decoded.id), {
+            id: String(decoded.id),
+            name: String(decoded.name),
+            slug: decoded.slug ? String(decoded.slug) : undefined,
+            status: String(decoded.status || 'ATIVO'),
+            mainImage: decoded.mainImage ? String(decoded.mainImage) : undefined,
+            isFeatured: Boolean(decoded.isFeatured),
+            isPromo: Boolean(decoded.isPromo),
+            createdAt: decoded.createdAt ? String(decoded.createdAt) : undefined,
+            updatedAt: decoded.updatedAt ? String(decoded.updatedAt) : undefined,
+          });
         }
       }
-    } finally {
-      clearTimeout(timer);
+    }
+
+    const docs = Array.isArray((fsJson as any)?.documents) ? (fsJson as any).documents : [];
+    for (const doc of docs) {
+      const decoded = decodeFirestoreValue({ mapValue: { fields: doc?.fields || {} } });
+      if (decoded && decoded.name) {
+        const docId = decoded.id || String(doc.name || '').split('/').pop() || '';
+        if (docId) {
+          byId.set(docId, {
+            id: docId,
+            name: String(decoded.name),
+            slug: decoded.slug ? String(decoded.slug) : undefined,
+            status: String(decoded.status || 'ATIVO'),
+            mainImage: decoded.mainImage ? String(decoded.mainImage) : undefined,
+            isFeatured: Boolean(decoded.isFeatured),
+            isPromo: Boolean(decoded.isPromo),
+            createdAt: decoded.createdAt ? String(decoded.createdAt) : undefined,
+            updatedAt: decoded.updatedAt ? String(decoded.updatedAt) : undefined,
+          });
+        }
+      }
     }
   } catch {
     // Graceful fallback to embedded seed catalog
   }
 
-  return Array.from(byId.values());
+  const result = Array.from(byId.values());
+  cachedSitemapProducts = result;
+  cachedSitemapProductsAt = Date.now();
+  return result;
 }
 
 function getProductCanonicalSlug(product: Pick<SitemapProduct, 'id' | 'slug'>): string {

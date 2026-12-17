@@ -26,11 +26,12 @@ import { WhatsAppIcon } from '../components/SocialIcons';
 import { CartItem, CustomerInfo, DeliveryZone, Order, PaymentMethod } from '../types';
 import { STORE_CONFIG, formatKwanza } from '../config/storeConfig';
 import { getStoredDeliveryZones } from '../lib/productsStore';
-import { generateNextOrderNumber, registerOrder } from '../lib/supabase';
+import { generateNextOrderNumber, registerOrder, saveOrderLocally } from '../lib/supabase';
 import { BrandLogo } from '../components/BrandLogo';
 import { ThermalReceiptModal } from '../components/admin/ThermalReceiptModal';
 import { OrderTrackingModal } from '../components/OrderTrackingModal';
 import { findCustomerByPhone } from '../utils/customerHistory';
+import { buildWhatsAppUrl, openWhatsAppUrl } from '../utils/whatsapp';
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -235,9 +236,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     return text;
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validateForm()) return;
+    if (isSubmitting || !validateForm()) return;
 
     setIsSubmitting(true);
 
@@ -280,22 +281,18 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         whatsappSentAt: new Date().toISOString(),
       };
 
-      // 1. Salvar no Supabase & Armazenamento Local de Segurança
-      await registerOrder(newOrder);
-
-      // 2. Montar mensagem formatada e abrir WhatsApp
+      // 1. Montar mensagem e abrir WhatsApp SINCRONAMENTE dentro do clique (evita bloqueio de popup e atrasos)
       const rawMessage = buildWhatsAppMessage(orderNumber, customerInfo);
-      const whatsappUrl = `https://wa.me/${STORE_CONFIG.phonePrimary.replace(
-        /[^0-9]/g,
-        ''
-      )}?text=${encodeURIComponent(rawMessage)}`;
+      const whatsappUrl = buildWhatsAppUrl(rawMessage);
+      openWhatsAppUrl(whatsappUrl);
 
-      // Abre o WhatsApp
-      window.open(whatsappUrl, '_blank');
-
-      // 3. Atualizar estado de conclusão e limpar carrinho
+      // 2. Guardar imediatamente no dispositivo e concluir checkout sem esperar por rede
+      saveOrderLocally(newOrder);
       setCompletedOrder(newOrder);
       onOrderCompleted();
+
+      // 3. Registar no servidor / fila resiliente em segundo plano
+      void registerOrder(newOrder);
     } catch (err) {
       console.error('Erro ao finalizar pedido:', err);
     } finally {
@@ -303,15 +300,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     }
   };
 
-  const handleReopenWhatsApp = () => {
-    if (!completedOrder) return;
-    const rawMessage = buildWhatsAppMessage(completedOrder.orderNumber, completedOrder.customer);
-    const whatsappUrl = `https://wa.me/${STORE_CONFIG.phonePrimary.replace(
-      /[^0-9]/g,
-      ''
-    )}?text=${encodeURIComponent(rawMessage)}`;
-    window.open(whatsappUrl, '_blank');
-  };
+  const completedWhatsAppUrl = completedOrder
+    ? buildWhatsAppUrl(buildWhatsAppMessage(completedOrder.orderNumber, completedOrder.customer))
+    : buildWhatsAppUrl();
 
   return (
     <div
@@ -406,14 +397,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   <span>Acompanhar Pedido em Tempo Real (com Mapa)</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={handleReopenWhatsApp}
+                <a
+                  href={completedWhatsAppUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="w-full py-2.5 px-4 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] active:scale-98 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition"
                 >
                   <WhatsAppIcon className="w-4 h-4" />
                   <span>Reabrir Mensagem no WhatsApp</span>
-                </button>
+                </a>
 
                 <button
                   type="button"

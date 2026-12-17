@@ -96,8 +96,6 @@ export async function testFirestoreConnection(): Promise<boolean> {
   }
 }
 
-void testFirestoreConnection();
-
 // Auth helpers for Google Login (cloud sync authorization for Master / Junior admins)
 export function subscribeFirebaseAuth(cb: (user: User | null) => void): Unsubscribe {
   return onAuthStateChanged(auth, cb);
@@ -211,6 +209,40 @@ export function subscribeToFirestoreCatalog(
   };
 }
 
+function sanitizeForFirestoreRule(
+  colName: CatalogCollectionName,
+  safeId: string,
+  item: Record<string, unknown>
+): { data: Record<string, unknown> | null; skipReason?: string } {
+  const cleaned = stripUndefined({
+    ...item,
+    id: safeId,
+    updatedAt: new Date().toISOString(),
+  }) as Record<string, unknown>;
+
+  if (colName === 'videos') {
+    const url = typeof cleaned.videoUrl === 'string' ? cleaned.videoUrl : '';
+    if (url.length > 980) {
+      return {
+        data: null,
+        skipReason: 'Vídeo em ficheiro local demasiado grande para Firestore (use link YouTube/TikTok/Instagram/Facebook).',
+      };
+    }
+    if (typeof cleaned.thumbnailUrl === 'string' && cleaned.thumbnailUrl.length > 500_000) {
+      cleaned.thumbnailUrl = '';
+    }
+  }
+
+  if (colName === 'products' && typeof cleaned.mainImage === 'string' && cleaned.mainImage.length > 580_000) {
+    return { data: null, skipReason: 'Imagem principal do produto excede 580KB.' };
+  }
+  if (colName === 'banners' && typeof cleaned.imageUrl === 'string' && cleaned.imageUrl.length > 580_000) {
+    return { data: null, skipReason: 'Imagem do banner excede 580KB.' };
+  }
+
+  return { data: cleaned };
+}
+
 /**
  * Writes a single catalog document to Firestore when an authorized admin is signed in.
  * Returns true if persisted to cloud, false if skipped (no Firebase Auth session yet).
@@ -223,13 +255,13 @@ export async function upsertFirestoreCatalogItem(
   if (!auth.currentUser) return false;
   const safeId = sanitizeFirestoreId(id);
   const path = `${colName}/${safeId}`;
+  const checked = sanitizeForFirestoreRule(colName, safeId, data);
+  if (!checked.data) {
+    console.warn(`[Firestore] Skipped ${path}: ${checked.skipReason}`);
+    return false;
+  }
   try {
-    const cleanPayload = stripUndefined({
-      ...data,
-      id: safeId,
-      updatedAt: new Date().toISOString(),
-    });
-    await setDoc(doc(db, colName, safeId), cleanPayload, { merge: true });
+    await setDoc(doc(db, colName, safeId), checked.data, { merge: true });
     return true;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -280,28 +312,57 @@ export async function pushFullCatalogToFirestore(payload: {
   campaigns: Campaign[];
   deliveryZones: DeliveryZone[];
   customLogo: string | null;
-}): Promise<{ uploaded: number }> {
+}): Promise<{ uploaded: number; skipped: number }> {
   if (!auth.currentUser) {
     throw new Error('Inicie sessão com Google para sincronizar na nuvem.');
   }
 
   let uploaded = 0;
+  let skipped = 0;
 
   const commitCollection = async <T extends { id: string }>(
     colName: CatalogCollectionName,
     items: T[]
   ) => {
+    const keepIds = new Set<string>();
+    const validOps: Array<{ safeId: string; data: Record<string, unknown> }> = [];
+
+    for (const item of items) {
+      const safeId = sanitizeFirestoreId(item.id);
+      keepIds.add(safeId);
+      const checked = sanitizeForFirestoreRule(
+        colName,
+        safeId,
+        item as unknown as Record<string, unknown>
+      );
+      if (checked.data) {
+        validOps.push({ safeId, data: checked.data });
+      } else {
+        skipped += 1;
+      }
+    }
+
+    // Prune documents previously deleted locally so they don't resurrect from Firestore
+    const existingSnap = await getDocs(collection(db, colName));
+    const deleteIds = existingSnap.docs
+      .map((d) => d.id)
+      .filter((existingId) => !keepIds.has(existingId));
+
+    const ops: Array<{ type: 'set'; safeId: string; data: Record<string, unknown> } | { type: 'del'; safeId: string }> = [
+      ...validOps.map((v) => ({ type: 'set' as const, ...v })),
+      ...deleteIds.map((safeId) => ({ type: 'del' as const, safeId })),
+    ];
+
     const chunkSize = 200;
-    for (let i = 0; i < items.length; i += chunkSize) {
+    for (let i = 0; i < ops.length; i += chunkSize) {
       const batch = writeBatch(db);
-      for (const item of items.slice(i, i + chunkSize)) {
-        const safeId = sanitizeFirestoreId(item.id);
-        batch.set(
-          doc(db, colName, safeId),
-          stripUndefined({ ...item, id: safeId }),
-          { merge: true }
-        );
-        uploaded += 1;
+      for (const op of ops.slice(i, i + chunkSize)) {
+        if (op.type === 'set') {
+          batch.set(doc(db, colName, op.safeId), op.data, { merge: true });
+          uploaded += 1;
+        } else {
+          batch.delete(doc(db, colName, op.safeId));
+        }
       }
       await batch.commit();
     }
@@ -318,7 +379,7 @@ export async function pushFullCatalogToFirestore(payload: {
       { customLogo: payload.customLogo, updatedAt: new Date().toISOString() },
       { merge: true }
     );
-    return { uploaded };
+    return { uploaded, skipped };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'catalog-batch');
   }

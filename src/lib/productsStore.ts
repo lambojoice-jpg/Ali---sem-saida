@@ -207,12 +207,12 @@ export function getStoredBanners(): AdBanner[] {
   if (typeof window === 'undefined') return INITIAL_AD_BANNERS;
   try {
     const raw = localStorage.getItem(STORAGE_KEY_BANNERS);
-    if (!raw) {
+    if (raw === null) {
       localStorage.setItem(STORAGE_KEY_BANNERS, JSON.stringify(INITIAL_AD_BANNERS));
       return INITIAL_AD_BANNERS;
     }
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
+    if (Array.isArray(parsed)) {
       return parsed;
     }
     return INITIAL_AD_BANNERS;
@@ -240,7 +240,10 @@ export function addBanner(banner: AdBanner): AdBanner[] {
 
 export function updateBanner(banner: AdBanner): AdBanner[] {
   const current = getStoredBanners();
-  const updated = current.map((b) => (b.id === banner.id ? banner : b));
+  const exists = current.some((b) => b.id === banner.id);
+  const updated = exists
+    ? current.map((b) => (b.id === banner.id ? banner : b))
+    : [banner, ...current];
   saveBanners(updated);
   return updated;
 }
@@ -256,27 +259,35 @@ export function deleteBanner(bannerId: string): AdBanner[] {
    VÍDEOS E DEMONSTRAÇÕES
    ======================================================== */
 
+const STORAGE_KEY_VIDEOS_MIGRATED = 'semsaida_videos_migrated_v2';
+
 export function getStoredVideos(): PromoVideo[] {
   if (typeof window === 'undefined') return INITIAL_PROMO_VIDEOS;
   try {
     const raw = localStorage.getItem(STORAGE_KEY_VIDEOS);
-    if (!raw) {
+    if (raw === null) {
       localStorage.setItem(STORAGE_KEY_VIDEOS, JSON.stringify(INITIAL_PROMO_VIDEOS));
+      localStorage.setItem(STORAGE_KEY_VIDEOS_MIGRATED, '1');
       return INITIAL_PROMO_VIDEOS;
     }
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      const hasOldTest = parsed.some((v: PromoVideo) => v.videoUrl.includes('dQw4w9WgXcQ'));
-      const hasNewFeedback = parsed.some((v: PromoVideo) => v.videoUrl.includes('Q_irRX-r_7I'));
-      if (hasOldTest || !hasNewFeedback) {
-        const customAdded = parsed.filter(
-          (v: PromoVideo) =>
-            !v.videoUrl.includes('dQw4w9WgXcQ') &&
-            !INITIAL_PROMO_VIDEOS.some((iv) => iv.videoUrl === v.videoUrl || iv.id === v.id)
-        );
-        const merged = [...INITIAL_PROMO_VIDEOS, ...customAdded];
-        localStorage.setItem(STORAGE_KEY_VIDEOS, JSON.stringify(merged));
-        return merged;
+    if (Array.isArray(parsed)) {
+      const migrated = localStorage.getItem(STORAGE_KEY_VIDEOS_MIGRATED) === '1';
+      if (!migrated) {
+        const hasOldTest = parsed.some((v: PromoVideo) => v?.videoUrl?.includes('dQw4w9WgXcQ'));
+        if (hasOldTest) {
+          const customAdded = parsed.filter(
+            (v: PromoVideo) =>
+              v?.videoUrl &&
+              !v.videoUrl.includes('dQw4w9WgXcQ') &&
+              !INITIAL_PROMO_VIDEOS.some((iv) => iv.videoUrl === v.videoUrl || iv.id === v.id)
+          );
+          const merged = [...INITIAL_PROMO_VIDEOS, ...customAdded];
+          localStorage.setItem(STORAGE_KEY_VIDEOS, JSON.stringify(merged));
+          localStorage.setItem(STORAGE_KEY_VIDEOS_MIGRATED, '1');
+          return merged;
+        }
+        localStorage.setItem(STORAGE_KEY_VIDEOS_MIGRATED, '1');
       }
       return parsed;
     }
@@ -290,6 +301,7 @@ export function saveVideos(videos: PromoVideo[]): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(STORAGE_KEY_VIDEOS, JSON.stringify(videos));
+    localStorage.setItem(STORAGE_KEY_VIDEOS_MIGRATED, '1');
     notifyCatalogUpdated();
   } catch (err) {
     console.error('Erro ao guardar vídeos:', err);
@@ -305,7 +317,10 @@ export function addVideo(video: PromoVideo): PromoVideo[] {
 
 export function updateVideo(video: PromoVideo): PromoVideo[] {
   const current = getStoredVideos();
-  const updated = current.map((v) => (v.id === video.id ? video : v));
+  const exists = current.some((v) => v.id === video.id);
+  const updated = exists
+    ? current.map((v) => (v.id === video.id ? video : v))
+    : [video, ...current];
   saveVideos(updated);
   return updated;
 }
@@ -489,52 +504,266 @@ export function resetDeliveryZonesToDefault(): DeliveryZone[] {
   return INITIAL_DELIVERY_ZONES;
 }
 
+export type VideoPlatform =
+  | 'youtube'
+  | 'tiktok'
+  | 'instagram'
+  | 'facebook'
+  | 'vimeo'
+  | 'gdrive'
+  | 'direct'
+  | 'external';
+
+export interface VideoMediaResolution {
+  mode: 'iframe' | 'video' | 'external' | 'none';
+  src: string;
+  originalUrl: string;
+  platform: VideoPlatform;
+  platformLabel: string;
+  actionLabel: string;
+  isPortraitSuggested: boolean;
+  autoThumbnail: string | null;
+}
+
+function parseYouTubeStartSeconds(cleanUrl: string): string {
+  const secOnly = cleanUrl.match(/[?&#]t=(\d+)s?(?:&|$)/i);
+  if (secOnly?.[1]) return secOnly[1];
+  const hms = cleanUrl.match(/[?&#]t=(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?:&|$)/i);
+  if (hms && (hms[1] || hms[2] || hms[3])) {
+    const total =
+      Number(hms[1] || 0) * 3600 + Number(hms[2] || 0) * 60 + Number(hms[3] || 0);
+    return total > 0 ? String(total) : '';
+  }
+  const startMatch = cleanUrl.match(/[?&#]start=(\d+)/i);
+  return startMatch?.[1] || '';
+}
+
+function extractYouTubeId(cleanUrl: string): string | null {
+  const match = cleanUrl.match(
+    /(?:(?:www\.|m\.|music\.)?youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/|v\/|e\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i
+  );
+  return match?.[1] || null;
+}
+
 /**
- * Auxiliar para converter URLs de YouTube (incluindo Shorts), Vimeo e direct videos
- * para formato de incorporação (embed) seguro e limpo
+ * Resolve URLs de YouTube (Standard, Shorts, Live), TikTok, Instagram (Reels/Posts/TV),
+ * Facebook (Videos/Reels/Watch), Vimeo, Google Drive, ficheiros MP4/WebM e outros links externos.
+ */
+export function resolveVideoMedia(url?: string | null): VideoMediaResolution {
+  const originalUrl = String(url || '').trim();
+  if (!originalUrl) {
+    return {
+      mode: 'none',
+      src: '',
+      originalUrl: '',
+      platform: 'external',
+      platformLabel: 'Sem vídeo',
+      actionLabel: 'Abrir Vídeo',
+      isPortraitSuggested: false,
+      autoThumbnail: null,
+    };
+  }
+
+  // 1. Direct HTML5 Video stream / uploaded data URI / blob / local uploads
+  if (
+    originalUrl.startsWith('data:video/') ||
+    originalUrl.startsWith('blob:') ||
+    originalUrl.startsWith('/uploads/') ||
+    /\.(mp4|webm|mov|m4v|ogg)(?:[?#].*)?$/i.test(originalUrl)
+  ) {
+    return {
+      mode: 'video',
+      src: originalUrl,
+      originalUrl,
+      platform: 'direct',
+      platformLabel: 'Vídeo MP4 / Direto',
+      actionLabel: 'Abrir Ficheiro de Vídeo',
+      isPortraitSuggested: false,
+      autoThumbnail: null,
+    };
+  }
+
+  // 2. YouTube (Watch, Shorts, Live, Embed, youtu.be, m.youtube)
+  const ytId = extractYouTubeId(originalUrl);
+  if (ytId) {
+    const startSec = parseYouTubeStartSeconds(originalUrl);
+    const startParam = startSec ? `?start=${startSec}` : '';
+    const isShort = /youtube\.com\/shorts\//i.test(originalUrl);
+    return {
+      mode: 'iframe',
+      src: `https://www.youtube.com/embed/${ytId}${startParam}`,
+      originalUrl,
+      platform: 'youtube',
+      platformLabel: isShort ? 'YouTube Shorts' : 'YouTube',
+      actionLabel: 'Ver no YouTube',
+      isPortraitSuggested: isShort,
+      autoThumbnail: `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`,
+    };
+  }
+
+  // 3. TikTok
+  const ttEmbed = originalUrl.match(/tiktok\.com\/embed\/(?:v2\/)?(\d+)/i);
+  const ttVideo = originalUrl.match(/tiktok\.com\/@[^/?#]+\/video\/(\d+)/i);
+  const ttPhoto = originalUrl.match(/tiktok\.com\/@[^/?#]+\/photo\/(\d+)/i);
+  const ttId = ttEmbed?.[1] || ttVideo?.[1] || ttPhoto?.[1];
+  if (ttId) {
+    return {
+      mode: 'iframe',
+      src: `https://www.tiktok.com/embed/v2/${ttId}`,
+      originalUrl,
+      platform: 'tiktok',
+      platformLabel: 'TikTok',
+      actionLabel: 'Ver no TikTok',
+      isPortraitSuggested: true,
+      autoThumbnail: null,
+    };
+  }
+  if (/tiktok\.com/i.test(originalUrl)) {
+    return {
+      mode: 'external',
+      src: originalUrl,
+      originalUrl,
+      platform: 'tiktok',
+      platformLabel: 'TikTok (Link Curto)',
+      actionLabel: 'Ver no TikTok',
+      isPortraitSuggested: true,
+      autoThumbnail: null,
+    };
+  }
+
+  // 4. Instagram (Reels, Posts, IGTV)
+  const igMatch = originalUrl.match(
+    /instagram\.com\/(?:[^/?#]+\/)?(reel|reels|p|tv)\/([a-zA-Z0-9_-]+)/i
+  );
+  if (igMatch?.[1] && igMatch?.[2]) {
+    const kind = igMatch[1].toLowerCase() === 'reels' ? 'reel' : igMatch[1].toLowerCase();
+    const code = igMatch[2];
+    return {
+      mode: 'iframe',
+      src: `https://www.instagram.com/${kind}/${code}/embed/`,
+      originalUrl,
+      platform: 'instagram',
+      platformLabel: kind === 'reel' ? 'Instagram Reels' : 'Instagram',
+      actionLabel: 'Ver no Instagram',
+      isPortraitSuggested: kind === 'reel',
+      autoThumbnail: null,
+    };
+  }
+  if (/instagram\.com|instagr\.am/i.test(originalUrl)) {
+    return {
+      mode: 'external',
+      src: originalUrl,
+      originalUrl,
+      platform: 'instagram',
+      platformLabel: 'Instagram',
+      actionLabel: 'Ver no Instagram',
+      isPortraitSuggested: true,
+      autoThumbnail: null,
+    };
+  }
+
+  // 5. Facebook (Videos, Watch, Reels, fb.watch)
+  if (/facebook\.com\/plugins\/video\.php/i.test(originalUrl)) {
+    return {
+      mode: 'iframe',
+      src: originalUrl,
+      originalUrl,
+      platform: 'facebook',
+      platformLabel: 'Facebook',
+      actionLabel: 'Ver no Facebook',
+      isPortraitSuggested: false,
+      autoThumbnail: null,
+    };
+  }
+  if (/facebook\.com|fb\.watch/i.test(originalUrl)) {
+    const isReel = /\/reel\//i.test(originalUrl);
+    return {
+      mode: 'iframe',
+      src: `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(
+        originalUrl
+      )}&show_text=false&width=560`,
+      originalUrl,
+      platform: 'facebook',
+      platformLabel: isReel ? 'Facebook Reels' : 'Facebook',
+      actionLabel: 'Ver no Facebook',
+      isPortraitSuggested: isReel,
+      autoThumbnail: null,
+    };
+  }
+
+  // 6. Vimeo
+  if (originalUrl.includes('player.vimeo.com/video/')) {
+    return {
+      mode: 'iframe',
+      src: originalUrl,
+      originalUrl,
+      platform: 'vimeo',
+      platformLabel: 'Vimeo',
+      actionLabel: 'Ver no Vimeo',
+      isPortraitSuggested: false,
+      autoThumbnail: null,
+    };
+  }
+  const vimeoMatch = originalUrl.match(/vimeo\.com\/(?:channels\/[^/]+\/|video\/)?(\d+)/i);
+  if (vimeoMatch?.[1]) {
+    return {
+      mode: 'iframe',
+      src: `https://player.vimeo.com/video/${vimeoMatch[1]}`,
+      originalUrl,
+      platform: 'vimeo',
+      platformLabel: 'Vimeo',
+      actionLabel: 'Ver no Vimeo',
+      isPortraitSuggested: false,
+      autoThumbnail: null,
+    };
+  }
+
+  // 7. Google Drive
+  const gdriveMatch = originalUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  if (gdriveMatch?.[1]) {
+    return {
+      mode: 'iframe',
+      src: `https://drive.google.com/file/d/${gdriveMatch[1]}/preview`,
+      originalUrl,
+      platform: 'gdrive',
+      platformLabel: 'Google Drive',
+      actionLabel: 'Abrir no Google Drive',
+      isPortraitSuggested: false,
+      autoThumbnail: null,
+    };
+  }
+
+  // 8. Any other social / web link (Kwai, X/Twitter, Threads, etc.)
+  let hostLabel = 'Link Externo';
+  try {
+    const parsedHost = new URL(originalUrl).hostname.replace(/^www\./, '').toLowerCase();
+    if (parsedHost.includes('kwai')) hostLabel = 'Kwai';
+    else if (parsedHost.includes('twitter') || parsedHost.includes('x.com')) hostLabel = 'X / Twitter';
+    else if (parsedHost.includes('threads')) hostLabel = 'Threads';
+    else if (parsedHost.includes('dailymotion') || parsedHost.includes('dai.ly')) hostLabel = 'Dailymotion';
+  } catch {
+    // ignore malformed URL
+  }
+
+  return {
+    mode: 'external',
+    src: originalUrl,
+    originalUrl,
+    platform: 'external',
+    platformLabel: hostLabel,
+    actionLabel: hostLabel === 'Link Externo' ? 'Abrir Vídeo Original' : `Ver no ${hostLabel}`,
+    isPortraitSuggested: false,
+    autoThumbnail: null,
+  };
+}
+
+/**
+ * Compatibilidade retroativa: devolve URL de incorporação ou URL original limpo
  */
 export function getEmbedVideoUrl(url: string): string | null {
-  if (!url) return null;
-  const clean = url.trim();
-
-  // Se já for embed
-  if (clean.includes('youtube.com/embed/') || clean.includes('player.vimeo.com/video/')) {
-    return clean;
-  }
-
-  // Arquivo direto de vídeo
-  if (
-    clean.endsWith('.mp4') ||
-    clean.endsWith('.webm') ||
-    clean.endsWith('.mov') ||
-    clean.endsWith('.ogg')
-  ) {
-    return clean;
-  }
-
-  // YouTube Shorts: https://www.youtube.com/shorts/VIDEO_ID
-  const ytShortsMatch = clean.match(/youtube\.com\/shorts\/([a-zA-Z0-9_-]{11})/);
-  if (ytShortsMatch && ytShortsMatch[1]) {
-    return `https://www.youtube.com/embed/${ytShortsMatch[1]}`;
-  }
-
-  // YouTube Standard: watch?v=... ou youtu.be/...
-  const ytMatch = clean.match(
-    /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
-  );
-  if (ytMatch && ytMatch[1]) {
-    const timeMatch = clean.match(/[?&]t=(\d+)s?/);
-    const startParam = timeMatch && timeMatch[1] ? `?start=${timeMatch[1]}` : '';
-    return `https://www.youtube.com/embed/${ytMatch[1]}${startParam}`;
-  }
-
-  // Vimeo: vimeo.com/ID
-  const vimeoMatch = clean.match(/vimeo\.com\/(\d+)/);
-  if (vimeoMatch && vimeoMatch[1]) {
-    return `https://player.vimeo.com/video/${vimeoMatch[1]}`;
-  }
-
-  return clean;
+  const resolved = resolveVideoMedia(url);
+  if (resolved.mode === 'none') return null;
+  return resolved.src;
 }
 
 /**
@@ -542,12 +771,9 @@ export function getEmbedVideoUrl(url: string): string | null {
  */
 export function getYouTubeThumbnail(url: string): string | null {
   if (!url) return null;
-  const clean = url.trim();
-  const match = clean.match(
-    /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/
-  );
-  if (match && match[1]) {
-    return `https://img.youtube.com/vi/${match[1]}/hqdefault.jpg`;
+  const ytId = extractYouTubeId(url.trim());
+  if (ytId) {
+    return `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`;
   }
   return null;
 }

@@ -72,7 +72,14 @@ export function useCatalogManagement() {
         }
       }
 
-      const res = await fetch('/api/catalog');
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      let res: Response;
+      try {
+        res = await fetch('/api/catalog', { signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
       if (!res.ok) return;
       const data = await res.json();
 

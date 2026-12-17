@@ -207,7 +207,7 @@ export interface ProcessedVideoResult {
  */
 export async function processVideoFile(
   file: File,
-  maxSizeMb = 30
+  maxSizeMb = 1.8
 ): Promise<ProcessedVideoResult> {
   return new Promise((resolve, reject) => {
     const isVideo =
@@ -224,7 +224,7 @@ export async function processVideoFile(
     if (sizeMb > maxSizeMb) {
       return reject(
         new Error(
-          `O vídeo selecionado tem ${sizeMb}MB. Para garantir velocidade máxima na loja, selecione um vídeo de até ${maxSizeMb}MB ou utilize link do YouTube/Shorts/TikTok.`
+          `O vídeo tem ${sizeMb}MB. Para gravação permanente e rápida no domínio, envie vídeos até ${maxSizeMb}MB ou publique no YouTube, TikTok, Instagram, Facebook ou Google Drive e cole o link aqui.`
         )
       );
     }

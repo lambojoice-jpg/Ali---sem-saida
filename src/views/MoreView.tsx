@@ -33,6 +33,7 @@ import { ProductCard } from '../components/ProductCard';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { BrandLogo } from '../components/BrandLogo';
 import { OrderTrackingModal } from '../components/OrderTrackingModal';
+import { openWhatsAppChat } from '../utils/whatsapp';
 import { ThermalReceiptModal } from '../components/admin/ThermalReceiptModal';
 import { CustomerHistoryModal } from '../components/CustomerHistoryModal';
 
@@ -132,11 +133,10 @@ export const MoreView: React.FC<MoreViewProps> = ({
   }, []);
 
   const handleOpenWhatsAppContact = (phone: string) => {
-    const cleanPhone = phone.replace(/[^0-9]/g, '');
-    const url = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(
-      'Olá, Sem Saída! Gostaria de obter informações sobre os produtos e encomendas.'
-    )}`;
-    window.open(url, '_blank');
+    openWhatsAppChat(
+      'Olá, Sem Saída! Gostaria de obter informações sobre os produtos e encomendas.',
+      phone
+    );
   };
 
   const handleOpenMap = (location: string) => {
@@ -231,12 +231,8 @@ export const MoreView: React.FC<MoreViewProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        const text = encodeURIComponent(
+                        openWhatsAppChat(
                           `Olá, Sem Saída! Gostaria de consultar o estado da minha encomenda ${order.orderNumber} realizada em ${order.customer.zoneName}.`
-                        );
-                        window.open(
-                          `https://wa.me/${STORE_CONFIG.phonePrimary.replace(/[^0-9]/g, '')}?text=${text}`,
-                          '_blank'
                         );
                       }}
                       className="py-2 px-3 bg-[#25D366]/15 hover:bg-[#25D366]/25 text-[#075E54] font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition"

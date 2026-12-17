@@ -45,6 +45,7 @@ import { WhatsAppIcon } from '../components/SocialIcons';
 import { Product, ProductCategory, AdBanner, Campaign, PromoVideo, DeliveryZone, Order, OrderStatus, AdminUser } from '../types';
 import { CATEGORIES } from '../data/catalog';
 import { formatKwanza, STORE_CONFIG } from '../config/storeConfig';
+import { buildWhatsAppUrl } from '../utils/whatsapp';
 import {
   exportOrdersAccountingCSV,
   exportCatalogInventoryCSV,
@@ -69,7 +70,7 @@ import { LogoUploadModal } from '../components/admin/LogoUploadModal';
 import { AdminUsersManager } from '../components/admin/AdminUsersManager';
 import { OfflineSyncPanel } from '../components/admin/OfflineSyncPanel';
 import { BrandLogo } from '../components/BrandLogo';
-import { getEmbedVideoUrl, getYouTubeThumbnail } from '../lib/productsStore';
+import { resolveVideoMedia, getYouTubeThumbnail } from '../lib/productsStore';
 
 interface AdminDashboardViewProps {
   products: Product[];
@@ -855,9 +856,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         });
 
                         const cleanPhone = (order.customer.phone || '').replace(/\D/g, '');
-                        const waLink = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(
-                          `Olá ${order.customer.name}! Informamos que a sua encomenda ${order.orderNumber} da Loja Sem Saída encontra-se: ${order.status}. Total: ${formatKwanza(order.total)}.`
-                        )}`;
+                        const waLink = buildWhatsAppUrl(
+                          `Olá ${order.customer.name}! Informamos que a sua encomenda ${order.orderNumber} da Loja Sem Saída encontra-se: ${order.status}. Total: ${formatKwanza(order.total)}.`,
+                          order.customer.phone
+                        );
 
                         return (
                           <tr key={order.id} className="hover:bg-gray-50/80 transition">
@@ -1830,7 +1832,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   </h3>
                 </div>
                 <p className="text-xs text-gray-600 mt-1">
-                  Suba vídeos gravados do telemóvel/computador (.mp4, .webm) ou use links do YouTube/TikTok para demonstrar funcionamento e montagem.
+                  Suba vídeos curtos (.mp4, .webm) ou adicione e atualize links do YouTube, TikTok, Instagram, Facebook, Vimeo e Google Drive.
                 </p>
               </div>
 
@@ -1843,19 +1845,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 className="px-4 py-2.5 bg-[#70375E] hover:bg-[#582749] text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-xs shrink-0 active:scale-95"
               >
                 <Upload className="w-3.5 h-3.5 text-[#ECA172]" />
-                <span>Subir Vídeo de Demonstração</span>
+                <span>Adicionar Vídeo ou Link</span>
               </button>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {videos.map((v) => {
-                const embed = getEmbedVideoUrl(v.videoUrl);
-                const isDirect =
-                  v.videoUrl.startsWith('data:video/') ||
-                  v.videoUrl.startsWith('blob:') ||
-                  v.videoUrl.endsWith('.mp4') ||
-                  v.videoUrl.endsWith('.webm') ||
-                  v.videoUrl.endsWith('.mov');
+                const media = resolveVideoMedia(v.videoUrl);
 
                 return (
                   <div
@@ -1864,17 +1860,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   >
                     {/* Video Player / Thumbnail */}
                     <div className="aspect-video bg-black relative">
-                      {embed && embed.includes('youtube.com/embed') ? (
+                      {media.mode === 'iframe' ? (
                         <iframe
-                          src={embed}
+                          src={media.src}
                           title={v.title}
                           className="w-full h-full border-0"
                           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                           allowFullScreen
                         />
-                      ) : isDirect ? (
+                      ) : media.mode === 'video' ? (
                         <video
-                          src={v.videoUrl}
+                          src={media.src}
                           controls
                           poster={v.thumbnailUrl}
                           className="w-full h-full object-cover"
@@ -1887,13 +1883,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                             className="w-full h-full object-cover"
                           />
                           <a
-                            href={v.videoUrl}
+                            href={media.originalUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="absolute inset-0 flex items-center justify-center bg-black/40 hover:bg-black/20 transition group"
+                            title={media.actionLabel}
                           >
                             <div className="w-12 h-12 rounded-full bg-white/90 text-[#70375E] flex items-center justify-center shadow-lg group-hover:scale-110 transition">
-                              <Video className="w-6 h-6" />
+                              <Play className="w-6 h-6 ml-0.5" />
                             </div>
                           </a>
                         </div>
@@ -1903,12 +1900,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     {/* Content */}
                     <div className="p-4 flex-1 flex flex-col justify-between space-y-2">
                       <div>
-                        <div className="flex items-center justify-between text-[11px] mb-1">
-                          <span className="text-gray-500 font-medium capitalize">
-                            {v.category ? v.category.replace('-', ' ') : 'Apresentação Geral'}
+                        <div className="flex items-center justify-between text-[11px] mb-1 gap-2">
+                          <span className="text-gray-500 font-medium capitalize truncate">
+                            {v.category ? v.category.replace('-', ' ') : 'Apresentação Geral'} • {media.platformLabel}
                           </span>
                           <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
                               v.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'
                             }`}
                           >
@@ -2192,6 +2189,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       {/* MODAL: Formulário de Vídeo */}
       {isVideoModalOpen && (
         <VideoFormModal
+          key={videoEditing?.id || 'new-video'}
           isOpen={isVideoModalOpen}
           onClose={() => {
             setIsVideoModalOpen(false);

@@ -83,28 +83,40 @@ export async function registerOrder(
     receiptNumber: undefined,
   };
 
+  // Persist locally immediately so order history and offline resilience are never lost
+  saveOrderLocally(safeOrder);
+
   try {
-    const res = await fetch('/api/orders', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Idempotency-Key': safeOrder.id,
-      },
-      body: JSON.stringify({ ...safeOrder, idempotencyKey: safeOrder.id }),
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    let res: Response;
+    try {
+      res = await fetch('/api/orders', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Idempotency-Key': safeOrder.id,
+        },
+        body: JSON.stringify({ ...safeOrder, idempotencyKey: safeOrder.id }),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
 
     if (res.ok) {
       const data = await res.json();
-      const serverOrder: Order = data.order;
-      saveOrderLocally(serverOrder);
-      return { success: true, id: serverOrder.id, order: serverOrder, offlineQueued: false };
+      if (data?.order) {
+        const serverOrder: Order = data.order;
+        saveOrderLocally(serverOrder);
+        return { success: true, id: serverOrder.id, order: serverOrder, offlineQueued: false };
+      }
     }
   } catch {
     // Fall through to resilient offline queue below
   }
 
-  // Offline-first fallback: save locally AND enqueue for idempotent sync when connection returns
-  saveOrderLocally(safeOrder);
+  // Offline-first fallback: enqueue for idempotent background sync when connection returns
   await enqueueSyncOperation({
     entity: 'order',
     action: 'UPSERT',

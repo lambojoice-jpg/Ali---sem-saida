@@ -18,7 +18,7 @@ import {
 import { Product, ProductCategory, ProductStatus, TroubleshootingTip } from '../../types';
 import { CATEGORIES } from '../../data/catalog';
 import { formatKwanza } from '../../config/storeConfig';
-import { getEmbedVideoUrl } from '../../lib/productsStore';
+import { resolveVideoMedia } from '../../lib/productsStore';
 
 interface ProductFormModalProps {
   isOpen: boolean;
@@ -467,7 +467,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
             <div className="space-y-1.5">
               <label className="font-bold text-gray-700 text-xs flex items-center justify-between">
-                <span>Link do Vídeo (YouTube, Shorts, Vimeo ou MP4)</span>
+                <span>Link do Vídeo (YouTube, TikTok, Instagram, Facebook, Vimeo ou MP4)</span>
                 {videoUrl && (
                   <button
                     type="button"
@@ -482,45 +482,63 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 type="url"
                 value={videoUrl}
                 onChange={(e) => setVideoUrl(e.target.value)}
-                placeholder="Ex: https://www.youtube.com/watch?v=... ou https://youtube.com/shorts/... ou https://meusite.com/video.mp4"
+                placeholder="Ex: https://www.youtube.com/watch?v=... | https://www.tiktok.com/@.../video/... | https://www.instagram.com/reel/..."
                 className="w-full px-3.5 py-2.5 bg-white border border-gray-300 rounded-xl focus:bg-white focus:ring-2 focus:ring-[#70375E] focus:outline-none font-mono text-xs"
               />
             </div>
 
             {/* Live Video Preview in Admin Form */}
-            {videoUrl.trim() ? (
-              <div className="space-y-2 pt-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-gray-800">
-                  <Play className="w-3.5 h-3.5 text-[#70375E]" />
-                  <span>Pré-visualização do Vídeo na Loja:</span>
+            {videoUrl.trim() ? (() => {
+              const previewMedia = resolveVideoMedia(videoUrl);
+              return (
+                <div className="space-y-2 pt-2">
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold text-gray-800">
+                    <div className="flex items-center gap-1.5">
+                      <Play className="w-3.5 h-3.5 text-[#70375E]" />
+                      <span>Pré-visualização do Vídeo na Loja:</span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full bg-[#FAF0F5] text-[#70375E] border border-[#70375E]/20 text-[10px] font-bold">
+                      {previewMedia.platformLabel}
+                    </span>
+                  </div>
+                  <div className="aspect-video w-full rounded-2xl overflow-hidden bg-black border border-gray-300 shadow-inner">
+                    {previewMedia.mode === 'iframe' ? (
+                      <iframe
+                        src={previewMedia.src}
+                        title="Pré-visualização de Utilização"
+                        className="w-full h-full border-0"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                      />
+                    ) : previewMedia.mode === 'video' ? (
+                      <video
+                        src={previewMedia.src}
+                        controls
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center text-white gap-2 bg-neutral-900">
+                        <span className="text-xs font-bold">{previewMedia.platformLabel}</span>
+                        <a
+                          href={previewMedia.originalUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1.5 rounded-xl bg-[#70375E] text-white text-xs font-bold"
+                        >
+                          {previewMedia.actionLabel}
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-gray-500">
+                    Este reprodutor aparecerá automaticamente na aba <strong>&quot;Vídeo de Uso&quot;</strong> na página do artigo.
+                  </p>
                 </div>
-                <div className="aspect-video w-full rounded-2xl overflow-hidden bg-black border border-gray-300 shadow-inner">
-                  {getEmbedVideoUrl(videoUrl) &&
-                  (getEmbedVideoUrl(videoUrl)!.includes('youtube.com/embed') ||
-                    getEmbedVideoUrl(videoUrl)!.includes('player.vimeo.com')) ? (
-                    <iframe
-                      src={getEmbedVideoUrl(videoUrl)!}
-                      title="Pré-visualização de Utilização"
-                      className="w-full h-full border-0"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
-                    />
-                  ) : (
-                    <video
-                      src={videoUrl}
-                      controls
-                      className="w-full h-full object-contain"
-                    />
-                  )}
-                </div>
-                <p className="text-[11px] text-gray-500">
-                  Este reprodutor aparecerá automaticamente na aba <strong>&quot;Vídeo de Uso&quot;</strong> na página do artigo.
-                </p>
-              </div>
-            ) : (
+              );
+            })() : (
               <div className="text-[11px] text-gray-500 bg-white/70 p-2.5 rounded-xl border border-gray-200/80 flex items-center gap-2">
                 <span className="p-1 rounded-md bg-emerald-50 text-emerald-700 font-bold shrink-0">Dica:</span>
-                <span>Pode colar links de vídeos normais do YouTube ou <em>Shorts</em> que demonstrem como ligar, limpar ou utilizar o equipamento.</span>
+                <span>Pode colar links do YouTube, YouTube Shorts, TikTok, Instagram Reels, Facebook, Vimeo, Google Drive ou ficheiros .mp4.</span>
               </div>
             )}
           </div>

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Megaphone, Play, Sparkles, Tag } from 'lucide-react';
 import { Campaign, CampaignSeason } from '../types';
-import { getEmbedVideoUrl } from '../lib/productsStore';
+import { resolveVideoMedia } from '../lib/productsStore';
 
 interface CampaignBannerProps {
   campaigns: Campaign[];
@@ -41,18 +41,10 @@ export const CampaignBanner: React.FC<CampaignBannerProps> = ({ campaigns }) => 
   const bgColor = current.bgColor || '#70375E';
   const textColor = current.textColor || '#FFFFFF';
   const hasMedia = current.mediaType !== 'none' && Boolean(current.mediaUrl?.trim());
-  const embedUrl =
+  const campaignMedia =
     current.mediaType === 'video' && current.mediaUrl
-      ? getEmbedVideoUrl(current.mediaUrl)
+      ? resolveVideoMedia(current.mediaUrl)
       : null;
-  const isDirectVideo =
-    current.mediaType === 'video' &&
-    Boolean(
-      current.mediaUrl &&
-        (current.mediaUrl.startsWith('data:video/') ||
-          current.mediaUrl.startsWith('blob:') ||
-          /\.(mp4|webm|mov|ogg)(\?|$)/i.test(current.mediaUrl))
-    );
 
   const handleNext = () => {
     setActiveIndex((prev) => (prev + 1) % activeCampaigns.length);
@@ -171,19 +163,19 @@ export const CampaignBanner: React.FC<CampaignBannerProps> = ({ campaigns }) => 
               </a>
             )}
 
-            {current.mediaType === 'video' && current.mediaUrl && (
+            {current.mediaType === 'video' && campaignMedia && (
               <div className="aspect-video w-full max-h-[340px] bg-black">
-                {embedUrl && (embedUrl.includes('youtube.com/embed') || embedUrl.includes('player.vimeo.com')) ? (
+                {campaignMedia.mode === 'iframe' ? (
                   <iframe
-                    src={embedUrl}
+                    src={campaignMedia.src}
                     title={current.title}
                     className="w-full h-full border-0"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     allowFullScreen
                   />
-                ) : isDirectVideo ? (
+                ) : campaignMedia.mode === 'video' ? (
                   <video
-                    src={current.mediaUrl}
+                    src={campaignMedia.src}
                     controls
                     playsInline
                     className="w-full h-full object-contain"
@@ -191,13 +183,13 @@ export const CampaignBanner: React.FC<CampaignBannerProps> = ({ campaigns }) => 
                 ) : (
                   <div className="w-full h-full flex items-center justify-center p-6 text-center text-white">
                     <a
-                      href={current.mediaUrl}
+                      href={campaignMedia.originalUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="px-4 py-2 rounded-xl bg-white text-[#70375E] font-bold text-xs inline-flex items-center gap-2"
                     >
                       <Play className="w-4 h-4" />
-                      <span>Abrir Vídeo da Campanha</span>
+                      <span>{campaignMedia.actionLabel}</span>
                     </a>
                   </div>
                 )}

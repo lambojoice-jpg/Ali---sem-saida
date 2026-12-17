@@ -493,6 +493,38 @@ export function setCustomLogo(logoUrl: string | null): void {
   persistState(s);
 }
 
+export function replaceCatalogSnapshot(payload: {
+  products?: Product[];
+  banners?: AdBanner[];
+  videos?: PromoVideo[];
+  campaigns?: Campaign[];
+  deliveryZones?: DeliveryZone[];
+  customLogo?: string | null;
+}) {
+  const s = getStoreState();
+  if (Array.isArray(payload.products) && payload.products.length > 0) {
+    s.products = payload.products;
+  }
+  if (Array.isArray(payload.banners)) {
+    s.banners = payload.banners;
+  }
+  if (Array.isArray(payload.videos)) {
+    s.videos = payload.videos;
+  }
+  if (Array.isArray(payload.campaigns)) {
+    s.campaigns = payload.campaigns;
+  }
+  if (Array.isArray(payload.deliveryZones) && payload.deliveryZones.length > 0) {
+    s.deliveryZones = payload.deliveryZones;
+  }
+  if (payload.customLogo !== undefined) {
+    s.customLogo = payload.customLogo || null;
+  }
+  persistState(s);
+  notifyCatalogChange();
+  return s;
+}
+
 /* =====================================================================
    Server-Authoritative Orders & Approval-Gated Invoices / Receipts
    ===================================================================== */

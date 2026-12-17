@@ -57,6 +57,7 @@ import {
   removeDeliveryZone,
   removeProduct,
   removeVideo,
+  replaceCatalogSnapshot,
   resetDeliveryZones,
   resetProductsToFactory,
   setCustomLogo,
@@ -819,12 +820,48 @@ app.delete('/api/admin/banners/:id', requireAdminAuth, (req, res) => {
 });
 
 app.post('/api/admin/videos', requireAdminAuth, (req, res) => {
-  if (!req.body?.id || !req.body?.title) {
-    res.status(400).json({ error: 'Dados do vídeo inválidos.' });
+  const video = req.body;
+  if (!video?.id || !video?.title || !video?.videoUrl) {
+    res.status(400).json({ error: 'Dados do vídeo inválidos (título e link obrigatórios).' });
     return;
   }
-  const videos = upsertVideo(req.body);
-  res.json({ success: true, videos, version: getStoreState().version });
+  const rawUrl = String(video.videoUrl).trim();
+  const isHttpUrl = /^https?:\/\//i.test(rawUrl);
+  const isLocalPath = rawUrl.startsWith('/uploads/');
+  const isDataVideo = rawUrl.startsWith('data:video/');
+  if (!isHttpUrl && !isLocalPath && !isDataVideo) {
+    res.status(400).json({ error: 'Link de vídeo inválido. Use YouTube, TikTok, Instagram, Facebook, Vimeo ou MP4.' });
+    return;
+  }
+  if (isDataVideo && rawUrl.length > 2_800_000) {
+    res.status(400).json({ error: 'Vídeo demasiado grande. Utilize link do YouTube, TikTok, Instagram ou Facebook.' });
+    return;
+  }
+  const videos = upsertVideo({
+    ...video,
+    title: String(video.title).trim().slice(0, 200),
+    videoUrl: rawUrl,
+    updatedAt: new Date().toISOString(),
+    createdAt: video.createdAt || new Date().toISOString(),
+  });
+  res.json({ success: true, videos, version: getStoreState().version, persistent: true });
+});
+
+app.post('/api/admin/push-catalog', requireAdminAuth, (req, res) => {
+  const updated = replaceCatalogSnapshot(req.body || {});
+  res.json({
+    success: true,
+    persistent: true,
+    engine: 'server-json-atomic',
+    version: updated.version,
+    counts: {
+      products: updated.products.length,
+      banners: updated.banners.length,
+      videos: updated.videos.length,
+      campaigns: updated.campaigns.length,
+      deliveryZones: updated.deliveryZones.length,
+    },
+  });
 });
 
 app.delete('/api/admin/videos/:id', requireAdminAuth, (req, res) => {

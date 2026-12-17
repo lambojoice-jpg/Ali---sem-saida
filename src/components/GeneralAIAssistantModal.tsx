@@ -18,6 +18,7 @@ import { WhatsAppIcon } from './SocialIcons';
 import { Product } from '../types';
 import { askProductAI, ChatMessage, sanitizeAIText } from '../lib/aiService';
 import { STORE_CONFIG } from '../config/storeConfig';
+import { openWhatsAppChat } from '../utils/whatsapp';
 
 interface GeneralAIAssistantModalProps {
   isOpen: boolean;
@@ -123,13 +124,9 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
   };
 
   const handleWhatsAppHelp = (customText?: string) => {
-    const text = encodeURIComponent(
+    openWhatsAppChat(
       customText ||
         'Olá, Sem Saída! Gostaria de falar com um atendente da loja para tirar dúvidas e fazer encomendas com entrega em Luanda.'
-    );
-    window.open(
-      `https://wa.me/${STORE_CONFIG.phonePrimary.replace(/[^0-9]/g, '')}?text=${text}`,
-      '_blank'
     );
   };
 

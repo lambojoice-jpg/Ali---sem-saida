@@ -34,7 +34,7 @@ import { ProductCard } from '../components/ProductCard';
 import { PWAInstallBanner } from '../components/PWAInstallBanner';
 import { BrandLogo } from '../components/BrandLogo';
 import { STORE_CONFIG } from '../config/storeConfig';
-import { getEmbedVideoUrl, getYouTubeThumbnail } from '../lib/productsStore';
+import { resolveVideoMedia, getYouTubeThumbnail } from '../lib/productsStore';
 
 interface HomeViewProps {
   products: Product[];
@@ -618,87 +618,151 @@ export const HomeView: React.FC<HomeViewProps> = ({
       )}
 
       {/* Video Playback Modal */}
-      {selectedVideoToPlay && (
-        <div
-          id="video-player-modal"
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-xs"
-          onClick={() => setSelectedVideoToPlay(null)}
-        >
+      {selectedVideoToPlay && (() => {
+        const media = resolveVideoMedia(selectedVideoToPlay.videoUrl);
+        const iframeSrc =
+          media.mode === 'iframe'
+            ? media.platform === 'youtube' || media.platform === 'vimeo'
+              ? `${media.src}${media.src.includes('?') ? '&' : '?'}autoplay=1`
+              : media.src
+            : '';
+
+        const actionBtnClass =
+          media.platform === 'youtube'
+            ? 'bg-red-600 hover:bg-red-700'
+            : media.platform === 'tiktok'
+            ? 'bg-neutral-800 hover:bg-black border border-white/15'
+            : media.platform === 'instagram'
+            ? 'bg-pink-600 hover:bg-pink-700'
+            : media.platform === 'facebook'
+            ? 'bg-blue-600 hover:bg-blue-700'
+            : 'bg-[#70375E] hover:bg-[#582749]';
+
+        const renderPlatformIcon = () => {
+          if (media.platform === 'youtube') return <YouTubeIcon className="w-4 h-4 rounded-xs" />;
+          if (media.platform === 'tiktok') return <TikTokIcon className="w-4 h-4 rounded-xs" />;
+          if (media.platform === 'instagram') return <InstagramIcon className="w-4 h-4 rounded-xs" />;
+          if (media.platform === 'facebook') return <FacebookIcon className="w-4 h-4 rounded-xs" />;
+          return <Play className="w-3.5 h-3.5" />;
+        };
+
+        return (
           <div
-            className="w-full max-w-2xl bg-neutral-950 rounded-3xl overflow-hidden shadow-2xl border border-white/10"
-            onClick={(e) => e.stopPropagation()}
+            id="video-player-modal"
+            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-xs"
+            onClick={() => setSelectedVideoToPlay(null)}
           >
-            <div className="p-3 sm:p-4 bg-[#70375E] text-white flex items-center justify-between">
-              <div className="flex items-center gap-2 min-w-0">
-                <Video className="w-4 h-4 text-emerald-300 shrink-0" />
-                <h3 className="font-bold text-xs sm:text-sm truncate">
-                  {selectedVideoToPlay.title}
-                </h3>
+            <div
+              className="w-full max-w-2xl bg-neutral-950 rounded-3xl overflow-hidden shadow-2xl border border-white/10"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="p-3 sm:p-4 bg-[#70375E] text-white flex items-center justify-between">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Video className="w-4 h-4 text-emerald-300 shrink-0" />
+                  <h3 className="font-bold text-xs sm:text-sm truncate">
+                    {selectedVideoToPlay.title}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedVideoToPlay(null)}
+                  className="p-1 rounded-full bg-white/10 hover:bg-white/20 text-white transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedVideoToPlay(null)}
-                className="p-1 rounded-full bg-white/10 hover:bg-white/20 text-white transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            <div className="aspect-video bg-black">
-              {getEmbedVideoUrl(selectedVideoToPlay.videoUrl) &&
-              getEmbedVideoUrl(selectedVideoToPlay.videoUrl)!.includes('youtube.com/embed') ? (
-                <iframe
-                  src={`${getEmbedVideoUrl(selectedVideoToPlay.videoUrl)}${
-                    getEmbedVideoUrl(selectedVideoToPlay.videoUrl)!.includes('?') ? '&' : '?'
-                  }autoplay=1`}
-                  title={selectedVideoToPlay.title}
-                  className="w-full h-full border-0"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowFullScreen
-                />
-              ) : (
-                <video
-                  src={selectedVideoToPlay.videoUrl}
-                  controls
-                  autoPlay
-                  className="w-full h-full object-contain"
-                />
-              )}
-            </div>
+              <div className="aspect-video bg-black">
+                {media.mode === 'iframe' ? (
+                  <iframe
+                    src={iframeSrc}
+                    title={selectedVideoToPlay.title}
+                    className="w-full h-full border-0"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                  />
+                ) : media.mode === 'video' ? (
+                  <video
+                    src={media.src}
+                    controls
+                    autoPlay
+                    poster={selectedVideoToPlay.thumbnailUrl}
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <div className="w-full h-full relative flex flex-col items-center justify-center text-center p-6 bg-neutral-900">
+                    {selectedVideoToPlay.thumbnailUrl && (
+                      <img
+                        src={selectedVideoToPlay.thumbnailUrl}
+                        alt={selectedVideoToPlay.title}
+                        className="absolute inset-0 w-full h-full object-cover opacity-30"
+                      />
+                    )}
+                    <div className="relative z-10 space-y-3 max-w-sm">
+                      <span className="inline-block px-3 py-1 rounded-full bg-white/15 text-white text-[11px] font-bold">
+                        {media.platformLabel}
+                      </span>
+                      <p className="text-xs text-gray-200">
+                        Clique no botão abaixo para assistir este vídeo diretamente na rede oficial.
+                      </p>
+                      <a
+                        href={media.originalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-white font-bold text-xs shadow-lg transition ${actionBtnClass}`}
+                      >
+                        {renderPlatformIcon()}
+                        <span>{media.actionLabel}</span>
+                      </a>
+                    </div>
+                  </div>
+                )}
+              </div>
 
-            <div className="p-4 bg-neutral-900 text-white/90 border-t border-white/10 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 flex-wrap">
-                  {selectedVideoToPlay.badge && (
-                    <span className="text-[11px] font-bold text-white bg-[#70375E] px-2.5 py-0.5 rounded-md border border-pink-400/30">
-                      {selectedVideoToPlay.badge}
-                    </span>
-                  )}
-                  {selectedVideoToPlay.category && (
-                    <span className="text-[10px] font-bold text-gray-300 bg-white/10 px-2 py-0.5 rounded-md capitalize">
-                      {selectedVideoToPlay.category.replace('-', ' ')}
-                    </span>
+              <div className="p-4 bg-neutral-900 text-white/90 border-t border-white/10 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {selectedVideoToPlay.badge && (
+                      <span className="text-[11px] font-bold text-white bg-[#70375E] px-2.5 py-0.5 rounded-md border border-pink-400/30">
+                        {selectedVideoToPlay.badge}
+                      </span>
+                    )}
+                    {selectedVideoToPlay.category && (
+                      <span className="text-[10px] font-bold text-gray-300 bg-white/10 px-2 py-0.5 rounded-md capitalize">
+                        {selectedVideoToPlay.category.replace('-', ' ')}
+                      </span>
+                    )}
+                  </div>
+                  {media.originalUrl && !media.originalUrl.startsWith('data:video/') && (
+                    <a
+                      href={media.originalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-white font-bold text-xs shadow-xs transition ${actionBtnClass}`}
+                    >
+                      {renderPlatformIcon()}
+                      <span>{media.actionLabel}</span>
+                    </a>
                   )}
                 </div>
-                <a
-                  href={selectedVideoToPlay.videoUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-xs transition"
-                >
-                  <YouTubeIcon className="w-4 h-4 rounded-xs" />
-                  <span>Ver no YouTube</span>
-                </a>
+                {selectedVideoToPlay.description && (
+                  <p className="text-xs text-gray-300 leading-relaxed">
+                    {selectedVideoToPlay.description}
+                  </p>
+                )}
+                {media.mode === 'iframe' &&
+                  (media.platform === 'tiktok' ||
+                    media.platform === 'instagram' ||
+                    media.platform === 'facebook') && (
+                    <p className="text-[11px] text-gray-400">
+                      Se a rede social restringir a reprodução incorporada neste navegador, clique em <strong>{media.actionLabel}</strong>.
+                    </p>
+                  )}
               </div>
-              {selectedVideoToPlay.description && (
-                <p className="text-xs text-gray-300 leading-relaxed">
-                  {selectedVideoToPlay.description}
-                </p>
-              )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Storytelling - Cena 03: Confiança & Garantia Absoluta */}
       <div className="space-y-3 pt-2">
