@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import QRCode from 'qrcode';
-import { STORE_CONFIG } from '../src/config/storeConfig';
+import { STORE_CONFIG } from '../src/config/storeConfig.js';
 
 const FIREBASE_PROJECT_ID = 'uplifted-reducer-9pthm';
 const FIRESTORE_DATABASE_ID = 'ai-studio-semsadalojaonlin-8c509a8b-4546-45ea-9579-d6f5c7845e02';
