@@ -3,6 +3,34 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/api/catalog",
+      "destination": "/api/store?path=/api/catalog"
+    },
+    {
+      "source": "/api/products",
+      "destination": "/api/store?path=/api/products"
+    },
+    {
+      "source": "/api/store-status",
+      "destination": "/api/store?path=/api/store-status"
+    },
+    {
+      "source": "/api/health",
+      "destination": "/api/store?path=/api/health"
+    },
+    {
+      "source": "/api/orders",
+      "destination": "/api/store?path=/api/orders"
+    },
+    {
+      "source": "/api/orders/(.*)",
+      "destination": "/api/store?path=/api/orders/$1"
+    },
+    {
+      "source": "/api/admin/(.*)",
+      "destination": "/api/store?path=/api/admin/$1"
+    },
+    {
       "source": "/sitemap.xml",
       "destination": "/api/sitemap"
     },

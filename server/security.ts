@@ -197,6 +197,46 @@ const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 const activeSessions = new Map<string, AdminSession>();
 const pendingChallenges = new Map<string, AuthChallenge>();
+const revokedTokens = new Set<string>();
+
+function getTokenSigningSecret(): string {
+  return (
+    process.env.INVOICE_SIGNING_SECRET ||
+    process.env.ADMIN_LAYER3_PASSWORD ||
+    crypto.createHash('sha256').update(DEFAULT_LAYER_HASHES.layer3).digest('hex')
+  );
+}
+
+function signStatelessPayload(payload: Record<string, unknown>): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getTokenSigningSecret())
+    .update(encoded)
+    .digest('base64url');
+  return `v1.${encoded}.${sig}`;
+}
+
+function verifyStatelessPayload<T extends Record<string, unknown>>(token: string): T | null {
+  if (!token || !token.startsWith('v1.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [, encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+  const expectedSig = crypto
+    .createHmac('sha256', getTokenSigningSecret())
+    .update(encoded)
+    .digest('base64url');
+  if (!timingSafeStringEqual(sig, expectedSig)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as T;
+    if (typeof parsed.exp === 'number' && Date.now() > parsed.exp) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 export function createAdminSession(options: {
   role: AdminRole;
@@ -204,8 +244,18 @@ export function createAdminSession(options: {
   name: string;
   totpVerified: boolean;
 }): AdminSession {
-  const token = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
+  const expiresAt = now + SESSION_TTL_MS;
+  const token = signStatelessPayload({
+    t: 'adm',
+    id: options.managerId,
+    name: options.name,
+    role: options.role,
+    totp: options.totpVerified,
+    iat: now,
+    exp: expiresAt,
+    jti: crypto.randomBytes(8).toString('hex'),
+  });
   const session: AdminSession = {
     token,
     managerId: options.managerId,
@@ -213,7 +263,7 @@ export function createAdminSession(options: {
     role: options.role,
     createdAt: now,
     lastSeenAt: now,
-    expiresAt: now + SESSION_TTL_MS,
+    expiresAt,
     totpVerified: options.totpVerified,
   };
   activeSessions.set(token, session);
@@ -221,22 +271,50 @@ export function createAdminSession(options: {
 }
 
 export function getAdminSessionByToken(token: string | undefined): AdminSession | null {
-  if (!token) return null;
+  if (!token || revokedTokens.has(token)) return null;
   const session = activeSessions.get(token);
-  if (!session) return null;
   const now = Date.now();
-  if (now > session.expiresAt) {
-    activeSessions.delete(token);
+  if (session) {
+    if (now > session.expiresAt) {
+      activeSessions.delete(token);
+      return null;
+    }
+    session.lastSeenAt = now;
+    session.expiresAt = now + SESSION_TTL_MS;
+    return session;
+  }
+
+  const decoded = verifyStatelessPayload<{
+    t?: string;
+    id?: string;
+    name?: string;
+    role?: AdminRole;
+    totp?: boolean;
+    iat?: number;
+    exp?: number;
+  }>(token);
+  if (!decoded || decoded.t !== 'adm' || !decoded.id || !decoded.name || !decoded.role) {
     return null;
   }
-  session.lastSeenAt = now;
-  session.expiresAt = now + SESSION_TTL_MS;
-  return session;
+
+  const restored: AdminSession = {
+    token,
+    managerId: decoded.id,
+    name: decoded.name,
+    role: decoded.role,
+    createdAt: decoded.iat || now,
+    lastSeenAt: now,
+    expiresAt: decoded.exp || now + SESSION_TTL_MS,
+    totpVerified: Boolean(decoded.totp),
+  };
+  activeSessions.set(token, restored);
+  return restored;
 }
 
 export function revokeAdminSession(token: string | undefined): AdminSession | null {
   if (!token) return null;
-  const existing = activeSessions.get(token) || null;
+  revokedTokens.add(token);
+  const existing = getAdminSessionByToken(token);
   activeSessions.delete(token);
   return existing;
 }
@@ -244,6 +322,7 @@ export function revokeAdminSession(token: string | undefined): AdminSession | nu
 export function revokeSessionsByManagerId(managerId: string): void {
   for (const [token, session] of activeSessions.entries()) {
     if (session.managerId === managerId && session.role !== 'MASTER_ADMIN') {
+      revokedTokens.add(token);
       activeSessions.delete(token);
     }
   }
@@ -288,32 +367,59 @@ export function getActiveSessionsSummary() {
 }
 
 export function createTotpChallenge(managerId: string, managerName: string): AuthChallenge {
-  const token = crypto.randomBytes(24).toString('base64url');
   const now = Date.now();
+  const expiresAt = now + CHALLENGE_TTL_MS;
+  const token = signStatelessPayload({
+    t: 'chl',
+    managerId,
+    managerName,
+    iat: now,
+    exp: expiresAt,
+    jti: crypto.randomBytes(6).toString('hex'),
+  });
   const challenge: AuthChallenge = {
     token,
     managerId,
     managerName,
     createdAt: now,
-    expiresAt: now + CHALLENGE_TTL_MS,
+    expiresAt,
   };
   pendingChallenges.set(token, challenge);
   return challenge;
 }
 
 export function getTotpChallenge(token: string | undefined): AuthChallenge | null {
-  if (!token) return null;
+  if (!token || revokedTokens.has(token)) return null;
   const challenge = pendingChallenges.get(token);
-  if (!challenge) return null;
-  if (Date.now() > challenge.expiresAt) {
-    pendingChallenges.delete(token);
+  if (challenge) {
+    if (Date.now() > challenge.expiresAt) {
+      pendingChallenges.delete(token);
+      return null;
+    }
+    return challenge;
+  }
+  const decoded = verifyStatelessPayload<{
+    t?: string;
+    managerId?: string;
+    managerName?: string;
+    iat?: number;
+    exp?: number;
+  }>(token);
+  if (!decoded || decoded.t !== 'chl' || !decoded.managerId || !decoded.managerName) {
     return null;
   }
-  return challenge;
+  return {
+    token,
+    managerId: decoded.managerId,
+    managerName: decoded.managerName,
+    createdAt: decoded.iat || Date.now(),
+    expiresAt: decoded.exp || Date.now() + CHALLENGE_TTL_MS,
+  };
 }
 
 export function deleteTotpChallenge(token: string | undefined): void {
   if (token) {
+    revokedTokens.add(token);
     pendingChallenges.delete(token);
   }
 }

@@ -35,6 +35,16 @@ export interface InitialTotpSetupResult {
   error?: string;
 }
 
+async function safeJson(res: Response): Promise<Record<string, any>> {
+  try {
+    const text = await res.text();
+    if (!text) return {};
+    return JSON.parse(text) as Record<string, any>;
+  } catch {
+    return {};
+  }
+}
+
 export function useAdminAuth() {
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
   const [totpEnabled, setTotpEnabled] = useState<boolean>(false);
@@ -46,6 +56,15 @@ export function useAdminAuth() {
     } catch {
       // ignore
     }
+    const handleExpired = () => {
+      memoryAdminToken = null;
+      setAdminUser(null);
+      setTotpEnabled(false);
+    };
+    window.addEventListener('semsaida:admin_session_expired', handleExpired);
+    return () => {
+      window.removeEventListener('semsaida:admin_session_expired', handleExpired);
+    };
   }, []);
 
   const loginThreeLayers = useCallback(
@@ -56,12 +75,16 @@ export function useAdminAuth() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ layer1, layer2, layer3 }),
         });
-        const data = await res.json();
+        const data = await safeJson(res);
 
         if (!res.ok || !data.success) {
           return {
             success: false,
-            message: data.error || 'Uma ou mais das 3 camadas de senha estão incorretas.',
+            message:
+              data.error ||
+              (res.status === 404
+                ? 'Serviço de autenticação indisponível neste domínio (404).'
+                : 'Uma ou mais das 3 camadas de senha estão incorretas.'),
           };
         }
 
@@ -92,7 +115,7 @@ export function useAdminAuth() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ challengeToken }),
       });
-      const data = await res.json();
+      const data = await safeJson(res);
       if (!res.ok || !data.success) {
         return {
           success: false,
@@ -123,7 +146,7 @@ export function useAdminAuth() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ challengeToken, code }),
         });
-        const data = await res.json();
+        const data = await safeJson(res);
 
         if (!res.ok || !data.success) {
           return {
@@ -159,7 +182,7 @@ export function useAdminAuth() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ challengeToken }),
         });
-        const data = await res.json();
+        const data = await safeJson(res);
         if (!res.ok || !data.success) {
           return { success: false, error: data.error || 'Não foi possível gerar o QR Code.' };
         }
@@ -179,7 +202,7 @@ export function useAdminAuth() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ challengeToken, code }),
         });
-        const data = await res.json();
+        const data = await safeJson(res);
         if (!res.ok || !data.success) {
           return { success: false, message: data.error || 'Código inválido.' };
         }
@@ -224,7 +247,7 @@ export function useAdminAuth() {
         headers: getAdminAuthHeaders(),
       });
       if (!res.ok) return false;
-      const data = await res.json();
+      const data = await safeJson(res);
       setTotpEnabled(Boolean(data.enabled));
       return Boolean(data.enabled);
     } catch {

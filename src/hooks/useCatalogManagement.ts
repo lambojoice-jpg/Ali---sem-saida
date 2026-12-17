@@ -75,6 +75,18 @@ export function useCatalogManagement() {
       const res = await fetch('/api/catalog');
       if (!res.ok) return;
       const data = await res.json();
+
+      // If running on an ephemeral serverless container with no cloud DB configured
+      // and the server only returned cold seed version 1, avoid wiping local admin edits.
+      if (data.persistent === false && Number(data.version || 1) <= 1) {
+        const syncedOrPending = await localDb.syncQueue
+          .filter((q) => q.entity !== 'order')
+          .count();
+        if (syncedOrPending > 0) {
+          return;
+        }
+      }
+
       if (Array.isArray(data.products) && data.products.length > 0) {
         setProducts(data.products);
         saveProducts(data.products);

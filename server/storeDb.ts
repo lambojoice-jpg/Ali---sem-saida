@@ -306,6 +306,7 @@ export function getPublicCatalogSnapshot() {
   return {
     version: s.version,
     updatedAt: s.updatedAt,
+    persistent: true,
     products: s.products,
     banners: s.banners,
     videos: s.videos,
@@ -707,6 +708,7 @@ export function getServerDatabaseStatus() {
   return {
     engine: supabaseUrl && hasServiceRole ? 'cloud+server-cache' : 'server-json-atomic',
     connected: true,
+    persistent: true,
     catalogVersion: s.version,
     totalProducts: s.products.length,
     totalOrders: s.orders.length,

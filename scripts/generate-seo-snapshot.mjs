@@ -39,6 +39,7 @@ async function main() {
   const categories = catalogMod.CATEGORIES || [];
   const products = catalogMod.PRODUCTS_CATALOG || [];
   const storeConfig = configMod.STORE_CONFIG || {};
+  const deliveryZones = configMod.INITIAL_DELIVERY_ZONES || [];
 
   // Read built dist/index.html if available (post-vite build), else source index.html
   const distIndexPath = path.join(ROOT, 'dist', 'index.html');
@@ -128,8 +129,20 @@ async function main() {
     )};\nconst SEED_PRODUCTS: SeoProduct[] = ${JSON.stringify(publicProducts)};`
   );
 
+  const apiStorePath = path.join(ROOT, 'api', 'store.ts');
+  if (fs.existsSync(apiStorePath)) {
+    const srcStore = fs.readFileSync(apiStorePath, 'utf8');
+    const updatedStore = srcStore.replace(
+      /\/\/ @STORE_SEED_START[\s\S]*?\/\/ @STORE_SEED_END/,
+      `// @STORE_SEED_START\nconst SEED_PRODUCTS: any[] = ${JSON.stringify(
+        products
+      )};\nconst SEED_DELIVERY_ZONES: any[] = ${JSON.stringify(deliveryZones)};\n// @STORE_SEED_END`
+    );
+    fs.writeFileSync(apiStorePath, updatedStore, 'utf8');
+  }
+
   console.log(
-    `[SEO] Updated self-contained Vercel functions (sitemap & seo-page): ${publicProducts.length} products, ${publicCategories.length} categories.`
+    `[SEO] Updated self-contained Vercel functions (sitemap, seo-page, store): ${publicProducts.length} products, ${publicCategories.length} categories, ${deliveryZones.length} zones.`
   );
 }
 

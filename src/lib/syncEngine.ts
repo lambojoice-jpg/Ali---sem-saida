@@ -259,6 +259,19 @@ async function dispatchSingleOperation(
     };
   }
 
+  const handleHttpResponse = (res: Response, allow404 = false) => {
+    if (res.status === 401) {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('semsaida:admin_session_expired'));
+      }
+      return { ok: false, deferredAuth: true };
+    }
+    if (!res.ok && !(allow404 && res.status === 404)) {
+      return { ok: false, error: `Erro ${res.status}` };
+    }
+    return { ok: true };
+  };
+
   switch (item.entity) {
     case 'product': {
       if (item.action === 'DELETE') {
@@ -266,8 +279,7 @@ async function dispatchSingleOperation(
           method: 'DELETE',
           headers: commonHeaders,
         });
-        if (!res.ok && res.status !== 404) return { ok: false, error: `Erro ${res.status}` };
-        return { ok: true };
+        return handleHttpResponse(res, true);
       }
       if (item.action === 'UPDATE_PRICE') {
         const res = await fetch(`/api/admin/products/${encodeURIComponent(item.entityId)}/price`, {
@@ -275,16 +287,14 @@ async function dispatchSingleOperation(
           headers: commonHeaders,
           body: JSON.stringify(item.payload),
         });
-        if (!res.ok) return { ok: false, error: `Erro ${res.status}` };
-        return { ok: true };
+        return handleHttpResponse(res);
       }
       if (item.action === 'RESET') {
         const res = await fetch('/api/admin/products/reset', {
           method: 'POST',
           headers: commonHeaders,
         });
-        if (!res.ok) return { ok: false, error: `Erro ${res.status}` };
-        return { ok: true };
+        return handleHttpResponse(res);
       }
       const p = item.payload as { mainImage?: string; [k: string]: unknown };
       const mainImage = await uploadDataUrlIfNeeded(p.mainImage);
@@ -293,8 +303,7 @@ async function dispatchSingleOperation(
         headers: commonHeaders,
         body: JSON.stringify({ ...p, mainImage }),
       });
-      if (!res.ok) return { ok: false, error: `Erro ${res.status}` };
-      return { ok: true };
+      return handleHttpResponse(res);
     }
 
     case 'banner': {
@@ -303,16 +312,14 @@ async function dispatchSingleOperation(
           method: 'DELETE',
           headers: commonHeaders,
         });
-        if (!res.ok && res.status !== 404) return { ok: false, error: `Erro ${res.status}` };
-        return { ok: true };
+        return handleHttpResponse(res, true);
       }
       const res = await fetch('/api/admin/banners', {
         method: 'POST',
         headers: commonHeaders,
         body: JSON.stringify(item.payload),
       });
-      if (!res.ok) return { ok: false, error: `Erro ${res.status}` };
-      return { ok: true };
+      return handleHttpResponse(res);
     }
 
     case 'video': {
@@ -321,16 +328,14 @@ async function dispatchSingleOperation(
           method: 'DELETE',
           headers: commonHeaders,
         });
-        if (!res.ok && res.status !== 404) return { ok: false, error: `Erro ${res.status}` };
-        return { ok: true };
+        return handleHttpResponse(res, true);
       }
       const res = await fetch('/api/admin/videos', {
         method: 'POST',
         headers: commonHeaders,
         body: JSON.stringify(item.payload),
       });
-      if (!res.ok) return { ok: false, error: `Erro ${res.status}` };
-      return { ok: true };
+      return handleHttpResponse(res);
     }
 
     case 'campaign': {
@@ -339,8 +344,7 @@ async function dispatchSingleOperation(
           method: 'DELETE',
           headers: commonHeaders,
         });
-        if (!res.ok && res.status !== 404) return { ok: false, error: `Erro ${res.status}` };
-        return { ok: true };
+        return handleHttpResponse(res, true);
       }
       const c = item.payload as { mediaType?: string; mediaUrl?: string; [k: string]: unknown };
       const mediaUrl =
@@ -352,8 +356,7 @@ async function dispatchSingleOperation(
         headers: commonHeaders,
         body: JSON.stringify({ ...c, mediaUrl }),
       });
-      if (!res.ok) return { ok: false, error: `Erro ${res.status}` };
-      return { ok: true };
+      return handleHttpResponse(res);
     }
 
     case 'deliveryZone': {
@@ -362,24 +365,21 @@ async function dispatchSingleOperation(
           method: 'DELETE',
           headers: commonHeaders,
         });
-        if (!res.ok && res.status !== 404) return { ok: false, error: `Erro ${res.status}` };
-        return { ok: true };
+        return handleHttpResponse(res, true);
       }
       if (item.action === 'RESET') {
         const res = await fetch('/api/admin/delivery-zones/reset', {
           method: 'POST',
           headers: commonHeaders,
         });
-        if (!res.ok) return { ok: false, error: `Erro ${res.status}` };
-        return { ok: true };
+        return handleHttpResponse(res);
       }
       const res = await fetch('/api/admin/delivery-zones', {
         method: 'POST',
         headers: commonHeaders,
         body: JSON.stringify(item.payload),
       });
-      if (!res.ok) return { ok: false, error: `Erro ${res.status}` };
-      return { ok: true };
+      return handleHttpResponse(res);
     }
 
     case 'order': {
@@ -390,16 +390,14 @@ async function dispatchSingleOperation(
           headers: commonHeaders,
           body: JSON.stringify({ status: payload.status }),
         });
-        if (!res.ok) return { ok: false, error: `Erro ${res.status}` };
-        return { ok: true };
+        return handleHttpResponse(res);
       }
       if (item.action === 'DELETE') {
         const res = await fetch(`/api/admin/orders/${encodeURIComponent(item.entityId)}`, {
           method: 'DELETE',
           headers: commonHeaders,
         });
-        if (!res.ok && res.status !== 404) return { ok: false, error: `Erro ${res.status}` };
-        return { ok: true };
+        return handleHttpResponse(res, true);
       }
       return { ok: true };
     }
@@ -412,8 +410,7 @@ async function dispatchSingleOperation(
         headers: commonHeaders,
         body: JSON.stringify({ logoUrl: uploadedUrl }),
       });
-      if (!res.ok) return { ok: false, error: `Erro ${res.status}` };
-      return { ok: true };
+      return handleHttpResponse(res);
     }
 
     default:
@@ -585,14 +582,17 @@ export function initSyncEngine(): void {
         updatedAt: new Date().toISOString(),
       });
     }
-    // Auto-heal legacy ERROR rows created before auth-deferral fix (401/403/"Aguarda sessão")
+    // Auto-heal legacy ERROR rows created before serverless API / auth-deferral fix (401/403/404/"Aguarda sessão")
     const legacyErrors = await localDb.syncQueue.where('status').equals('ERROR').toArray();
     for (const errRow of legacyErrors) {
       const msg = String(errRow.lastError || '');
       if (
         msg.includes('Aguarda sessão') ||
         msg.includes('Erro 401') ||
-        msg.includes('Erro 403')
+        msg.includes('Erro 403') ||
+        msg.includes('Erro 404') ||
+        msg.includes('404') ||
+        msg.includes('Unexpected token')
       ) {
         await localDb.syncQueue.update(errRow.id, {
           status: 'PENDING',
