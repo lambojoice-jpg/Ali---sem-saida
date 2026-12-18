@@ -751,19 +751,12 @@ function normalizeState(parsed: Partial<StoreState> | null | undefined): StoreSt
     ...base,
     ...parsed,
     version: typeof parsed.version === 'number' ? parsed.version : base.version,
-    products:
-      Array.isArray(parsed.products) && parsed.products.length > 0 ? parsed.products : base.products,
+    products: Array.isArray(parsed.products) ? parsed.products : base.products,
     banners: Array.isArray(parsed.banners) ? parsed.banners : base.banners,
     videos: Array.isArray(parsed.videos) ? parsed.videos : base.videos,
     campaigns: Array.isArray(parsed.campaigns) ? parsed.campaigns : base.campaigns,
-    deliveryZones:
-      Array.isArray(parsed.deliveryZones) && parsed.deliveryZones.length > 0
-        ? parsed.deliveryZones
-        : base.deliveryZones,
-    bankDetails:
-      Array.isArray(parsed.bankDetails) && parsed.bankDetails.length > 0
-        ? parsed.bankDetails
-        : base.bankDetails,
+    deliveryZones: Array.isArray(parsed.deliveryZones) ? parsed.deliveryZones : base.deliveryZones,
+    bankDetails: Array.isArray(parsed.bankDetails) ? parsed.bankDetails : base.bankDetails,
     orders: Array.isArray(parsed.orders) ? parsed.orders : [],
     totp: (() => {
       const envSecret = (process.env.ADMIN_TOTP_SECRET || '').replace(/\s+/g, '').toUpperCase();
@@ -977,40 +970,39 @@ async function loadState(forceExternalRefresh = false): Promise<StoreState> {
   const ttl = forceExternalRefresh ? 0 : 1500;
 
   if (cfg.kind !== 'none') {
-    if (cachedState && now - lastExternalLoadAt < ttl) {
+    if (!forceExternalRefresh && cachedState && now - lastExternalLoadAt < ttl) {
       return cachedState;
     }
+
     const external = await loadFromExternalBackend();
     lastExternalLoadAt = now;
     if (external) {
       cachedState = normalizeState(external);
       return cachedState;
     }
-    if (cachedState) {
-      return cachedState;
-    }
-  } else {
-    // When running without KV/Supabase, always check /tmp for a newer version across warm invocations
-    try {
-      if (fs.existsSync(TMP_DB_FILE)) {
-        const raw = fs.readFileSync(TMP_DB_FILE, 'utf8');
-        const tmpState = normalizeState(JSON.parse(raw));
-        if (!cachedState || (tmpState.version || 0) >= (cachedState.version || 0)) {
-          cachedState = tmpState;
-          return cachedState;
-        }
-      }
-    } catch {
-      // ignore corrupted tmp cache
-    }
-    if (cachedState) {
-      return cachedState;
-    }
+
+    // A configured cloud backend is authoritative. Never silently serve a stale
+    // in-memory snapshot or hydrate an older Firestore catalogue on read failure.
+    throw new Error('CATALOG_PRIMARY_STORE_UNAVAILABLE');
   }
 
-  const fresh = createInitialState();
+  // Development/legacy fallback only when no cloud persistence is configured.
+  try {
+    if (fs.existsSync(TMP_DB_FILE)) {
+      const raw = fs.readFileSync(TMP_DB_FILE, 'utf8');
+      const tmpState = normalizeState(JSON.parse(raw));
+      if (!cachedState || (tmpState.version || 0) >= (cachedState.version || 0)) {
+        cachedState = tmpState;
+        return cachedState;
+      }
+    }
+  } catch {
+    // Ignore corrupted temporary state and continue to the legacy bootstrap.
+  }
 
-  // Opportunistically hydrate published catalog from Firestore if populated
+  if (cachedState) return cachedState;
+
+  const fresh = createInitialState();
   const [fsProducts, fsBanners, fsVideos, fsCampaigns, fsZones, fsMeta] = await Promise.all([
     fetchFirestorePublicCollection('products', 250),
     fetchFirestorePublicCollection('banners', 40),
@@ -1026,12 +1018,8 @@ async function loadState(forceExternalRefresh = false): Promise<StoreState> {
   if (fsZones && fsZones.length > 0) fresh.deliveryZones = fsZones;
   if (fsMeta && fsMeta.length > 0) {
     const settingsDoc = fsMeta.find((d: any) => d.id === 'settings') || fsMeta[0];
-    if (settingsDoc && settingsDoc.customLogo !== undefined) {
-      fresh.customLogo = settingsDoc.customLogo;
-    }
-    if (settingsDoc && Array.isArray(settingsDoc.bankDetails) && settingsDoc.bankDetails.length > 0) {
-      fresh.bankDetails = settingsDoc.bankDetails;
-    }
+    if (settingsDoc && settingsDoc.customLogo !== undefined) fresh.customLogo = settingsDoc.customLogo;
+    if (settingsDoc && Array.isArray(settingsDoc.bankDetails)) fresh.bankDetails = settingsDoc.bankDetails;
   }
 
   cachedState = fresh;
@@ -1182,7 +1170,7 @@ export default async function handler(req: any, res: any) {
     if (method === 'GET' && reqPath === '/api/catalog') {
       const etag = `"cat-v${state.version}"`;
       res.setHeader('ETag', etag);
-      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=0, must-revalidate');
+      res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
       if (req.headers?.['if-none-match'] === etag) {
         res.status(304).end();
         return;
@@ -1205,7 +1193,7 @@ export default async function handler(req: any, res: any) {
     if (method === 'GET' && reqPath === '/api/products') {
       const etag = `"prod-v${state.version}"`;
       res.setHeader('ETag', etag);
-      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=0, must-revalidate');
+      res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
       if (req.headers?.['if-none-match'] === etag) {
         res.status(304).end();
         return;
