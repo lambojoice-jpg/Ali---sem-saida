@@ -1,14 +1,14 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import QRCode from 'qrcode';
-import { STORE_CONFIG } from '../src/config/storeConfig';
+import { STORE_CONFIG } from '../src/config/storeConfig.js';
 import {
   buildDailyClosingSnapshotPayload,
   computeDailyClosingPreview,
   computeDailyClosingReconciliation,
   getTodayLuandaDate,
   isValidBusinessDate,
-} from '../src/utils/dailyClosing';
+} from '../src/utils/dailyClosing.js';
 import type { DailyClosingRecord } from '../src/types';
 
 const FIREBASE_PROJECT_ID = 'uplifted-reducer-9pthm';
