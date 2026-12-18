@@ -43,24 +43,10 @@ import { ensureLocalDbInitialized, localDb, saveCatalogEntityToLocalDb } from '.
 import { enqueueSyncOperation, initSyncEngine } from '../lib/syncEngine';
 import { getAdminAuthHeaders } from './useAdminAuth';
 import {
-  deleteFirestoreCatalogItem,
   saveLogoToFirestore,
   saveBankDetailsToFirestore,
-  subscribeToFirestoreCatalog,
-  upsertFirestoreCatalogItem,
   type CatalogCollectionName,
 } from '../lib/firebase';
-
-function getMaxProductTimestamp(list: Product[]): number {
-  let maxTs = 0;
-  for (const item of list) {
-    const ts = Date.parse(item?.updatedAt || item?.createdAt || '');
-    if (Number.isFinite(ts) && ts > maxTs) {
-      maxTs = ts;
-    }
-  }
-  return maxTs;
-}
 
 export function useCatalogManagement() {
   const [products, setProducts] = useState<Product[]>(() => getStoredProducts());
@@ -72,8 +58,6 @@ export function useCatalogManagement() {
   const [bankDetails, setBankDetails] = useState<BankAccountDetails[]>(() => getStoredBankDetails());
 
   const serverCatalogVersionRef = useRef<number>(0);
-  const serverCatalogUpdatedAtRef = useRef<number>(0);
-  const serverPersistentRef = useRef<boolean>(false);
   const lastLocalMutationAtRef = useRef<number>(0);
   const syncingRef = useRef<boolean>(false);
 
@@ -133,14 +117,11 @@ export function useCatalogManagement() {
       }
 
       const incomingVer = Number(data.version || 0);
-      const incomingUpdatedTs = Date.parse(data.updatedAt || '');
+      // Never let a delayed response roll this client back to an older server catalog.
+      if (!Number.isFinite(incomingVer) || incomingVer < serverCatalogVersionRef.current) return;
       serverCatalogVersionRef.current = incomingVer;
-      serverPersistentRef.current = Boolean(data.persistent);
-      if (Number.isFinite(incomingUpdatedTs)) {
-        serverCatalogUpdatedAtRef.current = incomingUpdatedTs;
-      }
 
-      if (Array.isArray(data.products) && data.products.length > 0) {
+      if (Array.isArray(data.products)) {
         setProducts(data.products);
         saveProducts(data.products);
         void saveCatalogEntityToLocalDb('products', data.products);
@@ -160,7 +141,7 @@ export function useCatalogManagement() {
         saveCampaigns(data.campaigns);
         void saveCatalogEntityToLocalDb('campaigns', data.campaigns);
       }
-      if (Array.isArray(data.deliveryZones) && data.deliveryZones.length > 0) {
+      if (Array.isArray(data.deliveryZones)) {
         setDeliveryZones(data.deliveryZones);
         saveDeliveryZones(data.deliveryZones);
         void saveCatalogEntityToLocalDb('deliveryZones', data.deliveryZones);
@@ -173,7 +154,7 @@ export function useCatalogManagement() {
           resetStoredLogo();
         }
       }
-      if (Array.isArray(data.bankDetails) && data.bankDetails.length > 0) {
+      if (Array.isArray(data.bankDetails)) {
         setBankDetails(data.bankDetails);
         updateStoredBankDetails(data.bankDetails);
       }
@@ -200,74 +181,8 @@ export function useCatalogManagement() {
       void syncFromServer();
     });
 
-    const unsubscribeFirestore = subscribeToFirestoreCatalog(async (remote) => {
-      // Never allow an older Firestore snapshot to overwrite pending local admin edits
-      // or a newer persistent server catalog snapshot (e.g. edited without Firebase Auth)
-      try {
-        await ensureLocalDbInitialized();
-        const pendingCatalogCount = await localDb.syncQueue
-          .where('status')
-          .equals('PENDING')
-          .filter((q) => q.entity !== 'order')
-          .count();
-        if (pendingCatalogCount > 0 || Date.now() - lastLocalMutationAtRef.current < 4000) {
-          return;
-        }
-      } catch {
-        // continue gracefully
-      }
-
-      if (Array.isArray(remote.products) && remote.products.length > 0) {
-        const currentProducts = getStoredProducts();
-        const currentMaxTs = Math.max(
-          getMaxProductTimestamp(currentProducts),
-          serverCatalogUpdatedAtRef.current
-        );
-        const remoteMaxTs = getMaxProductTimestamp(remote.products);
-        const serverIsAuthoritativeAndNewer =
-          (serverPersistentRef.current || serverCatalogVersionRef.current > 1) &&
-          remoteMaxTs > 0 &&
-          currentMaxTs > remoteMaxTs;
-
-        if (!serverIsAuthoritativeAndNewer) {
-          setProducts(remote.products);
-          saveProducts(remote.products);
-          void saveCatalogEntityToLocalDb('products', remote.products);
-        }
-      }
-      if (Array.isArray(remote.banners) && !serverPersistentRef.current) {
-        setBanners(remote.banners);
-        saveBanners(remote.banners);
-        void saveCatalogEntityToLocalDb('banners', remote.banners);
-      }
-      if (Array.isArray(remote.videos) && !serverPersistentRef.current) {
-        setVideos(remote.videos);
-        saveVideos(remote.videos);
-        void saveCatalogEntityToLocalDb('videos', remote.videos);
-      }
-      if (Array.isArray(remote.campaigns) && !serverPersistentRef.current) {
-        setCampaigns(remote.campaigns);
-        saveCampaigns(remote.campaigns);
-        void saveCatalogEntityToLocalDb('campaigns', remote.campaigns);
-      }
-      if (Array.isArray(remote.deliveryZones) && remote.deliveryZones.length > 0 && !serverPersistentRef.current) {
-        setDeliveryZones(remote.deliveryZones);
-        saveDeliveryZones(remote.deliveryZones);
-        void saveCatalogEntityToLocalDb('deliveryZones', remote.deliveryZones);
-      }
-      if (remote.customLogo !== undefined && !serverPersistentRef.current) {
-        setCustomLogo(remote.customLogo);
-        if (remote.customLogo) {
-          updateStoredLogo(remote.customLogo);
-        } else {
-          resetStoredLogo();
-        }
-      }
-      if (Array.isArray(remote.bankDetails) && remote.bankDetails.length > 0 && !serverPersistentRef.current) {
-        setBankDetails(remote.bankDetails);
-        updateStoredBankDetails(remote.bankDetails);
-      }
-    });
+    // The API/KV catalog is the only public source of truth.
+    // Firestore listeners are intentionally not attached to storefront catalog data.
 
     const handleUpdate = () => {
       refreshAll();
@@ -287,15 +202,14 @@ export function useCatalogManagement() {
     window.addEventListener('focus', handleFocusOrVisible);
     document.addEventListener('visibilitychange', handleFocusOrVisible);
 
-    // Gentle periodic revalidation every 25s while tab is visible so visitors see admin updates quickly
+    // Revalidate frequently against the authoritative API so all open browsers converge quickly.
     const pollTimer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         void syncFromServer();
       }
-    }, 25000);
+    }, 10000);
 
     return () => {
-      unsubscribeFirestore();
       window.removeEventListener('semsaida:catalog_updated', handleUpdate);
       window.removeEventListener('storage', handleUpdate);
       window.removeEventListener('semsaida:sync_completed', handleSyncCompleted);
@@ -314,25 +228,9 @@ export function useCatalogManagement() {
     ) => {
       lastLocalMutationAtRef.current = Date.now();
       void saveCatalogEntityToLocalDb(table, updated);
+      // Persist catalogue mutations only through the authenticated API queue.
+      // Do not mirror product data to Firestore: that created a second, competing source.
       void enqueueSyncOperation(syncOp);
-      if (syncOp.action === 'DELETE') {
-        void deleteFirestoreCatalogItem(table, syncOp.entityId).catch(() => {});
-      } else if (syncOp.action === 'UPSERT' && syncOp.payload && typeof syncOp.payload === 'object') {
-        void upsertFirestoreCatalogItem(
-          table,
-          syncOp.entityId,
-          syncOp.payload as Record<string, unknown>
-        ).catch(() => {});
-      } else if (syncOp.action === 'UPDATE_PRICE') {
-        const matched = (updated as Array<{ id?: string }>).find((item) => item?.id === syncOp.entityId);
-        if (matched) {
-          void upsertFirestoreCatalogItem(
-            table,
-            syncOp.entityId,
-            matched as Record<string, unknown>
-          ).catch(() => {});
-        }
-      }
     },
     []
   );
