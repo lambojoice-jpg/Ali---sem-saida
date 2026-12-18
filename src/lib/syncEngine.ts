@@ -296,12 +296,19 @@ async function dispatchSingleOperation(
         });
         return handleHttpResponse(res);
       }
-      const p = item.payload as { mainImage?: string; [k: string]: unknown };
+      const p = item.payload as { mainImage?: string; gallery?: string[]; [k: string]: unknown };
       const mainImage = await uploadDataUrlIfNeeded(p.mainImage);
+      const gallery = Array.isArray(p.gallery)
+        ? (
+            await Promise.all(
+              p.gallery.map((img) => uploadDataUrlIfNeeded(img))
+            )
+          ).filter((img): img is string => Boolean(img))
+        : p.gallery;
       const res = await fetch('/api/admin/products', {
         method: 'POST',
         headers: commonHeaders,
-        body: JSON.stringify({ ...p, mainImage }),
+        body: JSON.stringify({ ...p, mainImage, gallery }),
       });
       return handleHttpResponse(res);
     }
@@ -531,6 +538,9 @@ export async function processSyncQueue(forceRetryErrors = false): Promise<{
 
     if (succeeded > 0) {
       await createAutoBackup('Após sincronização concluída');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('semsaida:sync_completed', { detail: { succeeded } }));
+      }
     }
   } finally {
     isProcessing = false;

@@ -11,7 +11,17 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png', 'logo.png', 'robots.txt'],
+        includeAssets: [
+          'favicon.ico',
+          'icon-48.png',
+          'icon-96.png',
+          'icon-192.png',
+          'icon-512.png',
+          'apple-touch-icon.png',
+          'logo.png',
+          'icon.svg',
+          'robots.txt',
+        ],
         manifest: {
           id: 'ao.semsaida.app',
           name: 'Sem Saída - Loja Online Angola',
@@ -51,7 +61,11 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/^\/api\//, /^\/sitemap\.xml$/, /^\/robots\.txt$/],
           runtimeCaching: [
             {
-              urlPattern: /\/api\/catalog$/i,
+              urlPattern: /\/api\/admin\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /\/api\/(?:catalog|products|store-status)$/i,
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'semsaida-catalog-api-cache',
@@ -62,6 +76,9 @@ export default defineConfig(() => {
                 },
                 cacheableResponse: {
                   statuses: [0, 200],
+                },
+                fetchOptions: {
+                  cache: 'no-store',
                 },
               },
             },

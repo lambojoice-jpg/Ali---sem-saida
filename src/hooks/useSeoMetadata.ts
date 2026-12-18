@@ -106,6 +106,37 @@ function buildBrandSchemas() {
   return [orgSchema, websiteSchema];
 }
 
+function isValidSafeFaviconHref(href?: string | null): href is string {
+  if (!href || typeof href !== 'string') return false;
+  const trimmed = href.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('data:image/')) {
+    return /^data:image\/(png|jpeg|jpg|webp|gif|x-icon|vnd\.microsoft\.icon);base64,/i.test(trimmed);
+  }
+  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function syncDynamicFavicon(customLogo?: string | null) {
+  const existingCustom = document.head.querySelector('link[data-semsaida-custom-icon="true"]') as HTMLLinkElement | null;
+  if (isValidSafeFaviconHref(customLogo)) {
+    const el = existingCustom || document.createElement('link');
+    el.setAttribute('rel', 'icon');
+    el.setAttribute('data-semsaida-custom-icon', 'true');
+    el.setAttribute('href', customLogo.trim());
+    if (!existingCustom) {
+      document.head.appendChild(el);
+    }
+  } else if (existingCustom) {
+    existingCustom.remove();
+  }
+}
+
 interface UseSeoMetadataParams {
   activeTab: NavTab;
   selectedCategory: ProductCategory | null;
@@ -113,6 +144,7 @@ interface UseSeoMetadataParams {
   isCheckoutOpen: boolean;
   isAdminDashboardOpen: boolean;
   isAdminLoginOpen: boolean;
+  customLogo?: string | null;
 }
 
 export function useSeoMetadata({
@@ -122,7 +154,13 @@ export function useSeoMetadata({
   isCheckoutOpen,
   isAdminDashboardOpen,
   isAdminLoginOpen,
+  customLogo,
 }: UseSeoMetadataParams) {
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    syncDynamicFavicon(customLogo);
+  }, [customLogo]);
+
   useEffect(() => {
     if (typeof document === 'undefined') return;
 

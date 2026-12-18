@@ -1,7 +1,15 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import QRCode from 'qrcode';
-import { STORE_CONFIG } from '../src/config/storeConfig.js';
+import { STORE_CONFIG } from '../src/config/storeConfig';
+import {
+  buildDailyClosingSnapshotPayload,
+  computeDailyClosingPreview,
+  computeDailyClosingReconciliation,
+  getTodayLuandaDate,
+  isValidBusinessDate,
+} from '../src/utils/dailyClosing';
+import type { DailyClosingRecord } from '../src/types';
 
 const FIREBASE_PROJECT_ID = 'uplifted-reducer-9pthm';
 const FIRESTORE_DATABASE_ID = 'ai-studio-semsadalojaonlin-8c509a8b-4546-45ea-9579-d6f5c7845e02';
@@ -182,6 +190,7 @@ interface StoreState {
   juniorManagers: StoredJuniorManager[];
   masterTokenVersion?: number;
   auditLogs: any[];
+  dailyClosings: DailyClosingRecord[];
 }
 
 interface AdminSession {
@@ -200,7 +209,8 @@ interface AdminSession {
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 const DEVICE_REMEMBER_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 const DEVICE_COOKIE_NAME = 'semsaida_admin_device';
-const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const CHALLENGE_TTL_MS = 10 * 60 * 1000;
+const TOTP_SETUP_TTL_MS = 10 * 60 * 1000;
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
 function resolveRememberTtlMs(rememberDays?: unknown): { days: number; ttlMs: number } {
@@ -275,6 +285,65 @@ function getTokenSigningSecret(): string {
     process.env.ADMIN_LAYER3_PASSWORD ||
     crypto.createHash('sha256').update(DEFAULT_LAYER_HASHES.layer3).digest('hex')
   );
+}
+
+function getTotpSetupAesKey(): Buffer {
+  return crypto.createHash('sha256').update(`totp-setup:${getTokenSigningSecret()}`).digest();
+}
+
+function createTotpSetupToken(managerId: string, secret: string): string {
+  const now = Date.now();
+  const payload = JSON.stringify({
+    t: 'totp_init',
+    managerId,
+    secret,
+    iat: now,
+    exp: now + TOTP_SETUP_TTL_MS,
+    jti: crypto.randomBytes(6).toString('hex'),
+  });
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getTotpSetupAesKey(), iv);
+  const ciphertext = Buffer.concat([cipher.update(payload, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `ts1.${iv.toString('base64url')}.${tag.toString('base64url')}.${ciphertext.toString('base64url')}`;
+}
+
+function verifyTotpSetupToken(token: string | undefined, expectedManagerId: string): string | null {
+  if (!token || typeof token !== 'string' || !token.startsWith('ts1.') || revokedTokens.has(token)) {
+    return null;
+  }
+  const parts = token.split('.');
+  if (parts.length !== 4) return null;
+  const [, ivB64, tagB64, dataB64] = parts;
+  if (!ivB64 || !tagB64 || !dataB64) return null;
+  try {
+    const iv = Buffer.from(ivB64, 'base64url');
+    const tag = Buffer.from(tagB64, 'base64url');
+    const ciphertext = Buffer.from(dataB64, 'base64url');
+    if (iv.length !== 12 || tag.length !== 16) return null;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getTotpSetupAesKey(), iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(decrypted) as {
+      t?: string;
+      managerId?: string;
+      secret?: string;
+      exp?: number;
+    };
+    if (
+      parsed.t !== 'totp_init' ||
+      parsed.managerId !== expectedManagerId ||
+      typeof parsed.secret !== 'string' ||
+      !parsed.secret ||
+      typeof parsed.exp !== 'number' ||
+      Date.now() > parsed.exp
+    ) {
+      return null;
+    }
+    return parsed.secret;
+  } catch {
+    return null;
+  }
 }
 
 function signStatelessPayload(payload: Record<string, unknown>): string {
@@ -549,7 +618,7 @@ function computeTotpCode(secret: string, counter: number, digits = 6): string {
   return (binary % Math.pow(10, digits)).toString().padStart(digits, '0');
 }
 
-function verifyTotpToken(secret: string, code: string, window = 1): boolean {
+function verifyTotpToken(secret: string, code: string, window = 2): boolean {
   if (!secret || !code) return false;
   const cleanCode = code.replace(/\s+/g, '').trim();
   if (!/^\d{6}$/.test(cleanCode)) return false;
@@ -567,7 +636,7 @@ function buildOtpAuthUri(
   accountName = 'Master Admin Sem Saida',
   issuer = 'Sem Saida Luanda'
 ): string {
-  const label = encodeURIComponent(`${issuer}:${accountName}`);
+  const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(accountName)}`;
   const params = new URLSearchParams({
     secret,
     issuer,
@@ -575,7 +644,7 @@ function buildOtpAuthUri(
     digits: '6',
     period: '30',
   });
-  return `otpauth://totp/${label}?${params.toString()}`;
+  return `otpauth://totp/${label}?${params.toString().replace(/\+/g, '%20')}`;
 }
 
 function generateDocumentVerificationHash(
@@ -590,6 +659,27 @@ function generateDocumentVerificationHash(
     .update(`${orderNumber}|${invoiceNumber}|${receiptNumber}|${total}`)
     .digest('hex')
     .slice(0, 12)
+    .toUpperCase();
+}
+
+function generateDailyClosingIntegrityHash(payload: {
+  id: string;
+  businessDate: string;
+  totalOrders: number;
+  grossSalesTotal: number;
+  totalReceived: number;
+  totalPendingPayment: number;
+  closedAt: string;
+  closedByManagerId: string;
+}): string {
+  const secret = process.env.INVOICE_SIGNING_SECRET || 'semsaida-ao-closing-sig';
+  return crypto
+    .createHmac('sha256', secret)
+    .update(
+      `${payload.id}|${payload.businessDate}|${payload.totalOrders}|${payload.grossSalesTotal}|${payload.totalReceived}|${payload.totalPendingPayment}|${payload.closedAt}|${payload.closedByManagerId}`
+    )
+    .digest('hex')
+    .slice(0, 16)
     .toUpperCase();
 }
 
@@ -650,6 +740,7 @@ function createInitialState(): StoreState {
     juniorManagers: [createDefaultJuniorManager()],
     masterTokenVersion: 1,
     auditLogs: [],
+    dailyClosings: [],
   };
 }
 
@@ -674,14 +765,33 @@ function normalizeState(parsed: Partial<StoreState> | null | undefined): StoreSt
         ? parsed.bankDetails
         : base.bankDetails,
     orders: Array.isArray(parsed.orders) ? parsed.orders : [],
-    totp: parsed.totp
-      ? {
-          enabled: Boolean(parsed.totp.enabled),
-          secret: parsed.totp.secret || null,
+    totp: (() => {
+      const envSecret = (process.env.ADMIN_TOTP_SECRET || '').replace(/\s+/g, '').toUpperCase();
+      if (parsed.totp && parsed.totp.enabled && parsed.totp.secret) {
+        return {
+          enabled: true,
+          secret: parsed.totp.secret,
           pendingSecret: parsed.totp.pendingSecret || null,
           enabledAt: parsed.totp.enabledAt || null,
-        }
-      : base.totp,
+        };
+      }
+      if (envSecret && /^[A-Z2-7]{16,}$/.test(envSecret)) {
+        return {
+          enabled: true,
+          secret: envSecret,
+          pendingSecret: null,
+          enabledAt: parsed.totp?.enabledAt || new Date().toISOString(),
+        };
+      }
+      return parsed.totp
+        ? {
+            enabled: Boolean(parsed.totp.enabled),
+            secret: parsed.totp.secret || null,
+            pendingSecret: parsed.totp.pendingSecret || null,
+            enabledAt: parsed.totp.enabledAt || null,
+          }
+        : base.totp;
+    })(),
     juniorManagers:
       Array.isArray(parsed.juniorManagers) && parsed.juniorManagers.length > 0
         ? parsed.juniorManagers
@@ -689,6 +799,7 @@ function normalizeState(parsed: Partial<StoreState> | null | undefined): StoreSt
     masterTokenVersion:
       typeof parsed.masterTokenVersion === 'number' ? parsed.masterTokenVersion : 1,
     auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
+    dailyClosings: Array.isArray(parsed.dailyClosings) ? parsed.dailyClosings : [],
   };
 }
 
@@ -863,13 +974,12 @@ async function fetchFirestorePublicCollection(colName: string, pageSize = 250): 
 async function loadState(forceExternalRefresh = false): Promise<StoreState> {
   const cfg = getExternalBackendConfig();
   const now = Date.now();
-  const ttl = forceExternalRefresh ? 1200 : 5000;
-
-  if (cachedState && (cfg.kind === 'none' || now - lastExternalLoadAt < ttl)) {
-    return cachedState;
-  }
+  const ttl = forceExternalRefresh ? 0 : 1500;
 
   if (cfg.kind !== 'none') {
+    if (cachedState && now - lastExternalLoadAt < ttl) {
+      return cachedState;
+    }
     const external = await loadFromExternalBackend();
     lastExternalLoadAt = now;
     if (external) {
@@ -879,17 +989,22 @@ async function loadState(forceExternalRefresh = false): Promise<StoreState> {
     if (cachedState) {
       return cachedState;
     }
-  }
-
-  if (!cachedState) {
+  } else {
+    // When running without KV/Supabase, always check /tmp for a newer version across warm invocations
     try {
       if (fs.existsSync(TMP_DB_FILE)) {
         const raw = fs.readFileSync(TMP_DB_FILE, 'utf8');
-        cachedState = normalizeState(JSON.parse(raw));
-        return cachedState;
+        const tmpState = normalizeState(JSON.parse(raw));
+        if (!cachedState || (tmpState.version || 0) >= (cachedState.version || 0)) {
+          cachedState = tmpState;
+          return cachedState;
+        }
       }
     } catch {
       // ignore corrupted tmp cache
+    }
+    if (cachedState) {
+      return cachedState;
     }
   }
 
@@ -1007,7 +1122,7 @@ export default async function handler(req: any, res: any) {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
 
   if (req.method === 'OPTIONS') {
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Idempotency-Key');
     res.status(204).end();
     return;
@@ -1016,6 +1131,12 @@ export default async function handler(req: any, res: any) {
   const reqPath = getNormalizedPath(req);
   const method = String(req.method || 'GET').toUpperCase();
   const isAdminRoute = reqPath.startsWith('/api/admin');
+  const shouldForceFreshLoad =
+    isAdminRoute ||
+    reqPath === '/api/catalog' ||
+    reqPath === '/api/products' ||
+    reqPath === '/api/orders' ||
+    method !== 'GET';
   const cfg = getExternalBackendConfig();
   const isPersistent = cfg.kind !== 'none';
 
@@ -1024,11 +1145,11 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    const state = await loadState(isAdminRoute);
+    const state = await loadState(shouldForceFreshLoad);
 
     /* ---------- PUBLIC HEALTH, STATUS & CATALOG ---------- */
     if (method === 'GET' && (reqPath === '/api/health' || reqPath === '/api/store-status')) {
-      res.setHeader('Cache-Control', 'public, max-age=10');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       const dbStatus = {
         engine:
           cfg.kind === 'kv'
@@ -1059,7 +1180,13 @@ export default async function handler(req: any, res: any) {
     }
 
     if (method === 'GET' && reqPath === '/api/catalog') {
-      res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=30, stale-while-revalidate=120');
+      const etag = `"cat-v${state.version}"`;
+      res.setHeader('ETag', etag);
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=0, must-revalidate');
+      if (req.headers?.['if-none-match'] === etag) {
+        res.status(304).end();
+        return;
+      }
       res.status(200).json({
         version: state.version,
         updatedAt: state.updatedAt,
@@ -1076,7 +1203,13 @@ export default async function handler(req: any, res: any) {
     }
 
     if (method === 'GET' && reqPath === '/api/products') {
-      res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=30, stale-while-revalidate=120');
+      const etag = `"prod-v${state.version}"`;
+      res.setHeader('ETag', etag);
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=0, must-revalidate');
+      if (req.headers?.['if-none-match'] === etag) {
+        res.status(304).end();
+        return;
+      }
       res.status(200).json({
         version: state.version,
         persistent: isPersistent,
@@ -1377,6 +1510,7 @@ export default async function handler(req: any, res: any) {
       if (!state.totp.enabled || !state.totp.secret) {
         res.status(400).json({
           success: false,
+          totpNotEnabled: true,
           error:
             'A 4ª camada (Google Authenticator) ainda não está vinculada. Configure-a abaixo para ativar o Master Admin.',
         });
@@ -1455,52 +1589,68 @@ export default async function handler(req: any, res: any) {
         return;
       }
       if (state.totp.enabled && state.totp.secret) {
-        res
-          .status(403)
-          .json({ error: 'Google Authenticator já está vinculado. Introduza o código de 6 dígitos.' });
+        res.status(403).json({
+          totpAlreadyEnabled: true,
+          error: 'Google Authenticator já está vinculado. Introduza o código de 6 dígitos.',
+        });
         return;
       }
       const secret = generateTotpSecret(20);
       state.totp.pendingSecret = secret;
       await persistState(state);
+      const setupToken = createTotpSetupToken(challenge.managerId, secret);
       const otpauthUri = buildOtpAuthUri(secret, 'Master Admin Sem Saida', 'Sem Saida Luanda');
       const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
         width: 240,
         margin: 2,
         color: { dark: '#451B38', light: '#FFFFFF' },
       });
-      res.status(200).json({ success: true, secret, qrDataUrl });
+      res.status(200).json({ success: true, secret, setupToken, qrDataUrl });
       return;
     }
 
     if (method === 'POST' && reqPath === '/api/admin/auth/confirm-totp-initial') {
-      const { challengeToken, code, rememberDevice = false, rememberDays = 365 } = parseJsonBody(req);
+      const { challengeToken, code, setupToken, rememberDevice = false, rememberDays = 365 } = parseJsonBody(req);
       const challenge = verifyChallengeToken(challengeToken);
       if (!challenge) {
         res.status(401).json({ error: 'Sessão expirada. Introduza novamente as 3 camadas.' });
         return;
       }
+
+      const setupTokenSecret = verifyTotpSetupToken(setupToken, challenge.managerId);
+
       if (state.totp.enabled && state.totp.secret) {
-        res.status(403).json({ error: 'Google Authenticator já se encontra ativo.' });
-        return;
-      }
-      if (!state.totp.pendingSecret) {
-        res
-          .status(400)
-          .json({ error: 'Gere primeiro o QR Code para vincular o Google Authenticator.' });
-        return;
-      }
-      if (!verifyTotpToken(state.totp.pendingSecret, String(code || ''))) {
-        res.status(400).json({
-          error: 'Código incorreto. Verifique a hora do telemóvel e tente o código atual.',
-        });
-        return;
+        const matchesSameSetupRetry =
+          Boolean(setupTokenSecret && timingSafeStringEqual(state.totp.secret, setupTokenSecret)) &&
+          verifyTotpToken(state.totp.secret, String(code || ''));
+        if (!matchesSameSetupRetry) {
+          res.status(403).json({
+            totpAlreadyEnabled: true,
+            error: 'Google Authenticator já se encontra ativo. Introduza o código atual de 6 dígitos.',
+          });
+          return;
+        }
+      } else {
+        const resolvedSecret = setupTokenSecret || state.totp.pendingSecret;
+        if (!resolvedSecret) {
+          res
+            .status(400)
+            .json({ error: 'Gere primeiro o QR Code para vincular o Google Authenticator.' });
+          return;
+        }
+        if (!verifyTotpToken(resolvedSecret, String(code || ''))) {
+          res.status(400).json({
+            error: 'Código incorreto. Verifique a hora do telemóvel e tente o código atual.',
+          });
+          return;
+        }
+        state.totp.secret = resolvedSecret;
+        state.totp.pendingSecret = null;
+        state.totp.enabled = true;
+        state.totp.enabledAt = new Date().toISOString();
       }
 
-      state.totp.secret = state.totp.pendingSecret;
-      state.totp.pendingSecret = null;
-      state.totp.enabled = true;
-      state.totp.enabledAt = new Date().toISOString();
+      if (setupToken) revokedTokens.add(setupToken);
       revokedTokens.add(challengeToken);
       const masterVer = state.masterTokenVersion || 1;
 
@@ -1884,31 +2034,35 @@ export default async function handler(req: any, res: any) {
       const secret = generateTotpSecret(20);
       state.totp.pendingSecret = secret;
       await persistState(state);
+      const setupToken = createTotpSetupToken(adminSession!.managerId, secret);
       const otpauthUri = buildOtpAuthUri(secret, 'Master Admin Sem Saida', 'Sem Saida Luanda');
       const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
         width: 240,
         margin: 2,
         color: { dark: '#451B38', light: '#FFFFFF' },
       });
-      res.status(200).json({ success: true, secret, otpauthUri, qrDataUrl });
+      res.status(200).json({ success: true, secret, setupToken, otpauthUri, qrDataUrl });
       return;
     }
 
     if (reqPath === '/api/admin/totp/confirm' && method === 'POST') {
       if (!requireMaster()) return;
-      const { code } = parseJsonBody(req);
-      if (!state.totp.pendingSecret) {
+      const { code, setupToken } = parseJsonBody(req);
+      const setupTokenSecret = verifyTotpSetupToken(setupToken, adminSession!.managerId);
+      const resolvedSecret = setupTokenSecret || state.totp.pendingSecret;
+      if (!resolvedSecret) {
         res.status(400).json({ error: 'Nenhuma vinculação pendente. Gere primeiro o QR Code.' });
         return;
       }
-      if (!verifyTotpToken(state.totp.pendingSecret, String(code || ''))) {
+      if (!verifyTotpToken(resolvedSecret, String(code || ''))) {
         res.status(400).json({
           error:
             'Código incorreto. Verifique a hora do telemóvel e introduza o código de 6 dígitos atual do Google Authenticator.',
         });
         return;
       }
-      state.totp.secret = state.totp.pendingSecret;
+      if (setupToken) revokedTokens.add(setupToken);
+      state.totp.secret = resolvedSecret;
       state.totp.pendingSecret = null;
       state.totp.enabled = true;
       state.totp.enabledAt = new Date().toISOString();
@@ -1983,7 +2137,7 @@ export default async function handler(req: any, res: any) {
         currentPrice: Math.max(0, current),
         originalPrice: Math.max(0, original),
         discountPercentage: discount > 0 ? discount : undefined,
-        isPromo: discount > 0,
+        isPromo: Boolean(product.isPromo) || discount > 0,
         updatedAt: now,
         createdAt: product.createdAt || now,
       };
@@ -2329,6 +2483,165 @@ export default async function handler(req: any, res: any) {
         res.status(200).json({ success: true });
         return;
       }
+    }
+
+    /* ---------- PROTECTED ADMIN: FECHO DO DIA (DAILY CLOSING & RECONCILIATION) ---------- */
+    if (reqPath === '/api/admin/daily-closings/preview' && method === 'GET') {
+      const rawDate =
+        typeof req.query?.date === 'string' ? req.query.date.trim() : '';
+      const targetDate = rawDate || getTodayLuandaDate();
+      if (!isValidBusinessDate(targetDate)) {
+        res.status(400).json({ error: 'Formato de data inválido. Utilize AAAA-MM-DD.' });
+        return;
+      }
+      const existing = state.dailyClosings.find((c) => c.businessDate === targetDate) || null;
+      const preview = computeDailyClosingPreview(
+        state.orders,
+        targetDate,
+        existing,
+        state.dailyClosings
+      );
+      res.status(200).json({ success: true, todayLuanda: getTodayLuandaDate(), preview });
+      return;
+    }
+
+    if (reqPath === '/api/admin/daily-closings' && method === 'GET') {
+      const fromDate = typeof req.query?.from === 'string' ? req.query.from.trim() : undefined;
+      const toDate = typeof req.query?.to === 'string' ? req.query.to.trim() : undefined;
+      const filtered = [...state.dailyClosings]
+        .filter((c) => {
+          if (fromDate && isValidBusinessDate(fromDate) && c.businessDate < fromDate) return false;
+          if (toDate && isValidBusinessDate(toDate) && c.businessDate > toDate) return false;
+          return true;
+        })
+        .sort((a, b) => b.businessDate.localeCompare(a.businessDate))
+        .map((closing) => ({
+          ...closing,
+          reconciliation: computeDailyClosingReconciliation(state.orders, closing),
+        }));
+      res.status(200).json({
+        success: true,
+        todayLuanda: getTodayLuandaDate(),
+        closings: filtered,
+      });
+      return;
+    }
+
+    if (reqPath === '/api/admin/daily-closings' && method === 'POST') {
+      const body = parseJsonBody(req);
+      const businessDate = String(body?.businessDate || '').trim();
+      const notes = typeof body?.notes === 'string' ? body.notes : undefined;
+      if (!isValidBusinessDate(businessDate)) {
+        res.status(400).json({ error: 'Data de fecho inválida. Utilize o formato AAAA-MM-DD.' });
+        return;
+      }
+      const today = getTodayLuandaDate();
+      if (businessDate > today) {
+        res.status(400).json({
+          error: `Não é possível confirmar o fecho de uma data futura (${businessDate}).`,
+        });
+        return;
+      }
+      if (state.dailyClosings.some((c) => c.businessDate === businessDate)) {
+        addAuditLog(state, {
+          managerId: adminSession.managerId,
+          managerName: adminSession.name,
+          role: adminSession.role,
+          action: 'DAILY_CLOSING_DUPLICATE_BLOCKED',
+          details: `Tentativa bloqueada de fecho duplicado para ${businessDate}`,
+        });
+        await persistState(state);
+        res.status(409).json({
+          error: `O dia ${businessDate} já foi encerrado e selado. Não são permitidos fechos duplicados.`,
+        });
+        return;
+      }
+      if (adminSession.role !== 'MASTER_ADMIN' && businessDate !== today) {
+        addAuditLog(state, {
+          managerId: adminSession.managerId,
+          managerName: adminSession.name,
+          role: adminSession.role,
+          action: 'DAILY_CLOSING_PERMISSION_DENIED',
+          details: `Gestor Júnior tentou fechar data retroativa (${businessDate}) sem autorização Master Admin`,
+        });
+        await persistState(state);
+        res.status(403).json({
+          error: 'Apenas o Master Admin pode confirmar o fecho retroativo de dias anteriores.',
+        });
+        return;
+      }
+
+      const actor = {
+        managerId: adminSession.managerId,
+        name: adminSession.name,
+        role: adminSession.role,
+      };
+      const snapshot = buildDailyClosingSnapshotPayload(state.orders, businessDate, actor, notes);
+      const id = `close_${businessDate}`;
+      const closedAt = new Date().toISOString();
+      const integrityHash = generateDailyClosingIntegrityHash({
+        id,
+        businessDate,
+        totalOrders: snapshot.totalOrders,
+        grossSalesTotal: snapshot.grossSalesTotal,
+        totalReceived: snapshot.totalReceived,
+        totalPendingPayment: snapshot.totalPendingPayment,
+        closedAt,
+        closedByManagerId: actor.managerId,
+      });
+
+      const record: DailyClosingRecord = {
+        ...snapshot,
+        id,
+        closedAt,
+        integrityHash,
+        locked: true,
+      };
+
+      state.dailyClosings.unshift(record);
+      state.dailyClosings.sort((a, b) => b.businessDate.localeCompare(a.businessDate));
+      addAuditLog(state, {
+        managerId: actor.managerId,
+        managerName: actor.name,
+        role: actor.role,
+        action: 'DAILY_CLOSING_CONFIRMED',
+        details: `Fecho confirmado para ${businessDate} (${record.totalOrders} pedidos | Bruto: ${record.grossSalesTotal} Kz | Recebido: ${record.totalReceived} Kz | Pendente: ${record.totalPendingPayment} Kz)`,
+      });
+      await persistState(state);
+
+      const preview = computeDailyClosingPreview(
+        state.orders,
+        businessDate,
+        record,
+        state.dailyClosings
+      );
+      res.status(201).json({
+        success: true,
+        closing: record,
+        preview,
+        message: `Fecho do dia ${record.businessDate} confirmado e selado com sucesso!`,
+      });
+      return;
+    }
+
+    if (
+      (reqPath === '/api/admin/daily-closings' || reqPath.startsWith('/api/admin/daily-closings/')) &&
+      method !== 'GET' &&
+      method !== 'POST'
+    ) {
+      addAuditLog(state, {
+        managerId: adminSession.managerId,
+        managerName: adminSession.name,
+        role: adminSession.role,
+        action: 'DAILY_CLOSING_TAMPER_BLOCKED',
+        details: `Tentativa bloqueada (${method}) de alteração/eliminação retroativa no fecho "${reqPath}"`,
+      });
+      await persistState(state);
+      res.status(403).json({
+        error:
+          'Fechos do dia confirmados são imutáveis para proteção contabilística contra alterações ou eliminações retroativas.',
+      });
+      return;
     }
 
     res.status(404).json({ error: `Endpoint não encontrado: ${method} ${reqPath}` });

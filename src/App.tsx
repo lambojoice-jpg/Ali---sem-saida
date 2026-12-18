@@ -142,6 +142,7 @@ export default function App() {
     isCheckoutOpen,
     isAdminDashboardOpen,
     isAdminLoginOpen,
+    customLogo: catalog.customLogo,
   });
 
   // Resolve initial /produto/:slug as soon as catalog products are available

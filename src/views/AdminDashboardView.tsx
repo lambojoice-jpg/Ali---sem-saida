@@ -45,6 +45,7 @@ import {
   RefreshCw,
   Check,
   CreditCard,
+  CalendarCheck,
 } from 'lucide-react';
 import { WhatsAppIcon } from '../components/SocialIcons';
 import {
@@ -78,6 +79,7 @@ import { DeliveryZoneFormModal } from '../components/admin/DeliveryZoneFormModal
 import { LogoUploadModal } from '../components/admin/LogoUploadModal';
 import { AdminUsersManager } from '../components/admin/AdminUsersManager';
 import { OfflineSyncPanel } from '../components/admin/OfflineSyncPanel';
+import { DailyClosingPanel } from '../components/admin/DailyClosingPanel';
 import { BrandLogo } from '../components/BrandLogo';
 import { resolveVideoMedia, getYouTubeThumbnail } from '../lib/productsStore';
 
@@ -120,7 +122,7 @@ interface AdminDashboardViewProps {
   onSelectProductPreview: (product: Product) => void;
 }
 
-type AdminTab = 'orders' | 'products' | 'delivery' | 'banners' | 'campaigns' | 'videos' | 'admins' | 'settings';
+type AdminTab = 'orders' | 'closing' | 'products' | 'delivery' | 'banners' | 'campaigns' | 'videos' | 'admins' | 'settings';
 
 export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   products,
@@ -811,6 +813,19 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
           <button
             type="button"
+            onClick={() => setActiveTab('closing')}
+            className={`flex-1 py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-2 whitespace-nowrap ${
+              activeTab === 'closing'
+                ? 'bg-[#70375E] text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+            }`}
+          >
+            <CalendarCheck className="w-4 h-4" />
+            <span>Fecho do Dia</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('products')}
             className={`flex-1 py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-2 whitespace-nowrap ${
               activeTab === 'products'
@@ -1257,6 +1272,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* TAB: FECHO DO DIA */}
+        {activeTab === 'closing' && (
+          <DailyClosingPanel
+            orders={orders}
+            adminUser={adminUser}
+            isMasterAdmin={resolvedIsMaster}
+            onRefreshOrders={() => loadServerOrders(true)}
+            showNotification={showNotification}
+          />
         )}
 
         {/* TAB 1: PRODUTOS */}

@@ -196,6 +196,7 @@ export const OfflineSyncPanel: React.FC<OfflineSyncPanelProps> = ({ showNotifica
         campaigns: getStoredCampaigns(),
         deliveryZones: getStoredDeliveryZones(),
         customLogo: getStoredLogo(),
+        bankDetails: getStoredBankDetails(),
       }),
     });
     if (!res.ok) {

@@ -27,6 +27,8 @@ export interface LoginStepResult {
   success: boolean;
   chooseRole?: boolean;
   totpEnabled?: boolean;
+  totpAlreadyEnabled?: boolean;
+  totpNotEnabled?: boolean;
   managerName?: string;
   challengeToken?: string;
   message: string;
@@ -36,6 +38,8 @@ export interface InitialTotpSetupResult {
   success: boolean;
   qrDataUrl?: string;
   secret?: string;
+  setupToken?: string;
+  totpAlreadyEnabled?: boolean;
   error?: string;
 }
 
@@ -188,6 +192,7 @@ export function useAdminAuth() {
         if (!res.ok || !data.success) {
           return {
             success: false,
+            totpNotEnabled: Boolean(data.totpNotEnabled),
             message: data.error || 'Código do Google Authenticator inválido ou expirado.',
           };
         }
@@ -222,9 +227,18 @@ export function useAdminAuth() {
         });
         const data = await safeJson(res);
         if (!res.ok || !data.success) {
-          return { success: false, error: data.error || 'Não foi possível gerar o QR Code.' };
+          return {
+            success: false,
+            totpAlreadyEnabled: Boolean(data.totpAlreadyEnabled),
+            error: data.error || 'Não foi possível gerar o QR Code.',
+          };
         }
-        return { success: true, qrDataUrl: data.qrDataUrl, secret: data.secret };
+        return {
+          success: true,
+          qrDataUrl: data.qrDataUrl,
+          secret: data.secret,
+          setupToken: data.setupToken,
+        };
       } catch {
         return { success: false, error: 'Erro de ligação ao servidor.' };
       }
@@ -233,17 +247,33 @@ export function useAdminAuth() {
   );
 
   const confirmInitialMasterTotp = useCallback(
-    async (challengeToken: string, code: string, rememberDevice = false, rememberDays = 365): Promise<LoginStepResult> => {
+    async (
+      challengeToken: string,
+      code: string,
+      rememberDevice = false,
+      rememberDays = 365,
+      setupToken?: string | null
+    ): Promise<LoginStepResult> => {
       try {
         const res = await fetch('/api/admin/auth/confirm-totp-initial', {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ challengeToken, code, rememberDevice, rememberDays }),
+          body: JSON.stringify({
+            challengeToken,
+            code,
+            rememberDevice,
+            rememberDays,
+            ...(setupToken ? { setupToken } : {}),
+          }),
         });
         const data = await safeJson(res);
         if (!res.ok || !data.success) {
-          return { success: false, message: data.error || 'Código inválido.' };
+          return {
+            success: false,
+            totpAlreadyEnabled: Boolean(data.totpAlreadyEnabled),
+            message: data.error || 'Código inválido.',
+          };
         }
         memoryAdminToken = data.token;
         setAdminUser(data.admin);

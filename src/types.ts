@@ -222,3 +222,111 @@ export interface AdminAuditEvent {
   details?: string;
   timestamp: string;
 }
+
+export interface DailyClosingPaymentBreakdown {
+  method: PaymentMethod;
+  label: string;
+  ordersCount: number;
+  totalAmount: number;
+  receivedCount: number;
+  receivedAmount: number;
+  pendingCount: number;
+  pendingAmount: number;
+  canceledCount: number;
+  canceledAmount: number;
+}
+
+export interface DailyClosingRecord {
+  id: string;
+  businessDate: string; // YYYY-MM-DD (Africa/Luanda UTC+1)
+  status: 'CLOSED';
+  totalOrders: number;
+  completedOrders: number; // status === 'ENTREGUE'
+  pendingOrders: number; // status === 'PENDENTE'
+  processingOrders: number; // status === 'EM_PREPARACAO' || status === 'A_CAMINHO'
+  canceledOrders: number; // status === 'CANCELADO'
+  grossSalesTotal: number; // Soma do total de pedidos não cancelados na data
+  canceledSalesTotal: number; // Soma do total de pedidos cancelados na data
+  totalReceived: number; // Soma de pedidos aprovados (recebidos) não cancelados
+  totalPendingPayment: number; // Soma de pedidos não cancelados ainda por aprovar/receber
+  approvedOrdersCount: number;
+  unapprovedActiveOrdersCount: number;
+  paymentMethods: DailyClosingPaymentBreakdown[];
+  orderIds: string[];
+  orderNumbers: string[];
+  pendingOrderIdsAtClose: string[];
+  notes?: string;
+  closedAt: string;
+  closedByManagerId: string;
+  closedByName: string;
+  closedByRole: AdminRole;
+  integrityHash: string;
+  locked: true;
+}
+
+export interface DailyClosingReconciliation {
+  businessDate: string;
+  currentTotalOrders: number;
+  currentGrossSalesTotal: number;
+  currentReceived: number;
+  currentPendingPayment: number;
+  subsequentlyPaidOrders: Array<{
+    id: string;
+    orderNumber: string;
+    customerName: string;
+    total: number;
+    paymentMethod: PaymentMethod;
+    approvedAt?: string;
+    receiptNumber?: string;
+  }>;
+  subsequentlyCollectedAmount: number;
+  subsequentlyCanceledOrders: Array<{
+    id: string;
+    orderNumber: string;
+    customerName: string;
+    total: number;
+  }>;
+  subsequentlyCanceledAmount: number;
+  newOrdersAddedAfterClose: number;
+  newOrdersAddedAfterCloseAmount: number;
+  hasSubsequentChanges: boolean;
+}
+
+export interface DailyClosingPriorDayCollection {
+  orderId: string;
+  orderNumber: string;
+  customerName: string;
+  originalBusinessDate: string;
+  approvedAt: string;
+  receiptNumber?: string;
+  paymentMethod: PaymentMethod;
+  total: number;
+  wasOriginalDayClosed: boolean;
+}
+
+export interface DailyClosingPreview {
+  businessDate: string;
+  isClosed: boolean;
+  closing: DailyClosingRecord | null;
+  liveConsolidation: {
+    totalOrders: number;
+    completedOrders: number;
+    pendingOrders: number;
+    processingOrders: number;
+    canceledOrders: number;
+    grossSalesTotal: number;
+    canceledSalesTotal: number;
+    totalReceived: number;
+    totalPendingPayment: number;
+    approvedOrdersCount: number;
+    unapprovedActiveOrdersCount: number;
+    paymentMethods: DailyClosingPaymentBreakdown[];
+    orderIds: string[];
+    orderNumbers: string[];
+    pendingOrderIds: string[];
+  };
+  reconciliation: DailyClosingReconciliation | null;
+  priorDayCollectionsApprovedOnDate: DailyClosingPriorDayCollection[];
+  priorDayCollectionsTotal: number;
+}
+

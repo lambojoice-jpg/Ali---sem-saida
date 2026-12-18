@@ -21,6 +21,7 @@ import {
   createAdminSession,
   createRateLimiter,
   createTotpChallenge,
+  createTotpSetupToken,
   deleteTotpChallenge,
   extractBearerToken,
   extractDeviceCookieToken,
@@ -34,13 +35,18 @@ import {
   resolveRememberTtlMs,
   revokeAdminSession,
   revokeSessionsByManagerId,
+  revokeSetupToken,
   setDeviceRememberCookie,
+  timingSafeStringEqual,
+  verifyTotpSetupToken,
   verifyTotpToken,
 } from './server/security';
 import {
   activateTotpWithPendingSecret,
+  activateTotpWithSecret,
   addAuditLog,
   approveOrderAndIssueDocuments,
+  confirmDailyClosing,
   createCustomerOrder,
   createJuniorManager,
   deleteJuniorManager,
@@ -50,6 +56,7 @@ import {
   findMatchingJuniorManager,
   getAllOrders,
   getAuditLogs,
+  getDailyClosingPreview,
   getMasterTokenVersion,
   getPublicCatalogSnapshot,
   getPublicJuniorManagers,
@@ -57,7 +64,9 @@ import {
   getServerDatabaseStatus,
   getStoreState,
   getTotpState,
+  listDailyClosingsWithReconciliation,
   onCatalogChange,
+  recordDailyClosingTamperAttempt,
   recordManagerLogin,
   removeBanner,
   removeCampaign,
@@ -82,6 +91,7 @@ import {
   upsertProduct,
   upsertVideo,
 } from './server/storeDb';
+import { getTodayLuandaDate, isValidBusinessDate } from './src/utils/dailyClosing';
 import {
   buildLiveCatalogContext,
   getAiScalabilityStats,
@@ -159,7 +169,7 @@ app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '30d', immutable: true
 // Rate limiters tuned for 50,000+ visitors while blocking brute force
 const authRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
-  maxRequests: 15,
+  maxRequests: 30,
   message: 'Demasiadas tentativas de autenticação. Aguarde 1 minuto e tente novamente.',
 });
 
@@ -233,7 +243,7 @@ app.get('/api/health', (req, res) => {
 });
 
 app.get('/api/store-status', (req, res) => {
-  res.setHeader('Cache-Control', 'public, max-age=15');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.json({
     online: true,
     ...getServerDatabaseStatus(),
@@ -269,7 +279,7 @@ app.get('/api/catalog', (req, res) => {
   const snapshot = getPublicCatalogSnapshot();
   const etag = `"cat-v${snapshot.version}"`;
   res.setHeader('ETag', etag);
-  res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=60, stale-while-revalidate=300');
+  res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=0, must-revalidate');
   if (req.headers['if-none-match'] === etag) {
     res.status(304).end();
     return;
@@ -286,7 +296,7 @@ app.get('/api/products', (req, res) => {
   const s = getStoreState();
   const etag = `"prod-v${s.version}"`;
   res.setHeader('ETag', etag);
-  res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=60, stale-while-revalidate=300');
+  res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=0, must-revalidate');
   if (req.headers['if-none-match'] === etag) {
     res.status(304).end();
     return;
@@ -491,6 +501,7 @@ app.post('/api/admin/auth/verify-totp', authRateLimiter, (req, res) => {
   if (!totp.enabled || !totp.secret) {
     res.status(400).json({
       success: false,
+      totpNotEnabled: true,
       error: 'A 4ª camada (Google Authenticator) ainda não está vinculada. Configure-a abaixo para ativar o Master Admin.',
     });
     return;
@@ -565,46 +576,67 @@ app.post('/api/admin/auth/setup-totp-initial', authRateLimiter, async (req, res)
   }
   const totp = getTotpState();
   if (totp.enabled && totp.secret) {
-    res.status(403).json({ error: 'Google Authenticator já está vinculado. Introduza o código de 6 dígitos.' });
+    res.status(403).json({
+      totpAlreadyEnabled: true,
+      error: 'Google Authenticator já está vinculado. Introduza o código de 6 dígitos.',
+    });
     return;
   }
   try {
     const secret = generateTotpSecret(20);
     setPendingTotpSecret(secret);
+    const setupToken = createTotpSetupToken(challenge.managerId, secret);
     const otpauthUri = buildOtpAuthUri(secret, 'Master Admin Sem Saida', 'Sem Saida Luanda');
     const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
       width: 240,
       margin: 2,
       color: { dark: '#451B38', light: '#FFFFFF' },
     });
-    res.json({ success: true, secret, qrDataUrl });
+    res.json({ success: true, secret, setupToken, qrDataUrl });
   } catch {
     res.status(500).json({ error: 'Falha ao gerar QR Code do Google Authenticator.' });
   }
 });
 
 app.post('/api/admin/auth/confirm-totp-initial', authRateLimiter, (req, res) => {
-  const { challengeToken, code, rememberDevice = false, rememberDays = 365 } = req.body || {};
+  const { challengeToken, code, setupToken, rememberDevice = false, rememberDays = 365 } = req.body || {};
   const challenge = getTotpChallenge(challengeToken);
   if (!challenge) {
     res.status(401).json({ error: 'Sessão expirada. Introduza novamente as 3 camadas.' });
     return;
   }
   const totp = getTotpState();
+  const setupTokenSecret = verifyTotpSetupToken(setupToken, challenge.managerId);
+
   if (totp.enabled && totp.secret) {
-    res.status(403).json({ error: 'Google Authenticator já se encontra ativo.' });
-    return;
-  }
-  if (!totp.pendingSecret) {
-    res.status(400).json({ error: 'Gere primeiro o QR Code para vincular o Google Authenticator.' });
-    return;
-  }
-  if (!verifyTotpToken(totp.pendingSecret, String(code || ''))) {
-    res.status(400).json({ error: 'Código incorreto. Verifique a hora do telemóvel e tente o código atual.' });
-    return;
+    const matchesSameSetupRetry =
+      Boolean(setupTokenSecret && timingSafeStringEqual(totp.secret, setupTokenSecret)) &&
+      verifyTotpToken(totp.secret, String(code || ''));
+    if (!matchesSameSetupRetry) {
+      res.status(403).json({
+        totpAlreadyEnabled: true,
+        error: 'Google Authenticator já se encontra ativo. Introduza o código atual de 6 dígitos.',
+      });
+      return;
+    }
+  } else {
+    const resolvedSecret = setupTokenSecret || totp.pendingSecret;
+    if (!resolvedSecret) {
+      res.status(400).json({ error: 'Gere primeiro o QR Code para vincular o Google Authenticator.' });
+      return;
+    }
+    if (!verifyTotpToken(resolvedSecret, String(code || ''))) {
+      res.status(400).json({ error: 'Código incorreto. Verifique a hora do telemóvel e tente o código atual.' });
+      return;
+    }
+    if (totp.pendingSecret && totp.pendingSecret === resolvedSecret) {
+      activateTotpWithPendingSecret();
+    } else {
+      activateTotpWithSecret(resolvedSecret);
+    }
   }
 
-  activateTotpWithPendingSecret();
+  revokeSetupToken(setupToken);
   deleteTotpChallenge(challengeToken);
   const masterTokenVersion = getMasterTokenVersion();
   const session = createAdminSession({
@@ -886,15 +918,17 @@ app.get('/api/admin/totp/status', requireMasterAdmin, (req, res) => {
 
 app.post('/api/admin/totp/setup', requireMasterAdmin, async (req, res) => {
   try {
+    const session = (req as Request & { adminSession?: AdminSession }).adminSession;
     const secret = generateTotpSecret(20);
     setPendingTotpSecret(secret);
+    const setupToken = createTotpSetupToken(session?.managerId || 'master-admin', secret);
     const otpauthUri = buildOtpAuthUri(secret, 'Master Admin Sem Saida', 'Sem Saida Luanda');
     const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
       width: 240,
       margin: 2,
       color: { dark: '#451B38', light: '#FFFFFF' },
     });
-    res.json({ success: true, secret, otpauthUri, qrDataUrl });
+    res.json({ success: true, secret, setupToken, otpauthUri, qrDataUrl });
   } catch (err) {
     console.error('Erro ao gerar QR code Google Authenticator:', err);
     res.status(500).json({ error: 'Falha ao gerar configuração do Google Authenticator.' });
@@ -902,19 +936,27 @@ app.post('/api/admin/totp/setup', requireMasterAdmin, async (req, res) => {
 });
 
 app.post('/api/admin/totp/confirm', requireMasterAdmin, (req, res) => {
-  const { code } = req.body || {};
+  const { code, setupToken } = req.body || {};
+  const session = (req as Request & { adminSession?: AdminSession }).adminSession;
   const totp = getTotpState();
-  if (!totp.pendingSecret) {
+  const setupTokenSecret = verifyTotpSetupToken(setupToken, session?.managerId || 'master-admin');
+  const resolvedSecret = setupTokenSecret || totp.pendingSecret;
+  if (!resolvedSecret) {
     res.status(400).json({ error: 'Nenhuma vinculação pendente. Gere primeiro o QR Code.' });
     return;
   }
-  if (!verifyTotpToken(totp.pendingSecret, String(code || ''))) {
+  if (!verifyTotpToken(resolvedSecret, String(code || ''))) {
     res.status(400).json({
       error: 'Código incorreto. Verifique a hora do telemóvel e introduza o código de 6 dígitos atual do Google Authenticator.',
     });
     return;
   }
-  activateTotpWithPendingSecret();
+  if (totp.pendingSecret && totp.pendingSecret === resolvedSecret) {
+    activateTotpWithPendingSecret();
+  } else {
+    activateTotpWithSecret(resolvedSecret);
+  }
+  revokeSetupToken(setupToken);
   res.json({
     success: true,
     enabled: true,
@@ -1180,6 +1222,88 @@ app.delete('/api/admin/orders/:id', requireAdminAuth, (req, res) => {
     return;
   }
   res.json({ success: true });
+});
+
+/* =====================================================================
+   PROTECTED ADMIN: FECHO DO DIA (DAILY CLOSING & RECONCILIATION)
+   ===================================================================== */
+
+app.get('/api/admin/daily-closings/preview', requireAdminAuth, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const rawDate = typeof req.query.date === 'string' ? req.query.date.trim() : '';
+  const targetDate = rawDate || getTodayLuandaDate();
+  if (!isValidBusinessDate(targetDate)) {
+    res.status(400).json({ error: 'Formato de data inválido. Utilize AAAA-MM-DD.' });
+    return;
+  }
+  const preview = getDailyClosingPreview(targetDate);
+  res.json({ success: true, todayLuanda: getTodayLuandaDate(), preview });
+});
+
+app.get('/api/admin/daily-closings', requireAdminAuth, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const from = typeof req.query.from === 'string' ? req.query.from.trim() : undefined;
+  const to = typeof req.query.to === 'string' ? req.query.to.trim() : undefined;
+  const items = listDailyClosingsWithReconciliation(from, to);
+  res.json({
+    success: true,
+    todayLuanda: getTodayLuandaDate(),
+    closings: items.map((entry) => ({
+      ...entry.closing,
+      reconciliation: entry.reconciliation,
+    })),
+  });
+});
+
+app.post('/api/admin/daily-closings', requireAdminAuth, (req, res) => {
+  const session = (req as Request & { adminSession?: AdminSession }).adminSession;
+  if (!session) {
+    res.status(401).json({ error: 'Sessão administrativa inválida.' });
+    return;
+  }
+  const { businessDate, notes } = req.body || {};
+  const result = confirmDailyClosing({
+    businessDate: String(businessDate || '').trim(),
+    notes: typeof notes === 'string' ? notes : undefined,
+    actor: {
+      managerId: session.managerId,
+      name: session.name,
+      role: session.role,
+    },
+  });
+  if (!result.ok) {
+    res.status((result as { status: number }).status).json({ error: (result as { error: string }).error });
+    return;
+  }
+  res.status(201).json({
+    success: true,
+    closing: result.closing,
+    preview: result.preview,
+    message: `Fecho do dia ${result.closing.businessDate} confirmado e selado com sucesso!`,
+  });
+});
+
+app.all(/^\/api\/admin\/daily-closings(?:\/.*)?$/, requireAdminAuth, (req, res, next) => {
+  if (req.method === 'GET' || req.method === 'POST') {
+    next();
+    return;
+  }
+  const session = (req as Request & { adminSession?: AdminSession }).adminSession;
+  if (session) {
+    recordDailyClosingTamperAttempt({
+      target: req.path,
+      method: req.method,
+      actor: {
+        managerId: session.managerId,
+        name: session.name,
+        role: session.role,
+      },
+    });
+  }
+  res.status(403).json({
+    error:
+      'Fechos do dia confirmados são imutáveis para proteção contabilística contra alterações ou eliminações retroativas.',
+  });
 });
 
 /* =====================================================================

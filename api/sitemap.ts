@@ -56,7 +56,7 @@ async function fetchExternalStoreProducts(): Promise<any[] | null> {
   const timer = setTimeout(() => controller.abort(), 900);
   try {
     if (kvUrl && kvToken) {
-      const res = await fetch(`${kvUrl.replace(/\/+$/, '')}/get/${encodeURIComponent('semsaida:store:v1')}`, {
+      const res = await fetch(`${kvUrl.replace(/\/+$/, '')}/get/${encodeURIComponent('semsaida:store_state:v1')}`, {
         headers: { Authorization: `Bearer ${kvToken}` },
         signal: controller.signal,
       });
@@ -67,7 +67,7 @@ async function fetchExternalStoreProducts(): Promise<any[] | null> {
       }
     } else if (supaUrl && supaKey) {
       const res = await fetch(
-        `${supaUrl.replace(/\/+$/, '')}/rest/v1/semsaida_store_state?id=eq.main&select=payload`,
+        `${supaUrl.replace(/\/+$/, '')}/rest/v1/store_state?id=eq.main&select=payload`,
         {
           headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}` },
           signal: controller.signal,
@@ -89,7 +89,7 @@ async function fetchExternalStoreProducts(): Promise<any[] | null> {
 }
 
 async function fetchLivePublishedProducts(): Promise<SitemapProduct[]> {
-  if (cachedSitemapProducts && Date.now() - cachedSitemapProductsAt < 60_000) {
+  if (cachedSitemapProducts && Date.now() - cachedSitemapProductsAt < 5_000) {
     return cachedSitemapProducts;
   }
 
@@ -292,7 +292,7 @@ export default async function handler(req: any, res: any) {
     const xml = buildSitemapXml(products);
 
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=30, must-revalidate');
     res.status(200);
     if (req.method === 'HEAD') {
       res.end();

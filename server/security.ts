@@ -137,7 +137,7 @@ export function computeTotpCode(secret: string, counter: number, digits = 6): st
   return code.toString().padStart(digits, '0');
 }
 
-export function verifyTotpToken(secret: string, code: string, window = 1): boolean {
+export function verifyTotpToken(secret: string, code: string, window = 2): boolean {
   if (!secret || !code) return false;
   const cleanCode = code.replace(/\s+/g, '').trim();
   if (!/^\d{6}$/.test(cleanCode)) return false;
@@ -158,7 +158,7 @@ export function buildOtpAuthUri(
   accountName = 'Master Admin Sem Saida',
   issuer = 'Sem Saida Luanda'
 ): string {
-  const label = encodeURIComponent(`${issuer}:${accountName}`);
+  const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(accountName)}`;
   const params = new URLSearchParams({
     secret,
     issuer,
@@ -166,7 +166,7 @@ export function buildOtpAuthUri(
     digits: '6',
     period: '30',
   });
-  return `otpauth://totp/${label}?${params.toString()}`;
+  return `otpauth://totp/${label}?${params.toString().replace(/\+/g, '%20')}`;
 }
 
 /* =====================================================================
@@ -197,7 +197,8 @@ export interface AuthChallenge {
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours (in-memory Bearer)
 export const DEVICE_REMEMBER_TTL_MS = 365 * 24 * 60 * 60 * 1000; // Up to 1 year (HttpOnly trusted device cookie)
 export const DEVICE_COOKIE_NAME = 'semsaida_admin_device';
-const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const CHALLENGE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const TOTP_SETUP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 export function resolveRememberTtlMs(rememberDays?: unknown): { days: number; ttlMs: number } {
   const num = Number(rememberDays);
@@ -215,6 +216,74 @@ function getTokenSigningSecret(): string {
     process.env.ADMIN_LAYER3_PASSWORD ||
     crypto.createHash('sha256').update(DEFAULT_LAYER_HASHES.layer3).digest('hex')
   );
+}
+
+function getTotpSetupAesKey(): Buffer {
+  return crypto.createHash('sha256').update(`totp-setup:${getTokenSigningSecret()}`).digest();
+}
+
+export function createTotpSetupToken(managerId: string, secret: string): string {
+  const now = Date.now();
+  const payload = JSON.stringify({
+    t: 'totp_init',
+    managerId,
+    secret,
+    iat: now,
+    exp: now + TOTP_SETUP_TTL_MS,
+    jti: crypto.randomBytes(6).toString('hex'),
+  });
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getTotpSetupAesKey(), iv);
+  const ciphertext = Buffer.concat([cipher.update(payload, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `ts1.${iv.toString('base64url')}.${tag.toString('base64url')}.${ciphertext.toString('base64url')}`;
+}
+
+export function verifyTotpSetupToken(
+  token: string | undefined,
+  expectedManagerId: string
+): string | null {
+  if (!token || typeof token !== 'string' || !token.startsWith('ts1.') || revokedTokens.has(token)) {
+    return null;
+  }
+  const parts = token.split('.');
+  if (parts.length !== 4) return null;
+  const [, ivB64, tagB64, dataB64] = parts;
+  if (!ivB64 || !tagB64 || !dataB64) return null;
+  try {
+    const iv = Buffer.from(ivB64, 'base64url');
+    const tag = Buffer.from(tagB64, 'base64url');
+    const ciphertext = Buffer.from(dataB64, 'base64url');
+    if (iv.length !== 12 || tag.length !== 16) return null;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getTotpSetupAesKey(), iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(decrypted) as {
+      t?: string;
+      managerId?: string;
+      secret?: string;
+      exp?: number;
+    };
+    if (
+      parsed.t !== 'totp_init' ||
+      parsed.managerId !== expectedManagerId ||
+      typeof parsed.secret !== 'string' ||
+      !parsed.secret ||
+      typeof parsed.exp !== 'number' ||
+      Date.now() > parsed.exp
+    ) {
+      return null;
+    }
+    return parsed.secret;
+  } catch {
+    return null;
+  }
+}
+
+export function revokeSetupToken(token: string | undefined): void {
+  if (token) {
+    revokedTokens.add(token);
+  }
 }
 
 function signStatelessPayload(payload: Record<string, unknown>): string {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ShieldCheck,
   X,
@@ -30,7 +30,13 @@ interface AdminLoginModalProps {
   enterAsJuniorFn: (challengeToken: string, rememberDevice?: boolean, rememberDays?: number) => Promise<LoginStepResult>;
   verifyTotpLayerFn: (challengeToken: string, code: string, rememberDevice?: boolean, rememberDays?: number) => Promise<LoginStepResult>;
   startInitialMasterTotpFn: (challengeToken: string) => Promise<InitialTotpSetupResult>;
-  confirmInitialMasterTotpFn: (challengeToken: string, code: string, rememberDevice?: boolean, rememberDays?: number) => Promise<LoginStepResult>;
+  confirmInitialMasterTotpFn: (
+    challengeToken: string,
+    code: string,
+    rememberDevice?: boolean,
+    rememberDays?: number,
+    setupToken?: string | null
+  ) => Promise<LoginStepResult>;
 }
 
 export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
@@ -60,6 +66,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   // First-time Google Authenticator binding for Master Admin
   const [setupQr, setSetupQr] = useState<string | null>(null);
   const [setupSecret, setSetupSecret] = useState<string | null>(null);
+  const [setupToken, setSetupToken] = useState<string | null>(null);
   const [setupCode, setSetupCode] = useState('');
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -69,21 +76,40 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   const [rememberJuniorDays, setRememberJuniorDays] = useState<number>(365);
   const [rememberMasterDevice, setRememberMasterDevice] = useState(false);
   const [rememberMasterDays, setRememberMasterDays] = useState<number>(180);
+  const bodyScrollRef = useRef<HTMLDivElement>(null);
 
   if (!isOpen) return null;
 
-  const resetAndClose = () => {
+  const resetFieldsOnly = () => {
     setLayer1('');
     setLayer2('');
     setLayer3('');
     setTotpCode('');
     setSetupQr(null);
     setSetupSecret(null);
+    setSetupToken(null);
     setSetupCode('');
     setChallengeToken(null);
     setErrorMsg(null);
     setSuccessMsg(null);
+  };
+
+  const resetAndClose = () => {
+    resetFieldsOnly();
     onClose();
+  };
+
+  const showError = (msg: string) => {
+    setErrorMsg(msg);
+    setSuccessMsg(null);
+    requestAnimationFrame(() => {
+      bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  };
+
+  const completeLoginTransition = () => {
+    resetFieldsOnly();
+    onSuccessLogin();
   };
 
   const handleThreeLayerSubmit = async (e: React.FormEvent) => {
@@ -92,7 +118,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     setSuccessMsg(null);
 
     if (!layer1 || !layer2 || !layer3) {
-      setErrorMsg('Preencha todas as 3 camadas de senha obrigatórias.');
+      showError('Preencha todas as 3 camadas de senha obrigatórias.');
       return;
     }
 
@@ -101,7 +127,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     setIsLoading(false);
 
     if (!result.success || !result.challengeToken) {
-      setErrorMsg(result.message);
+      showError(result.message);
       return;
     }
 
@@ -115,81 +141,93 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   };
 
   const handleEnterJunior = async () => {
-    if (!challengeToken) return;
+    if (!challengeToken || isLoading) return;
     setErrorMsg(null);
     setIsLoading(true);
     const result = await enterAsJuniorFn(challengeToken, rememberJuniorDevice, rememberJuniorDays);
     setIsLoading(false);
     if (!result.success) {
-      setErrorMsg(result.message);
+      showError(result.message);
       return;
     }
-    setSuccessMsg(result.message);
-    setTimeout(() => {
-      onSuccessLogin();
-      resetAndClose();
-    }, 300);
+    completeLoginTransition();
   };
 
   const handleMasterTotpSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!challengeToken) return;
+    if (!challengeToken || isLoading) return;
     setErrorMsg(null);
     const cleanCode = totpCode.replace(/\D/g, '');
     if (cleanCode.length !== 6) {
-      setErrorMsg('Introduza o código de 6 dígitos do Google Authenticator.');
+      showError('Introduza o código de 6 dígitos do Google Authenticator.');
       return;
     }
     setIsLoading(true);
     const result = await verifyTotpLayerFn(challengeToken, cleanCode, rememberMasterDevice, rememberMasterDays);
     setIsLoading(false);
     if (!result.success) {
-      setErrorMsg(result.message);
+      if (result.totpNotEnabled) {
+        setTotpEnabled(false);
+        setTotpCode('');
+      }
+      showError(result.message);
       return;
     }
-    setSuccessMsg(result.message);
-    setTimeout(() => {
-      onSuccessLogin();
-      resetAndClose();
-    }, 300);
+    completeLoginTransition();
   };
 
   const handleStartInitialSetup = async () => {
-    if (!challengeToken) return;
+    if (!challengeToken || isLoading) return;
     setErrorMsg(null);
     setIsLoading(true);
     const res = await startInitialMasterTotpFn(challengeToken);
     setIsLoading(false);
     if (!res.success || !res.qrDataUrl) {
-      setErrorMsg(res.error || 'Falha ao gerar QR Code.');
+      if (res.totpAlreadyEnabled) {
+        setTotpEnabled(true);
+        setSetupQr(null);
+        setSetupSecret(null);
+        setSetupToken(null);
+      }
+      showError(res.error || 'Falha ao gerar QR Code.');
       return;
     }
     setSetupQr(res.qrDataUrl);
     setSetupSecret(res.secret || null);
+    setSetupToken(res.setupToken || null);
     setSetupCode('');
   };
 
   const handleConfirmInitialSetup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!challengeToken) return;
+    if (!challengeToken || isLoading) return;
     setErrorMsg(null);
     const cleanCode = setupCode.replace(/\D/g, '');
     if (cleanCode.length !== 6) {
-      setErrorMsg('Introduza o código de 6 dígitos gerado no Google Authenticator.');
+      showError('Introduza o código de 6 dígitos gerado no Google Authenticator.');
       return;
     }
     setIsLoading(true);
-    const result = await confirmInitialMasterTotpFn(challengeToken, cleanCode, rememberMasterDevice, rememberMasterDays);
+    const result = await confirmInitialMasterTotpFn(
+      challengeToken,
+      cleanCode,
+      rememberMasterDevice,
+      rememberMasterDays,
+      setupToken
+    );
     setIsLoading(false);
     if (!result.success) {
-      setErrorMsg(result.message);
+      if (result.totpAlreadyEnabled) {
+        setTotpEnabled(true);
+        setSetupQr(null);
+        setSetupSecret(null);
+        setSetupToken(null);
+        setTotpCode(cleanCode);
+      }
+      showError(result.message);
       return;
     }
-    setSuccessMsg(result.message);
-    setTimeout(() => {
-      onSuccessLogin();
-      resetAndClose();
-    }, 300);
+    completeLoginTransition();
   };
 
   const isRoleChoiceStep = Boolean(challengeToken);
@@ -241,7 +279,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
+        <div ref={bodyScrollRef} className="p-5 sm:p-6 space-y-4 overflow-y-auto">
           {errorMsg && (
             <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-2.5 text-xs text-rose-800">
               <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
@@ -488,8 +526,8 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                       disabled={isLoading || totpCode.length !== 6}
                       className="w-full py-3 px-4 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-sm transition disabled:opacity-50"
                     >
-                      <Crown className="w-4 h-4" />
-                      <span>Confirmar e Entrar como Master Admin</span>
+                      {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Crown className="w-4 h-4" />}
+                      <span>{isLoading ? 'A validar código...' : 'Confirmar e Entrar como Master Admin'}</span>
                     </button>
                   </form>
                 ) : setupQr ? (
@@ -521,7 +559,10 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                       maxLength={6}
                       required
                       value={setupCode}
-                      onChange={(e) => setSetupCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      onChange={(e) => {
+                        setSetupCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                        setErrorMsg(null);
+                      }}
                       placeholder="000000"
                       className="w-full px-4 py-2.5 text-center text-xl tracking-[0.45em] font-black font-mono bg-white border border-amber-300 rounded-xl"
                     />
@@ -552,13 +593,19 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                         </div>
                       )}
                     </div>
+                    {errorMsg && (
+                      <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-[11px] text-rose-800">
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <span className="font-medium leading-snug">{errorMsg}</span>
+                      </div>
+                    )}
                     <button
                       type="submit"
                       disabled={isLoading || setupCode.length !== 6}
                       className="w-full py-2.5 px-4 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold text-xs flex items-center justify-center gap-2 disabled:opacity-50"
                     >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Vincular e Entrar como Master Admin</span>
+                      {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                      <span>{isLoading ? 'A vincular e entrar...' : 'Vincular e Entrar como Master Admin'}</span>
                     </button>
                   </form>
                 ) : (
@@ -566,10 +613,10 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                     type="button"
                     disabled={isLoading}
                     onClick={handleStartInitialSetup}
-                    className="w-full py-2.5 px-4 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold text-xs flex items-center justify-center gap-2 transition"
+                    className="w-full py-2.5 px-4 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold text-xs flex items-center justify-center gap-2 transition disabled:opacity-50"
                   >
-                    <QrCode className="w-4 h-4" />
-                    <span>Vincular Google Authenticator (Ativar Master Admin)</span>
+                    {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <QrCode className="w-4 h-4" />}
+                    <span>{isLoading ? 'A gerar QR Code...' : 'Vincular Google Authenticator (Ativar Master Admin)'}</span>
                   </button>
                 )}
               </div>
@@ -581,6 +628,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                   setTotpCode('');
                   setSetupQr(null);
                   setSetupSecret(null);
+                  setSetupToken(null);
                   setErrorMsg(null);
                   setSuccessMsg(null);
                 }}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { AdBanner, BankAccountDetails, Campaign, DeliveryZone, Product, PromoVideo } from '../types';
 import { STORE_CONFIG } from '../config/storeConfig';
 import {
@@ -51,6 +51,17 @@ import {
   type CatalogCollectionName,
 } from '../lib/firebase';
 
+function getMaxProductTimestamp(list: Product[]): number {
+  let maxTs = 0;
+  for (const item of list) {
+    const ts = Date.parse(item?.updatedAt || item?.createdAt || '');
+    if (Number.isFinite(ts) && ts > maxTs) {
+      maxTs = ts;
+    }
+  }
+  return maxTs;
+}
+
 export function useCatalogManagement() {
   const [products, setProducts] = useState<Product[]>(() => getStoredProducts());
   const [banners, setBanners] = useState<AdBanner[]>(() => getStoredBanners());
@@ -60,9 +71,18 @@ export function useCatalogManagement() {
   const [customLogo, setCustomLogo] = useState<string | null>(() => getStoredLogo());
   const [bankDetails, setBankDetails] = useState<BankAccountDetails[]>(() => getStoredBankDetails());
 
+  const serverCatalogVersionRef = useRef<number>(0);
+  const serverCatalogUpdatedAtRef = useRef<number>(0);
+  const serverPersistentRef = useRef<boolean>(false);
+  const lastLocalMutationAtRef = useRef<number>(0);
+  const syncingRef = useRef<boolean>(false);
+
   // Sync live catalog from server so every visitor across the domain sees admin updates
-  // Avoids overwriting local state with stale server data while pending offline syncs exist
+  // Uses cache: 'no-store' to bypass stale browser/CDN edge caches and preserves pending admin edits
   const syncFromServer = useCallback(async () => {
+    if (syncingRef.current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    syncingRef.current = true;
     try {
       await ensureLocalDbInitialized();
       const hasAdminSession = Boolean(getAdminAuthHeaders().Authorization);
@@ -79,10 +99,17 @@ export function useCatalogManagement() {
       }
 
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3000);
+      const timer = setTimeout(() => controller.abort(), 4500);
       let res: Response;
       try {
-        res = await fetch('/api/catalog', { signal: controller.signal });
+        res = await fetch('/api/catalog', {
+          signal: controller.signal,
+          cache: 'no-store',
+          headers: {
+            'Cache-Control': 'no-cache, no-store',
+            Pragma: 'no-cache',
+          },
+        });
       } finally {
         clearTimeout(timer);
       }
@@ -98,6 +125,19 @@ export function useCatalogManagement() {
         if (syncedOrPending > 0) {
           return;
         }
+      }
+
+      // Skip if user just made a local admin mutation in the last 1.5s while it's in flight
+      if (Date.now() - lastLocalMutationAtRef.current < 1500 && hasAdminSession) {
+        return;
+      }
+
+      const incomingVer = Number(data.version || 0);
+      const incomingUpdatedTs = Date.parse(data.updatedAt || '');
+      serverCatalogVersionRef.current = incomingVer;
+      serverPersistentRef.current = Boolean(data.persistent);
+      if (Number.isFinite(incomingUpdatedTs)) {
+        serverCatalogUpdatedAtRef.current = incomingUpdatedTs;
       }
 
       if (Array.isArray(data.products) && data.products.length > 0) {
@@ -139,6 +179,8 @@ export function useCatalogManagement() {
       }
     } catch {
       // Keep local resilient cache when offline
+    } finally {
+      syncingRef.current = false;
     }
   }, []);
 
@@ -155,35 +197,65 @@ export function useCatalogManagement() {
   useEffect(() => {
     initSyncEngine();
     void ensureLocalDbInitialized().then(() => {
-      syncFromServer();
+      void syncFromServer();
     });
-    const unsubscribeFirestore = subscribeToFirestoreCatalog((remote) => {
-      if (Array.isArray(remote.products) && remote.products.length > 0) {
-        setProducts(remote.products);
-        saveProducts(remote.products);
-        void saveCatalogEntityToLocalDb('products', remote.products);
+
+    const unsubscribeFirestore = subscribeToFirestoreCatalog(async (remote) => {
+      // Never allow an older Firestore snapshot to overwrite pending local admin edits
+      // or a newer persistent server catalog snapshot (e.g. edited without Firebase Auth)
+      try {
+        await ensureLocalDbInitialized();
+        const pendingCatalogCount = await localDb.syncQueue
+          .where('status')
+          .equals('PENDING')
+          .filter((q) => q.entity !== 'order')
+          .count();
+        if (pendingCatalogCount > 0 || Date.now() - lastLocalMutationAtRef.current < 4000) {
+          return;
+        }
+      } catch {
+        // continue gracefully
       }
-      if (Array.isArray(remote.banners)) {
+
+      if (Array.isArray(remote.products) && remote.products.length > 0) {
+        const currentProducts = getStoredProducts();
+        const currentMaxTs = Math.max(
+          getMaxProductTimestamp(currentProducts),
+          serverCatalogUpdatedAtRef.current
+        );
+        const remoteMaxTs = getMaxProductTimestamp(remote.products);
+        const serverIsAuthoritativeAndNewer =
+          (serverPersistentRef.current || serverCatalogVersionRef.current > 1) &&
+          remoteMaxTs > 0 &&
+          currentMaxTs > remoteMaxTs;
+
+        if (!serverIsAuthoritativeAndNewer) {
+          setProducts(remote.products);
+          saveProducts(remote.products);
+          void saveCatalogEntityToLocalDb('products', remote.products);
+        }
+      }
+      if (Array.isArray(remote.banners) && !serverPersistentRef.current) {
         setBanners(remote.banners);
         saveBanners(remote.banners);
         void saveCatalogEntityToLocalDb('banners', remote.banners);
       }
-      if (Array.isArray(remote.videos)) {
+      if (Array.isArray(remote.videos) && !serverPersistentRef.current) {
         setVideos(remote.videos);
         saveVideos(remote.videos);
         void saveCatalogEntityToLocalDb('videos', remote.videos);
       }
-      if (Array.isArray(remote.campaigns)) {
+      if (Array.isArray(remote.campaigns) && !serverPersistentRef.current) {
         setCampaigns(remote.campaigns);
         saveCampaigns(remote.campaigns);
         void saveCatalogEntityToLocalDb('campaigns', remote.campaigns);
       }
-      if (Array.isArray(remote.deliveryZones) && remote.deliveryZones.length > 0) {
+      if (Array.isArray(remote.deliveryZones) && remote.deliveryZones.length > 0 && !serverPersistentRef.current) {
         setDeliveryZones(remote.deliveryZones);
         saveDeliveryZones(remote.deliveryZones);
         void saveCatalogEntityToLocalDb('deliveryZones', remote.deliveryZones);
       }
-      if (remote.customLogo !== undefined) {
+      if (remote.customLogo !== undefined && !serverPersistentRef.current) {
         setCustomLogo(remote.customLogo);
         if (remote.customLogo) {
           updateStoredLogo(remote.customLogo);
@@ -191,20 +263,45 @@ export function useCatalogManagement() {
           resetStoredLogo();
         }
       }
-      if (Array.isArray(remote.bankDetails) && remote.bankDetails.length > 0) {
+      if (Array.isArray(remote.bankDetails) && remote.bankDetails.length > 0 && !serverPersistentRef.current) {
         setBankDetails(remote.bankDetails);
         updateStoredBankDetails(remote.bankDetails);
       }
     });
+
     const handleUpdate = () => {
       refreshAll();
     };
+    const handleSyncCompleted = () => {
+      void syncFromServer();
+    };
+    const handleFocusOrVisible = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void syncFromServer();
+      }
+    };
+
     window.addEventListener('semsaida:catalog_updated', handleUpdate);
     window.addEventListener('storage', handleUpdate);
+    window.addEventListener('semsaida:sync_completed', handleSyncCompleted);
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
+
+    // Gentle periodic revalidation every 25s while tab is visible so visitors see admin updates quickly
+    const pollTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void syncFromServer();
+      }
+    }, 25000);
+
     return () => {
       unsubscribeFirestore();
       window.removeEventListener('semsaida:catalog_updated', handleUpdate);
       window.removeEventListener('storage', handleUpdate);
+      window.removeEventListener('semsaida:sync_completed', handleSyncCompleted);
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
+      window.clearInterval(pollTimer);
     };
   }, [refreshAll, syncFromServer]);
 
@@ -215,6 +312,7 @@ export function useCatalogManagement() {
       updated: T[],
       syncOp: Parameters<typeof enqueueSyncOperation>[0]
     ) => {
+      lastLocalMutationAtRef.current = Date.now();
       void saveCatalogEntityToLocalDb(table, updated);
       void enqueueSyncOperation(syncOp);
       if (syncOp.action === 'DELETE') {

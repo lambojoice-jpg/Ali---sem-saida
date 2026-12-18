@@ -7,6 +7,9 @@ import type {
   AdminRole,
   BankAccountDetails,
   Campaign,
+  DailyClosingPreview,
+  DailyClosingRecord,
+  DailyClosingReconciliation,
   DeliveryZone,
   JuniorManagerRecord,
   Order,
@@ -14,6 +17,13 @@ import type {
   Product,
   PromoVideo,
 } from '../src/types';
+import {
+  buildDailyClosingSnapshotPayload,
+  computeDailyClosingPreview,
+  computeDailyClosingReconciliation,
+  getTodayLuandaDate,
+  isValidBusinessDate,
+} from '../src/utils/dailyClosing';
 import { PRODUCTS_CATALOG } from '../src/data/catalog';
 import { INITIAL_DELIVERY_ZONES, STORE_CONFIG } from '../src/config/storeConfig';
 import {
@@ -183,6 +193,7 @@ export interface ServerStoreState {
   juniorManagers: StoredJuniorManager[];
   masterTokenVersion?: number;
   auditLogs: AdminAuditEvent[];
+  dailyClosings: DailyClosingRecord[];
 }
 
 let stateCache: ServerStoreState | null = null;
@@ -242,6 +253,7 @@ function createInitialState(): ServerStoreState {
     juniorManagers: [createDefaultJuniorManager()],
     masterTokenVersion: 1,
     auditLogs: [],
+    dailyClosings: [],
   };
 }
 
@@ -293,6 +305,7 @@ export function getStoreState(): ServerStoreState {
             ? parsed.juniorManagers
             : base.juniorManagers,
         auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
+        dailyClosings: Array.isArray(parsed.dailyClosings) ? parsed.dailyClosings : [],
       };
       return stateCache;
     }
@@ -341,7 +354,7 @@ export function upsertProduct(product: Product): Product[] {
     currentPrice: Math.max(0, current),
     originalPrice: Math.max(0, original),
     discountPercentage: discount > 0 ? discount : undefined,
-    isPromo: discount > 0,
+    isPromo: Boolean(product.isPromo) || discount > 0,
     updatedAt: now,
     createdAt: product.createdAt || now,
   };
@@ -756,7 +769,20 @@ export function deleteOrder(orderId: string): boolean {
    ===================================================================== */
 
 export function getTotpState(): TotpConfigState {
-  return getStoreState().totp;
+  const persisted = getStoreState().totp;
+  if (persisted.enabled && persisted.secret) {
+    return persisted;
+  }
+  const envSecret = (process.env.ADMIN_TOTP_SECRET || '').replace(/\s+/g, '').toUpperCase();
+  if (envSecret && /^[A-Z2-7]{16,}$/.test(envSecret)) {
+    return {
+      enabled: true,
+      secret: envSecret,
+      pendingSecret: null,
+      enabledAt: persisted.enabledAt || new Date().toISOString(),
+    };
+  }
+  return persisted;
 }
 
 export function setPendingTotpSecret(secret: string): void {
@@ -769,6 +795,17 @@ export function activateTotpWithPendingSecret(): boolean {
   const s = getStoreState();
   if (!s.totp.pendingSecret) return false;
   s.totp.secret = s.totp.pendingSecret;
+  s.totp.pendingSecret = null;
+  s.totp.enabled = true;
+  s.totp.enabledAt = new Date().toISOString();
+  persistState(s);
+  return true;
+}
+
+export function activateTotpWithSecret(secret: string): boolean {
+  if (!secret || typeof secret !== 'string') return false;
+  const s = getStoreState();
+  s.totp.secret = secret;
   s.totp.pendingSecret = null;
   s.totp.enabled = true;
   s.totp.enabledAt = new Date().toISOString();
@@ -1001,3 +1038,160 @@ export function addAuditLog(entry: {
 export function getAuditLogs(): AdminAuditEvent[] {
   return getStoreState().auditLogs;
 }
+
+/* =====================================================================
+   Fecho do Dia (Daily Closing) — Consolidation, Tamper Lock & RBAC
+   ===================================================================== */
+
+function generateDailyClosingIntegrityHash(payload: {
+  id: string;
+  businessDate: string;
+  totalOrders: number;
+  grossSalesTotal: number;
+  totalReceived: number;
+  totalPendingPayment: number;
+  closedAt: string;
+  closedByManagerId: string;
+}): string {
+  const secret = process.env.INVOICE_SIGNING_SECRET || 'semsaida-ao-closing-sig';
+  return crypto
+    .createHmac('sha256', secret)
+    .update(
+      `${payload.id}|${payload.businessDate}|${payload.totalOrders}|${payload.grossSalesTotal}|${payload.totalReceived}|${payload.totalPendingPayment}|${payload.closedAt}|${payload.closedByManagerId}`
+    )
+    .digest('hex')
+    .slice(0, 16)
+    .toUpperCase();
+}
+
+export function getDailyClosingPreview(businessDate: string): DailyClosingPreview {
+  const s = getStoreState();
+  const safeDate = isValidBusinessDate(businessDate) ? businessDate : getTodayLuandaDate();
+  const existing = s.dailyClosings.find((c) => c.businessDate === safeDate) || null;
+  return computeDailyClosingPreview(s.orders, safeDate, existing, s.dailyClosings);
+}
+
+export function listDailyClosingsWithReconciliation(
+  fromDate?: string,
+  toDate?: string
+): Array<{ closing: DailyClosingRecord; reconciliation: DailyClosingReconciliation }> {
+  const s = getStoreState();
+  const sorted = [...s.dailyClosings]
+    .filter((c) => {
+      if (fromDate && isValidBusinessDate(fromDate) && c.businessDate < fromDate) return false;
+      if (toDate && isValidBusinessDate(toDate) && c.businessDate > toDate) return false;
+      return true;
+    })
+    .sort((a, b) => b.businessDate.localeCompare(a.businessDate));
+
+  return sorted.map((closing) => ({
+    closing,
+    reconciliation: computeDailyClosingReconciliation(s.orders, closing),
+  }));
+}
+
+export function confirmDailyClosing(opts: {
+  businessDate: string;
+  notes?: string;
+  actor: { managerId: string; name: string; role: AdminRole };
+}):
+  | { ok: true; closing: DailyClosingRecord; preview: DailyClosingPreview }
+  | { ok: false; status: number; error: string } {
+  const { businessDate, notes, actor } = opts;
+  if (!isValidBusinessDate(businessDate)) {
+    return { ok: false, status: 400, error: 'Data de fecho inválida. Utilize o formato AAAA-MM-DD.' };
+  }
+
+  const today = getTodayLuandaDate();
+  if (businessDate > today) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Não é possível confirmar o fecho de uma data futura (${businessDate}).`,
+    };
+  }
+
+  const s = getStoreState();
+
+  if (s.dailyClosings.some((c) => c.businessDate === businessDate)) {
+    addAuditLog({
+      managerId: actor.managerId,
+      managerName: actor.name,
+      role: actor.role,
+      action: 'DAILY_CLOSING_DUPLICATE_BLOCKED',
+      details: `Tentativa bloqueada de fecho duplicado para ${businessDate}`,
+    });
+    return {
+      ok: false,
+      status: 409,
+      error: `O dia ${businessDate} já foi encerrado e selado. Não são permitidos fechos duplicados.`,
+    };
+  }
+
+  if (actor.role !== 'MASTER_ADMIN' && businessDate !== today) {
+    addAuditLog({
+      managerId: actor.managerId,
+      managerName: actor.name,
+      role: actor.role,
+      action: 'DAILY_CLOSING_PERMISSION_DENIED',
+      details: `Gestor Júnior tentou fechar data retroativa (${businessDate}) sem autorização Master Admin`,
+    });
+    return {
+      ok: false,
+      status: 403,
+      error: 'Apenas o Master Admin pode confirmar o fecho retroativo de dias anteriores.',
+    };
+  }
+
+  const snapshot = buildDailyClosingSnapshotPayload(s.orders, businessDate, actor, notes);
+  const id = `close_${businessDate}`;
+  const closedAt = new Date().toISOString();
+  const integrityHash = generateDailyClosingIntegrityHash({
+    id,
+    businessDate,
+    totalOrders: snapshot.totalOrders,
+    grossSalesTotal: snapshot.grossSalesTotal,
+    totalReceived: snapshot.totalReceived,
+    totalPendingPayment: snapshot.totalPendingPayment,
+    closedAt,
+    closedByManagerId: actor.managerId,
+  });
+
+  const record: DailyClosingRecord = {
+    ...snapshot,
+    id,
+    closedAt,
+    integrityHash,
+    locked: true,
+  };
+
+  s.dailyClosings.unshift(record);
+  s.dailyClosings.sort((a, b) => b.businessDate.localeCompare(a.businessDate));
+  persistState(s);
+
+  addAuditLog({
+    managerId: actor.managerId,
+    managerName: actor.name,
+    role: actor.role,
+    action: 'DAILY_CLOSING_CONFIRMED',
+    details: `Fecho confirmado para ${businessDate} (${record.totalOrders} pedidos | Bruto: ${record.grossSalesTotal} Kz | Recebido: ${record.totalReceived} Kz | Pendente: ${record.totalPendingPayment} Kz)`,
+  });
+
+  const preview = computeDailyClosingPreview(s.orders, businessDate, record, s.dailyClosings);
+  return { ok: true, closing: record, preview };
+}
+
+export function recordDailyClosingTamperAttempt(opts: {
+  target: string;
+  method: string;
+  actor: { managerId: string; name: string; role: AdminRole };
+}): void {
+  addAuditLog({
+    managerId: opts.actor.managerId,
+    managerName: opts.actor.name,
+    role: opts.actor.role,
+    action: 'DAILY_CLOSING_TAMPER_BLOCKED',
+    details: `Tentativa bloqueada (${opts.method}) de alteração/eliminação retroativa no fecho "${opts.target}"`,
+  });
+}
+

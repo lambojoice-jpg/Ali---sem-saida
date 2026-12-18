@@ -59,6 +59,11 @@ const ACTION_LABELS: Record<string, string> = {
   REVOKE_ALL_DEVICES: 'Desligou todos os dispositivos',
   TOTP_ENABLED: 'Ativou 4ª camada (Authenticator)',
   TOTP_DISABLED: 'Desativou 4ª camada',
+  DAILY_CLOSING_CONFIRMED: 'Confirmou e selou Fecho do Dia',
+  DAILY_CLOSING_DUPLICATE_BLOCKED: 'Tentou fecho duplicado (bloqueado)',
+  DAILY_CLOSING_PERMISSION_DENIED: 'Acesso negado ao Fecho retroativo',
+  DAILY_CLOSING_TAMPER_BLOCKED: 'Tentativa de alteração retroativa bloqueada',
+  PUSH_FULL_CATALOG: 'Sincronizou catálogo completo com o servidor',
 };
 
 export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
@@ -74,6 +79,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
   const [totpActionLoading, setTotpActionLoading] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [secretKey, setSecretKey] = useState<string | null>(null);
+  const [setupToken, setSetupToken] = useState<string | null>(null);
   const [verifyCode, setVerifyCode] = useState('');
   const [disableCode, setDisableCode] = useState('');
   const [showDisableForm, setShowDisableForm] = useState(false);
@@ -192,6 +198,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
       }
       setQrDataUrl(data.qrDataUrl);
       setSecretKey(data.secret);
+      setSetupToken(data.setupToken || null);
       setVerifyCode('');
     } catch {
       setTotpError('Erro de ligação ao servidor.');
@@ -211,7 +218,10 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
           'Content-Type': 'application/json',
           ...getAdminAuthHeaders(),
         },
-        body: JSON.stringify({ code: verifyCode }),
+        body: JSON.stringify({
+          code: verifyCode,
+          ...(setupToken ? { setupToken } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
@@ -222,6 +232,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
       setEnabledAt(new Date().toISOString());
       setQrDataUrl(null);
       setSecretKey(null);
+      setSetupToken(null);
       setVerifyCode('');
       showNotification(
         '4ª camada ativada! O acesso Master Admin exige o código do Google Authenticator.',
