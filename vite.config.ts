@@ -65,22 +65,10 @@ export default defineConfig(() => {
               handler: 'NetworkOnly',
             },
             {
+              // Catalog data must always come from the live API. Never serve an older
+              // product list from CacheStorage when the network is slow or unavailable.
               urlPattern: /\/api\/(?:catalog|products|store-status)$/i,
-              handler: 'NetworkFirst',
-              options: {
-                cacheName: 'semsaida-catalog-api-cache',
-                networkTimeoutSeconds: 4,
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 7,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-                fetchOptions: {
-                  cache: 'no-store',
-                },
-              },
+              handler: 'NetworkOnly',
             },
             {
               urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
