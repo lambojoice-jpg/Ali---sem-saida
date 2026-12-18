@@ -99,7 +99,7 @@ export function useCatalogManagement() {
       }
 
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4500);
+      const timer = setTimeout(() => controller.abort(), 10000);
       let res: Response;
       try {
         res = await fetch('/api/catalog', {
