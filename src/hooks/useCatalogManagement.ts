@@ -86,7 +86,7 @@ export function useCatalogManagement() {
       const timer = setTimeout(() => controller.abort(), 10000);
       let res: Response;
       try {
-        res = await fetch('/api/catalog', {
+        res = await fetch(`/api/catalog?_sync=${Date.now()}`, {
           signal: controller.signal,
           cache: 'no-store',
           headers: {
@@ -207,7 +207,7 @@ export function useCatalogManagement() {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         void syncFromServer();
       }
-    }, 10000);
+    }, 3000);
 
     return () => {
       window.removeEventListener('semsaida:catalog_updated', handleUpdate);
