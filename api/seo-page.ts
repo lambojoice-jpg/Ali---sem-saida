@@ -70,12 +70,13 @@ async function fetchExternalStoreProducts(): Promise<any[] | null> {
   if (!kvUrl && !supaUrl) return null;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 900);
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
     if (kvUrl && kvToken) {
-      const res = await fetch(`${kvUrl.replace(/\/+$/, '')}/get/${encodeURIComponent('semsaida:store_state:v1')}`, {
-        headers: { Authorization: `Bearer ${kvToken}` },
+      const res = await fetch(`${kvUrl.replace(/\\/+$/, '')}/get/${encodeURIComponent('semsaida:store_state:v1')}`, {
+        headers: { Authorization: `Bearer ${kvToken}`, 'Cache-Control': 'no-cache' },
         signal: controller.signal,
+        cache: 'no-store',
       });
       if (res.ok) {
         const json: any = await res.json();
@@ -84,10 +85,11 @@ async function fetchExternalStoreProducts(): Promise<any[] | null> {
       }
     } else if (supaUrl && supaKey) {
       const res = await fetch(
-        `${supaUrl.replace(/\/+$/, '')}/rest/v1/store_state?id=eq.main&select=payload`,
+        `${supaUrl.replace(/\\/+$/, '')}/rest/v1/store_state?id=eq.main&select=payload`,
         {
-          headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}` },
+          headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}`, 'Cache-Control': 'no-cache' },
           signal: controller.signal,
+          cache: 'no-store',
         }
       );
       if (res.ok) {
@@ -98,7 +100,7 @@ async function fetchExternalStoreProducts(): Promise<any[] | null> {
       }
     }
   } catch {
-    // fallback gracefully
+    // Keep the last-resort SEO fallback if the primary store cannot be reached.
   } finally {
     clearTimeout(timer);
   }
@@ -121,8 +123,8 @@ async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
     )}/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/documents/products?pageSize=300`;
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 900);
-    const firestorePromise = fetch(endpoint, { signal: controller.signal })
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const firestorePromise = fetch(endpoint, { signal: controller.signal, cache: 'no-store' })
       .then(async (res) => (res.ok ? res.json() : null))
       .catch(() => null)
       .finally(() => clearTimeout(timer));
@@ -132,21 +134,8 @@ async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
       firestorePromise,
     ]);
 
-    if (externalProducts && externalProducts.length > 0) {
-      byId.clear();
-      for (const decoded of externalProducts) {
-        if (decoded && decoded.id && decoded.name) {
-          byId.set(String(decoded.id), {
-            ...decoded,
-            id: String(decoded.id),
-            currentPrice: Number(decoded.currentPrice) || 0,
-            stock: decoded.stock !== undefined ? Number(decoded.stock) : 0,
-            status: String(decoded.status || 'ATIVO'),
-          });
-        }
-      }
-    }
-
+    // Firestore is a compatibility fallback only. The persistent live catalog
+    // is authoritative and must win when the same product exists in both stores.
     const docs = Array.isArray((fsJson as any)?.documents) ? (fsJson as any).documents : [];
     for (const doc of docs) {
       const decoded = decodeFirestoreValue({ mapValue: { fields: doc?.fields || {} } });
@@ -163,8 +152,25 @@ async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
         }
       }
     }
+
+    // Apply the authoritative KV/Supabase catalog last, preventing stale
+    // Firestore documents from overwriting recent admin updates.
+    if (externalProducts !== null) {
+      byId.clear();
+      for (const decoded of externalProducts) {
+        if (decoded && decoded.id && decoded.name) {
+          byId.set(String(decoded.id), {
+            ...decoded,
+            id: String(decoded.id),
+            currentPrice: Number(decoded.currentPrice) || 0,
+            stock: decoded.stock !== undefined ? Number(decoded.stock) : 0,
+            status: String(decoded.status || 'ATIVO'),
+          });
+        }
+      }
+    }
   } catch {
-    // Graceful fallback to embedded seed catalog
+    // Graceful fallback to the last available embedded/Firestore catalog.
   }
 
   const result = Array.from(byId.values());
@@ -626,7 +632,7 @@ export default async function handler(req: any, res: any) {
     'Cache-Control',
     seo.robots.includes('noindex')
       ? 'no-cache, no-store, must-revalidate'
-      : 'public, max-age=0, s-maxage=30, must-revalidate'
+      : 'private, no-store, no-cache, must-revalidate'
   );
   if (seo.robots.includes('noindex')) {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
