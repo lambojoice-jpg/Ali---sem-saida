@@ -1030,15 +1030,17 @@ async function publishCatalogUpdate(state: StoreState): Promise<void> {
   const supabaseUrl = (
     process.env.SUPABASE_URL ||
     process.env.NEXT_PUBLIC_ALI_SEM_SAIDA_SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
     ''
   ).trim().replace(/\\/+$/, '');
-  const serviceKey = (
+  const broadcastKey = (
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.ALI_SEM_SAIDA_SUPABASE_SECRET_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
     ''
   ).trim();
 
-  if (!supabaseUrl || !serviceKey) return;
+  if (!supabaseUrl || !broadcastKey) return;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 1200);
@@ -1046,8 +1048,8 @@ async function publishCatalogUpdate(state: StoreState): Promise<void> {
     const response = await fetch(`${supabaseUrl}/realtime/v1/api/broadcast`, {
       method: 'POST',
       headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
+        apikey: broadcastKey,
+        Authorization: `Bearer ${broadcastKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -1075,10 +1077,6 @@ async function persistState(state: StoreState): Promise<void> {
   state.updatedAt = new Date().toISOString();
 
   const cfg = getExternalBackendConfig();
-  if (cfg.kind === 'none' && process.env.VERCEL === '1') {
-    throw new Error('CATALOG_PRIMARY_STORE_NOT_CONFIGURED');
-  }
-
   // A mutation is successful only after the shared cloud store confirms persistence.
   const externalRes = await saveToExternalBackend(state);
   if (!externalRes.ok) {
@@ -1208,8 +1206,8 @@ export default async function handler(req: any, res: any) {
         totalOrders: state.orders.length,
         externalDbConfigured: isPersistent,
         realtimeBroadcastConfigured: Boolean(
-          (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_ALI_SEM_SAIDA_SUPABASE_URL) &&
-          (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.ALI_SEM_SAIDA_SUPABASE_SECRET_KEY)
+          (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_ALI_SEM_SAIDA_SUPABASE_URL || process.env.VITE_SUPABASE_URL) &&
+          (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.ALI_SEM_SAIDA_SUPABASE_SECRET_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY)
         ),
       };
       if (reqPath === '/api/health') {
