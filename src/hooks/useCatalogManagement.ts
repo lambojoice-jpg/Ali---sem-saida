@@ -40,6 +40,7 @@ import {
   resetStoredBankDetails,
 } from '../lib/productsStore';
 import { ensureLocalDbInitialized, localDb, saveCatalogEntityToLocalDb } from '../lib/localDb';
+import { isCatalogRealtimeConfigured, subscribeToCatalogUpdates } from '../lib/catalogRealtime';
 import { enqueueSyncOperation, initSyncEngine } from '../lib/syncEngine';
 import { getAdminAuthHeaders } from './useAdminAuth';
 import {
@@ -63,7 +64,7 @@ export function useCatalogManagement() {
 
   // Sync live catalog from server so every visitor across the domain sees admin updates
   // Uses cache: 'no-store' to bypass stale browser/CDN edge caches and preserves pending admin edits
-  const syncFromServer = useCallback(async () => {
+  const syncFromServer = useCallback(async (force = false) => {
     if (syncingRef.current) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     syncingRef.current = true;
@@ -112,7 +113,7 @@ export function useCatalogManagement() {
       }
 
       // Skip if user just made a local admin mutation in the last 1.5s while it's in flight
-      if (Date.now() - lastLocalMutationAtRef.current < 1500 && hasAdminSession) {
+      if (!force && Date.now() - lastLocalMutationAtRef.current < 1500 && hasAdminSession) {
         return;
       }
 
@@ -188,7 +189,8 @@ export function useCatalogManagement() {
       refreshAll();
     };
     const handleSyncCompleted = () => {
-      void syncFromServer();
+      // The queue emits this only after the API confirms the cloud write.
+      void syncFromServer(true);
     };
     const handleFocusOrVisible = () => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
@@ -202,12 +204,17 @@ export function useCatalogManagement() {
     window.addEventListener('focus', handleFocusOrVisible);
     document.addEventListener('visibilitychange', handleFocusOrVisible);
 
-    // Revalidate frequently against the authoritative API so all open browsers converge quickly.
+    // Push updates across devices through Supabase Realtime. Keep a slow reconciliation
+    // poll as a safety net for missed events or temporary WebSocket interruptions.
+    const unsubscribeRealtime = subscribeToCatalogUpdates(() => {
+      void syncFromServer(true);
+    });
+    const reconciliationInterval = isCatalogRealtimeConfigured() ? 30000 : 3000;
     const pollTimer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         void syncFromServer();
       }
-    }, 3000);
+    }, reconciliationInterval);
 
     return () => {
       window.removeEventListener('semsaida:catalog_updated', handleUpdate);
@@ -215,6 +222,7 @@ export function useCatalogManagement() {
       window.removeEventListener('semsaida:sync_completed', handleSyncCompleted);
       window.removeEventListener('focus', handleFocusOrVisible);
       document.removeEventListener('visibilitychange', handleFocusOrVisible);
+      unsubscribeRealtime();
       window.clearInterval(pollTimer);
     };
   }, [refreshAll, syncFromServer]);
