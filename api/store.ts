@@ -1032,7 +1032,7 @@ async function publishCatalogUpdate(state: StoreState): Promise<void> {
     process.env.NEXT_PUBLIC_ALI_SEM_SAIDA_SUPABASE_URL ||
     process.env.VITE_SUPABASE_URL ||
     ''
-  ).trim().replace(/\\/+$/, '');
+  ).trim().replace(/\/+$/, '');
   const broadcastKey = (
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.ALI_SEM_SAIDA_SUPABASE_SECRET_KEY ||
