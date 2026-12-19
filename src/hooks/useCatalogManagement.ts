@@ -204,12 +204,13 @@ export function useCatalogManagement() {
     window.addEventListener('focus', handleFocusOrVisible);
     document.addEventListener('visibilitychange', handleFocusOrVisible);
 
-    // Push updates across devices through Supabase Realtime. Keep a slow reconciliation
-    // poll as a safety net for missed events or temporary WebSocket interruptions.
+    // Realtime is only an acceleration layer. A configured socket is not proof
+    // that clients successfully joined the channel. Reconcile against the shared
+    // API every 3 seconds so cross-device changes arrive even if WebSockets are blocked.
     const unsubscribeRealtime = subscribeToCatalogUpdates(() => {
       void syncFromServer(true);
     });
-    const reconciliationInterval = isCatalogRealtimeConfigured() ? 30000 : 3000;
+    const reconciliationInterval = 3000;
     const pollTimer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         void syncFromServer();
