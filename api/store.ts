@@ -2138,9 +2138,12 @@ export default async function handler(req: any, res: any) {
     }
 
     if (reqPath === '/api/admin/products/reset' && method === 'POST') {
-      state.products = JSON.parse(JSON.stringify(SEED_PRODUCTS));
-      await persistState(state);
-      res.status(200).json({ success: true, products: state.products, version: state.version });
+      // Prevent legacy clients from replacing the admin catalog with an empty
+      // or outdated build-time seed after static product seeds are removed.
+      res.status(409).json({
+        error: 'O restauro de catálogo de fábrica foi desativado. Faça a gestão dos produtos individualmente no painel.',
+        code: 'ADMIN_CATALOG_FACTORY_RESET_DISABLED',
+      });
       return;
     }
 
