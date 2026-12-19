@@ -1,9 +1,9 @@
 const CANONICAL_ORIGIN = 'https://alisemsaida.com';
 
 async function fetchAuthoritativeProducts(): Promise<SitemapProduct[]> {
-  const kvUrl = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\\/+$/, '');
+  const kvUrl = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
   const kvToken = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
-  const supaUrl = (process.env.SUPABASE_URL || '').trim().replace(/\\/+$/, '');
+  const supaUrl = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
   const supaKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 
   if (kvUrl && kvToken) {
