@@ -1078,6 +1078,10 @@ async function persistState(state: StoreState): Promise<void> {
 
   const cfg = getExternalBackendConfig();
   // A mutation is successful only after the shared cloud store confirms persistence.
+  if (cfg.kind === 'none' && process.env.VERCEL === '1') {
+    throw new Error('CATALOG_PRIMARY_STORE_NOT_CONFIGURED');
+  }
+
   const externalRes = await saveToExternalBackend(state);
   if (!externalRes.ok) {
     throw new Error(externalRes.error || 'Falha ao persistir alterações na base de dados na nuvem.');
