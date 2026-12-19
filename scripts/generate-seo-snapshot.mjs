@@ -61,40 +61,6 @@ async function main() {
     fs.writeFileSync(distIndexPath, enrichedHomeHtml, 'utf8');
   }
 
-  const publicProducts = products
-    .filter((p) => p.status === 'ATIVO' || p.status === 'ESGOTADO')
-    .map((p) => ({
-      id: p.id,
-      sku: p.sku,
-      name: p.name,
-      slug: p.slug,
-      description: p.description,
-      category: p.category,
-      originalPrice: p.originalPrice,
-      currentPrice: p.currentPrice,
-      stock: p.stock,
-      status: p.status,
-      mainImage: p.mainImage,
-      gallery: (p.gallery || []).slice(0, 6),
-      features: (p.features || []).slice(0, 8),
-      isFeatured: Boolean(p.isFeatured),
-      isPromo: Boolean(p.isPromo),
-      createdAt: p.createdAt,
-      updatedAt: p.updatedAt,
-    }));
-
-  const sitemapProducts = publicProducts.map((p) => ({
-    id: p.id,
-    name: p.name,
-    slug: p.slug,
-    status: p.status,
-    mainImage: p.mainImage,
-    isFeatured: p.isFeatured,
-    isPromo: p.isPromo,
-    createdAt: p.createdAt,
-    updatedAt: p.updatedAt,
-  }));
-
   const publicCategories = categories.map((c) => ({
     id: c.id,
     name: c.name,
@@ -117,7 +83,7 @@ async function main() {
     path.join(ROOT, 'api', 'sitemap.ts'),
     `const SEED_CATEGORIES: Array<{ id: string }> = ${JSON.stringify(
       publicCategories.map((c) => ({ id: c.id }))
-    )};\nconst SEED_PRODUCTS: SitemapProduct[] = ${JSON.stringify(sitemapProducts)};`
+    )};`
   );
 
   replaceDataBlock(
@@ -126,7 +92,7 @@ async function main() {
       storeMetaObj
     )};\nconst SEED_CATEGORIES: SeoCategory[] = ${JSON.stringify(
       publicCategories
-    )};\nconst SEED_PRODUCTS: SeoProduct[] = ${JSON.stringify(publicProducts)};`
+    )};`
   );
 
   const apiStorePath = path.join(ROOT, 'api', 'store.ts');
