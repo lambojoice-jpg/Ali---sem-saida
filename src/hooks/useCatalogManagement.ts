@@ -16,7 +16,6 @@ import {
   updateProduct as storeUpdateProduct,
   deleteProduct as storeDeleteProduct,
   updateProductPrice as storeUpdatePrice,
-  resetCatalogToDefault as storeResetCatalog,
   addBanner as storeAddBanner,
   updateBanner as storeUpdateBanner,
   deleteBanner as storeDeleteBanner,
@@ -296,17 +295,9 @@ export function useCatalogManagement() {
     [persistAndQueue]
   );
 
-  const handleResetCatalog = useCallback(() => {
-    const updated = storeResetCatalog();
-    setProducts(updated);
-    persistAndQueue('products', updated, {
-      entity: 'product',
-      action: 'RESET',
-      entityId: 'catalog',
-      payload: {},
-    });
-    return updated;
-  }, [persistAndQueue]);
+  // Factory reset is disabled after removing bundled product seeds.
+  // Keep the existing catalog intact; administrators manage products individually.
+  const handleResetCatalog = useCallback(() => products, [products]);
 
   // Ações de Banners de Publicidade
   const handleAddBanner = useCallback(
