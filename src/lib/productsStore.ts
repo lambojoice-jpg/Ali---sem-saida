@@ -2,7 +2,6 @@
 // Sincronizado com o servidor seguro para atualização imediata em todo o domínio
 
 import { AdBanner, BankAccountDetails, Campaign, DeliveryZone, Product, PromoVideo } from '../types';
-import { PRODUCTS_CATALOG } from '../data/catalog';
 import { INITIAL_DELIVERY_ZONES, STORE_CONFIG } from '../config/storeConfig';
 
 const STORAGE_KEY_PRODUCTS = 'semsaida_catalog_products_v3';
@@ -119,21 +118,17 @@ function notifyCatalogUpdated() {
    ======================================================== */
 
 export function getStoredProducts(): Product[] {
-  if (typeof window === 'undefined') return PRODUCTS_CATALOG;
+  // The admin-managed server catalog is authoritative. Browser storage is only
+  // a last-known-good offline cache; never seed products from source code.
+  if (typeof window === 'undefined') return [];
   try {
     const raw = localStorage.getItem(STORAGE_KEY_PRODUCTS);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(PRODUCTS_CATALOG));
-      return PRODUCTS_CATALOG;
-    }
+    if (!raw) return [];
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed;
-    }
-    return PRODUCTS_CATALOG;
+    return Array.isArray(parsed) ? parsed : [];
   } catch (err) {
-    console.warn('Erro ao carregar catálogo do localStorage:', err);
-    return PRODUCTS_CATALOG;
+    console.warn('Erro ao carregar catálogo local em cache:', err);
+    return [];
   }
 }
 
@@ -197,8 +192,9 @@ export function updateProductPrice(
 }
 
 export function resetCatalogToDefault(): Product[] {
-  saveProducts(PRODUCTS_CATALOG);
-  return PRODUCTS_CATALOG;
+  // A factory reset is intentionally disabled: there is no longer a static
+  // product catalog. Preserve the current cached copy instead of deleting data.
+  return getStoredProducts();
 }
 
 /* ========================================================
