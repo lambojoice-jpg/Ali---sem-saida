@@ -1026,20 +1026,76 @@ async function loadState(forceExternalRefresh = false): Promise<StoreState> {
   return cachedState;
 }
 
+async function publishCatalogUpdate(state: StoreState): Promise<void> {
+  const supabaseUrl = (
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_ALI_SEM_SAIDA_SUPABASE_URL ||
+    ''
+  ).trim().replace(/\\/+$/, '');
+  const serviceKey = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.ALI_SEM_SAIDA_SUPABASE_SECRET_KEY ||
+    ''
+  ).trim();
+
+  if (!supabaseUrl || !serviceKey) return;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1200);
+  try {
+    const response = await fetch(`${supabaseUrl}/realtime/v1/api/broadcast`, {
+      method: 'POST',
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        messages: [{
+          topic: 'catalog-live-updates',
+          event: 'catalog_updated',
+          payload: { version: state.version, updatedAt: state.updatedAt },
+        }],
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      console.warn('[catalog-realtime] Broadcast não enviado:', response.status, detail.slice(0, 160));
+    }
+  } catch (error) {
+    console.warn('[catalog-realtime] Broadcast temporariamente indisponível:', error);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function persistState(state: StoreState): Promise<void> {
   state.version = (state.version || 0) + 1;
   state.updatedAt = new Date().toISOString();
+
+  const cfg = getExternalBackendConfig();
+  if (cfg.kind === 'none' && process.env.VERCEL === '1') {
+    throw new Error('CATALOG_PRIMARY_STORE_NOT_CONFIGURED');
+  }
+
+  // A mutation is successful only after the shared cloud store confirms persistence.
+  const externalRes = await saveToExternalBackend(state);
+  if (!externalRes.ok) {
+    throw new Error(externalRes.error || 'Falha ao persistir alterações na base de dados na nuvem.');
+  }
+
+  // Update this invocation's cache only after durable persistence succeeds.
   cachedState = state;
   lastExternalLoadAt = Date.now();
   try {
     fs.writeFileSync(TMP_DB_FILE, JSON.stringify(state), 'utf8');
   } catch {
-    // ignore read-only fs errors
+    // The serverless filesystem is only a disposable local cache.
   }
-  const externalRes = await saveToExternalBackend(state);
-  if (!externalRes.ok) {
-    throw new Error(externalRes.error || 'Falha ao persistir alterações na base de dados na nuvem.');
-  }
+
+  // Realtime is an acceleration layer; a broadcast failure never rolls back saved data.
+  await publishCatalogUpdate(state);
 }
 
 function addAuditLog(
@@ -1151,6 +1207,10 @@ export default async function handler(req: any, res: any) {
         totalProducts: state.products.length,
         totalOrders: state.orders.length,
         externalDbConfigured: isPersistent,
+        realtimeBroadcastConfigured: Boolean(
+          (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_ALI_SEM_SAIDA_SUPABASE_URL) &&
+          (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.ALI_SEM_SAIDA_SUPABASE_SECRET_KEY)
+        ),
       };
       if (reqPath === '/api/health') {
         res.status(200).json({
