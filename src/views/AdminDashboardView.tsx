@@ -502,16 +502,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     setQuickPriceProduct(null);
   };
 
-  // Quick Reset Catalog
-  const handleResetConfirm = () => {
-    const confirmed = window.confirm(
-      'Atenção: Deseja restaurar o catálogo de produtos padrão de fábrica da Sem Saída? Suas alterações manuais nos produtos existentes serão redefinidas.'
-    );
-    if (confirmed) {
-      onResetCatalog();
-      showNotification('Catálogo restaurado com sucesso para a versão oficial inicial.');
-    }
-  };
+  // Factory reset is disabled because the catalog is now admin-managed.
 
   return (
     <div id="admin-dashboard-root" className="min-h-screen bg-[#F8F6F7] pb-28">
@@ -1616,11 +1607,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={handleResetConfirm}
-                  className="text-gray-500 hover:text-gray-800 flex items-center gap-1 hover:underline text-xs"
+                  disabled
+                  title="Catálogo gerido exclusivamente pelo painel administrativo. Edite ou remova produtos individualmente."
+                  className="text-gray-400 flex items-center gap-1 text-xs cursor-not-allowed opacity-70"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  <span>Restaurar Catálogo Oficial de Fábrica</span>
+                  <span>Catálogo gerido pelo painel administrativo</span>
                 </button>
               </div>
             </div>

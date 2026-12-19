@@ -37,7 +37,9 @@ async function main() {
   const seoMod = await loadTsExports('server/seo.ts');
 
   const categories = catalogMod.CATEGORIES || [];
-  const products = catalogMod.PRODUCTS_CATALOG || [];
+  // Product records must never be copied from the source-code catalogue into a deployment snapshot.
+  // The admin-managed persistent store is the only product source of truth.
+  const products = [];
   const storeConfig = configMod.STORE_CONFIG || {};
   const deliveryZones = configMod.INITIAL_DELIVERY_ZONES || [];
 
