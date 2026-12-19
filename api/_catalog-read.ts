@@ -14,12 +14,12 @@ function getPrimaryBackendConfig():
   | null {
   const kvUrl = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim();
   const kvToken = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
-  if (kvUrl && kvToken) return { kind: 'kv', url: kvUrl.replace(/\\/+$/, ''), token: kvToken };
+  if (kvUrl && kvToken) return { kind: 'kv', url: kvUrl.replace(/\/+$/, ''), token: kvToken };
 
   const supabaseUrl = (process.env.SUPABASE_URL || '').trim();
   const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   if (supabaseUrl && serviceRoleKey) {
-    return { kind: 'supabase', url: supabaseUrl.replace(/\\/+$/, ''), token: serviceRoleKey };
+    return { kind: 'supabase', url: supabaseUrl.replace(/\/+$/, ''), token: serviceRoleKey };
   }
   return null;
 }
