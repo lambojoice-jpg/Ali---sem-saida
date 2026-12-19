@@ -67,7 +67,32 @@ async function fetchExternalStoreProducts(): Promise<any[] | null> {
   const kvToken = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
   const supaUrl = (process.env.SUPABASE_URL || '').trim();
   const supaKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  if (!kvUrl && !supaUrl) return null;
+  const hasKvCredentials = Boolean(kvUrl && kvToken);
+  const hasSupabaseCredentials = Boolean(supaUrl && supaKey);
+
+  // Preview may read the public production catalog for realistic SEO rendering.
+  // This is GET-only; preview writes never receive production credentials.
+  if (!hasKvCredentials && !hasSupabaseCredentials && process.env.VERCEL_ENV === 'preview') {
+    const previewController = new AbortController();
+    const previewTimer = setTimeout(() => previewController.abort(), 5000);
+    try {
+      const previewRes = await fetch(`${CANONICAL_ORIGIN}/api/catalog`, {
+        signal: previewController.signal,
+        cache: 'no-store',
+      });
+      if (previewRes.ok) {
+        const previewJson: any = await previewRes.json();
+        if (Array.isArray(previewJson?.products)) return previewJson.products;
+      }
+    } catch {
+      // Preview remains available with an empty product set if the public read fails.
+    } finally {
+      clearTimeout(previewTimer);
+    }
+    return null;
+  }
+
+  if (!hasKvCredentials && !hasSupabaseCredentials) return null;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
