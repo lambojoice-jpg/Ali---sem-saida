@@ -62,10 +62,18 @@ async function loadAuthoritativeCatalog() {
 
 function replaceDataBlock(filePath, replacementInner) {
   const src = fs.readFileSync(filePath, 'utf8');
-  const updated = src.replace(
-    /\/\/ @SEO_DATA_START[\s\S]*?\/\/ @SEO_DATA_END/,
-    `// @SEO_DATA_START\n${replacementInner}\n// @SEO_DATA_END`
-  );
+  const startMarker = '// @SEO_DATA_START';
+  const endMarker = '// @SEO_DATA_END';
+  const start = src.indexOf(startMarker);
+  const end = src.indexOf(endMarker, start + startMarker.length);
+  if (start < 0 || end < 0) throw new Error(`SEO data markers not found in ${filePath}`);
+  const updated =
+    src.slice(0, start) +
+    startMarker +
+    '\n' +
+    replacementInner +
+    '\n' +
+    src.slice(end);
   fs.writeFileSync(filePath, updated, 'utf8');
 }
 
