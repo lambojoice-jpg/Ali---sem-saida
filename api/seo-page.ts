@@ -108,75 +108,54 @@ async function fetchExternalStoreProducts(): Promise<any[] | null> {
 }
 
 async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
-  if (cachedLiveProducts && Date.now() - cachedLiveProductsAt < CATALOG_CACHE_TTL_MS) {
-    return cachedLiveProducts;
-  }
-
-  const byId = new Map<string, SeoProduct>();
-  for (const p of SEED_PRODUCTS) {
-    byId.set(p.id, { ...p });
-  }
-
+  // Admin-managed KV/Supabase state is the single source of truth.
+  // Never merge static build seeds or legacy Firestore documents into public SEO.
+  const kvUrl = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim();
+  const kvToken = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+  const supaUrl = (process.env.SUPABASE_URL || '').trim();
+  const supaKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-      FIREBASE_PROJECT_ID
-    )}/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/documents/products?pageSize=300`;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const firestorePromise = fetch(endpoint, { signal: controller.signal, cache: 'no-store' })
-      .then(async (res) => (res.ok ? res.json() : null))
-      .catch(() => null)
-      .finally(() => clearTimeout(timer));
-
-    const [externalProducts, fsJson] = await Promise.all([
-      fetchExternalStoreProducts(),
-      firestorePromise,
-    ]);
-
-    // Firestore is a compatibility fallback only. The persistent live catalog
-    // is authoritative and must win when the same product exists in both stores.
-    const docs = Array.isArray((fsJson as any)?.documents) ? (fsJson as any).documents : [];
-    for (const doc of docs) {
-      const decoded = decodeFirestoreValue({ mapValue: { fields: doc?.fields || {} } });
-      if (decoded && decoded.name) {
-        const docId = decoded.id || String(doc.name || '').split('/').pop() || '';
-        if (docId) {
-          byId.set(docId, {
-            ...decoded,
-            id: docId,
-            currentPrice: Number(decoded.currentPrice) || 0,
-            stock: decoded.stock !== undefined ? Number(decoded.stock) : 0,
-            status: String(decoded.status || 'ATIVO'),
-          });
-        }
-      }
+    let products: any[] | null = null;
+    if (kvUrl && kvToken) {
+      const response = await fetch(`${kvUrl.replace(/\\/+$/, '')}/get/${encodeURIComponent('semsaida:store_state:v1')}`, {
+        headers: { Authorization: `Bearer ${kvToken}`, 'Cache-Control': 'no-cache' },
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+      if (!response.ok) return [];
+      const payload: any = await response.json();
+      const state = typeof payload?.result === 'string' ? JSON.parse(payload.result) : payload?.result;
+      products = Array.isArray(state?.products) ? state.products : [];
+    } else if (supaUrl && supaKey) {
+      const response = await fetch(`${supaUrl.replace(/\\/+$/, '')}/rest/v1/store_state?id=eq.main&select=payload`, {
+        headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}`, 'Cache-Control': 'no-cache' },
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+      if (!response.ok) return [];
+      const rows: any = await response.json();
+      products = Array.isArray(rows?.[0]?.payload?.products) ? rows[0].payload.products : [];
+    } else {
+      return [];
     }
-
-    // Apply the authoritative KV/Supabase catalog last, preventing stale
-    // Firestore documents from overwriting recent admin updates.
-    if (externalProducts !== null) {
-      byId.clear();
-      for (const decoded of externalProducts) {
-        if (decoded && decoded.id && decoded.name) {
-          byId.set(String(decoded.id), {
-            ...decoded,
-            id: String(decoded.id),
-            currentPrice: Number(decoded.currentPrice) || 0,
-            stock: decoded.stock !== undefined ? Number(decoded.stock) : 0,
-            status: String(decoded.status || 'ATIVO'),
-          });
-        }
-      }
-    }
-  } catch {
-    // Graceful fallback to the last available embedded/Firestore catalog.
+    return products
+      .filter((p) => p && p.id && p.name && (p.status === 'ATIVO' || p.status === 'ESGOTADO'))
+      .map((p) => ({
+        ...p,
+        id: String(p.id),
+        name: String(p.name),
+        currentPrice: Number(p.currentPrice) || 0,
+        stock: p.stock !== undefined ? Number(p.stock) : 0,
+        status: String(p.status),
+      }));
+  } catch (error) {
+    console.error('[SEO] Could not read the authoritative admin catalog:', (error as any)?.message || error);
+    return [];
+  } finally {
+    clearTimeout(timer);
   }
-
-  const result = Array.from(byId.values());
-  cachedLiveProducts = result;
-  cachedLiveProductsAt = Date.now();
-  return result;
 }
 
 function getProductCanonicalSlug(product: Pick<SeoProduct, 'id' | 'slug'>): string {
