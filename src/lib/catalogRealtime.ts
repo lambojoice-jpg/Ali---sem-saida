@@ -1,5 +1,5 @@
 const env = (import.meta as any).env || {};
-const SUPABASE_URL = String(env.VITE_SUPABASE_URL || '').trim().replace(/\\/+$/, '');
+const SUPABASE_URL = String(env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
 const SUPABASE_PUBLISHABLE_KEY = String(env.VITE_SUPABASE_PUBLISHABLE_KEY || '').trim();
 const TOPIC = 'realtime:catalog-live-updates';
 const REST_TOPIC = 'catalog-live-updates';
