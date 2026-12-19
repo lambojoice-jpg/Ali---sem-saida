@@ -1,6 +1,51 @@
-import { getPublishedProductsForSitemap } from './store';
-
 const CANONICAL_ORIGIN = 'https://alisemsaida.com';
+
+async function fetchAuthoritativeProducts(): Promise<SitemapProduct[]> {
+  const kvUrl = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\\/+$/, '');
+  const kvToken = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+  const supaUrl = (process.env.SUPABASE_URL || '').trim().replace(/\\/+$/, '');
+  const supaKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+
+  if (kvUrl && kvToken) {
+    const response = await fetch(`${kvUrl}/get/${encodeURIComponent('semsaida:store_state:v1')}`, {
+      headers: { Authorization: `Bearer ${kvToken}`, 'Cache-Control': 'no-cache' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error(`CATALOG_KV_HTTP_${response.status}`);
+    const body: any = await response.json();
+    const state = typeof body?.result === 'string' ? JSON.parse(body.result) : body?.result;
+    if (!Array.isArray(state?.products)) throw new Error('CATALOG_PRODUCTS_UNAVAILABLE');
+    return state.products.filter((p: any) => p && typeof p.id === 'string' && typeof p.name === 'string' && (p.status === 'ATIVO' || p.status === 'ESGOTADO'));
+  }
+
+  if (supaUrl && supaKey) {
+    const response = await fetch(`${supaUrl}/rest/v1/store_state?id=eq.main&select=payload`, {
+      headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}`, 'Cache-Control': 'no-cache' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error(`CATALOG_SUPABASE_HTTP_${response.status}`);
+    const rows: any = await response.json();
+    const products = rows?.[0]?.payload?.products;
+    if (!Array.isArray(products)) throw new Error('CATALOG_PRODUCTS_UNAVAILABLE');
+    return products.filter((p: any) => p && typeof p.id === 'string' && typeof p.name === 'string' && (p.status === 'ATIVO' || p.status === 'ESGOTADO'));
+  }
+
+  // Preview uses a public GET only. It has no permission to mutate production.
+  if (process.env.VERCEL_ENV === 'preview') {
+    const response = await fetch(`${CANONICAL_ORIGIN}/api/catalog`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error(`PREVIEW_CATALOG_HTTP_${response.status}`);
+    const body: any = await response.json();
+    if (!Array.isArray(body?.products)) throw new Error('PREVIEW_CATALOG_PRODUCTS_UNAVAILABLE');
+    return body.products.filter((p: any) => p && typeof p.id === 'string' && typeof p.name === 'string' && (p.status === 'ATIVO' || p.status === 'ESGOTADO'));
+  }
+
+  throw new Error('CATALOG_PRIMARY_STORE_NOT_CONFIGURED');
+}
 
 interface SitemapProduct {
   id: string;
@@ -142,7 +187,7 @@ export default async function handler(req: any, res: any) {
       return;
     }
 
-    const products = await getPublishedProductsForSitemap();
+    const products = await fetchAuthoritativeProducts();
     const xml = buildSitemapXml(products);
 
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
