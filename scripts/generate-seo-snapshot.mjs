@@ -22,6 +22,44 @@ async function loadTsExports(relPath) {
   return import(dataUrl);
 }
 
+async function loadAuthoritativeCatalog() {
+  const endpoint = (process.env.SEO_CATALOG_SOURCE_URL || 'https://alisemsaida.com/api/catalog').trim();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch(endpoint, {
+      headers: { Accept: 'application/json', 'Cache-Control': 'no-cache', 'User-Agent': 'AliSemSaida-SEO-Snapshot/1.0' },
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`Catalog source returned HTTP ${response.status}`);
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.toLowerCase().includes('application/json')) {
+      throw new Error(`Catalog source returned non-JSON content type: ${contentType || 'missing'}`);
+    }
+    const payload = await response.json();
+    if (!payload || payload.persistent !== true) throw new Error('Catalog source is not persistent; refusing stale SEO snapshot.');
+    if (!Number.isInteger(payload.version) || payload.version < 1) throw new Error('Catalog source has no valid persistent version.');
+    if (!Array.isArray(payload.products) || payload.products.length === 0) {
+      throw new Error('Catalog source returned no products; refusing to replace the snapshot with empty data.');
+    }
+    const ids = new Set();
+    const slugs = new Set();
+    for (const product of payload.products) {
+      if (!product || typeof product.id !== 'string' || !product.id.trim()) throw new Error('Catalog contains a product without a valid id.');
+      if (typeof product.name !== 'string' || !product.name.trim()) throw new Error(`Catalog product ${product.id} has no valid name.`);
+      if (typeof product.slug !== 'string' || !product.slug.trim()) throw new Error(`Catalog product ${product.id} has no valid slug.`);
+      if (ids.has(product.id)) throw new Error(`Duplicate product id: ${product.id}`);
+      if (slugs.has(product.slug)) throw new Error(`Duplicate product slug: ${product.slug}`);
+      ids.add(product.id);
+      slugs.add(product.slug);
+    }
+    return { products: payload.products, version: payload.version, updatedAt: payload.updatedAt || null };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function replaceDataBlock(filePath, replacementInner) {
   const src = fs.readFileSync(filePath, 'utf8');
   const updated = src.replace(
@@ -32,12 +70,16 @@ function replaceDataBlock(filePath, replacementInner) {
 }
 
 async function main() {
-  const catalogMod = await loadTsExports('src/data/catalog.ts');
-  const configMod = await loadTsExports('src/config/storeConfig.ts');
-  const seoMod = await loadTsExports('server/seo.ts');
+  const [catalogMod, configMod, seoMod, authoritativeCatalog] = await Promise.all([
+    loadTsExports('src/data/catalog.ts'),
+    loadTsExports('src/config/storeConfig.ts'),
+    loadTsExports('server/seo.ts'),
+    loadAuthoritativeCatalog(),
+  ]);
 
   const categories = catalogMod.CATEGORIES || [];
-  const products = catalogMod.PRODUCTS_CATALOG || [];
+  // Product data always comes from the persistent admin-managed production catalog.
+  const products = authoritativeCatalog.products;
   const storeConfig = configMod.STORE_CONFIG || {};
   const deliveryZones = configMod.INITIAL_DELIVERY_ZONES || [];
 
@@ -95,7 +137,8 @@ async function main() {
     updatedAt: p.updatedAt,
   }));
 
-  const publicCategories = categories.map((c) => ({
+  const usedCategoryIds = new Set(products.map((p) => p.category).filter(Boolean));
+  const publicCategories = categories.filter((c) => usedCategoryIds.has(c.id)).map((c) => ({
     id: c.id,
     name: c.name,
     description: c.description,
@@ -142,7 +185,7 @@ async function main() {
   }
 
   console.log(
-    `[SEO] Updated self-contained Vercel functions (sitemap, seo-page, store): ${publicProducts.length} products, ${publicCategories.length} categories, ${deliveryZones.length} zones.`
+    `[SEO] Snapshot from persistent admin catalog v${authoritativeCatalog.version} (${authoritativeCatalog.updatedAt || 'updatedAt unavailable'}): ${products.length} total products, ${publicProducts.length} public products, ${publicCategories.length} categories, ${deliveryZones.length} zones.`
   );
 }
 
