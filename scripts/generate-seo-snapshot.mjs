@@ -83,18 +83,6 @@ async function main() {
       updatedAt: p.updatedAt,
     }));
 
-  const sitemapProducts = publicProducts.map((p) => ({
-    id: p.id,
-    name: p.name,
-    slug: p.slug,
-    status: p.status,
-    mainImage: p.mainImage,
-    isFeatured: p.isFeatured,
-    isPromo: p.isPromo,
-    createdAt: p.createdAt,
-    updatedAt: p.updatedAt,
-  }));
-
   const publicCategories = categories.map((c) => ({
     id: c.id,
     name: c.name,
@@ -117,7 +105,7 @@ async function main() {
     path.join(ROOT, 'api', 'sitemap.ts'),
     `const SEED_CATEGORIES: Array<{ id: string }> = ${JSON.stringify(
       publicCategories.map((c) => ({ id: c.id }))
-    )};\nconst SEED_PRODUCTS: SitemapProduct[] = ${JSON.stringify(sitemapProducts)};`
+    )};`
   );
 
   replaceDataBlock(
