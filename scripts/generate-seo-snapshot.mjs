@@ -37,7 +37,7 @@ async function main() {
   const seoMod = await loadTsExports('server/seo.ts');
 
   const categories = catalogMod.CATEGORIES || [];
-  const products = catalogMod.PRODUCTS_CATALOG || [];
+  const products = []; // Product records must come from the live admin-managed store, never a build-time snapshot.
   const storeConfig = configMod.STORE_CONFIG || {};
   const deliveryZones = configMod.INITIAL_DELIVERY_ZONES || [];
 
