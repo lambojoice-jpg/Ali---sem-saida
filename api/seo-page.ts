@@ -57,7 +57,7 @@ function decodeFirestoreValue(val: any): any {
   return undefined;
 }
 
-async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
+async async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
   const snapshot = await readPersistentCatalogState();
   return snapshot.products
     .filter((product: any) => product && product.id && product.name)
@@ -67,7 +67,7 @@ async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
       name: String(product.name),
       currentPrice: Number(product.currentPrice) || 0,
       stock: product.stock !== undefined ? Number(product.stock) : 0,
-      status: String(product.status || 'ATIVO'),
+      status: String(product.status || ''),
     }));
 }
 
