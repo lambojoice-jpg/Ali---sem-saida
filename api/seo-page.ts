@@ -73,7 +73,7 @@ async function fetchExternalStoreProducts(): Promise<any[] | null> {
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
     if (kvUrl && kvToken) {
-      const res = await fetch(`${kvUrl.replace(/\\/+$/, '')}/get/${encodeURIComponent('semsaida:store_state:v1')}`, {
+      const res = await fetch(`${kvUrl.replace(/\/+$/, '')}/get/${encodeURIComponent('semsaida:store_state:v1')}`, {
         headers: { Authorization: `Bearer ${kvToken}`, 'Cache-Control': 'no-cache' },
         signal: controller.signal,
         cache: 'no-store',
@@ -85,7 +85,7 @@ async function fetchExternalStoreProducts(): Promise<any[] | null> {
       }
     } else if (supaUrl && supaKey) {
       const res = await fetch(
-        `${supaUrl.replace(/\\/+$/, '')}/rest/v1/store_state?id=eq.main&select=payload`,
+        `${supaUrl.replace(/\/+$/, '')}/rest/v1/store_state?id=eq.main&select=payload`,
         {
           headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}`, 'Cache-Control': 'no-cache' },
           signal: controller.signal,
@@ -119,7 +119,7 @@ async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
   try {
     let products: any[] | null = null;
     if (kvUrl && kvToken) {
-      const response = await fetch(`${kvUrl.replace(/\\/+$/, '')}/get/${encodeURIComponent('semsaida:store_state:v1')}`, {
+      const response = await fetch(`${kvUrl.replace(/\/+$/, '')}/get/${encodeURIComponent('semsaida:store_state:v1')}`, {
         headers: { Authorization: `Bearer ${kvToken}`, 'Cache-Control': 'no-cache' },
         signal: controller.signal,
         cache: 'no-store',
@@ -129,7 +129,7 @@ async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
       const state = typeof payload?.result === 'string' ? JSON.parse(payload.result) : payload?.result;
       products = Array.isArray(state?.products) ? state.products : [];
     } else if (supaUrl && supaKey) {
-      const response = await fetch(`${supaUrl.replace(/\\/+$/, '')}/rest/v1/store_state?id=eq.main&select=payload`, {
+      const response = await fetch(`${supaUrl.replace(/\/+$/, '')}/rest/v1/store_state?id=eq.main&select=payload`, {
         headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}`, 'Cache-Control': 'no-cache' },
         signal: controller.signal,
         cache: 'no-store',
