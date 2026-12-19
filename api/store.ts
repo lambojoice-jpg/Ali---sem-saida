@@ -1146,6 +1146,72 @@ export default async function handler(req: any, res: any) {
   const cfg = getExternalBackendConfig();
   const isPersistent = cfg.kind !== 'none';
 
+  // Preview is a read-only mirror for the public product catalogue.
+  // It fetches only public product data from production and never forwards
+  // admin writes, orders, credentials, or other state to the live store.
+  if (
+    process.env.VERCEL_ENV === 'preview' &&
+    method === 'GET' &&
+    (reqPath === '/api/catalog' || reqPath === '/api/products' || reqPath === '/api/health' || reqPath === '/api/store-status')
+  ) {
+    try {
+      const response = await fetch('https://alisemsaida.com/api/catalog', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw new Error(`PREVIEW_PUBLIC_CATALOG_HTTP_${response.status}`);
+      const publicCatalog: any = await response.json();
+      if (!Array.isArray(publicCatalog?.products)) throw new Error('PREVIEW_PUBLIC_CATALOG_INVALID');
+
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const previewMeta = {
+        engine: 'preview-readonly-production-catalog',
+        connected: true,
+        persistent: false,
+        catalogVersion: publicCatalog.version ?? null,
+        totalProducts: publicCatalog.products.length,
+        totalOrders: 0,
+        externalDbConfigured: false,
+      };
+
+      if (reqPath === '/api/health') {
+        res.status(200).json({
+          status: 'ok',
+          store: 'Sem Saída - Preview',
+          runtime: 'vercel-preview-readonly',
+          db: previewMeta,
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+      if (reqPath === '/api/store-status') {
+        res.status(200).json({ online: true, ...previewMeta });
+        return;
+      }
+      if (reqPath === '/api/products') {
+        res.status(200).json({
+          version: publicCatalog.version ?? 0,
+          persistent: false,
+          products: publicCatalog.products,
+        });
+        return;
+      }
+      res.status(200).json({
+        ...publicCatalog,
+        persistent: false,
+        previewMode: 'read-only-public-catalog',
+      });
+      return;
+    } catch (error: any) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.status(503).json({
+        error: 'PREVIEW_CATALOG_UNAVAILABLE',
+        message: 'Não foi possível carregar o catálogo público para o Preview.',
+      });
+      return;
+    }
+  }
+
   if (isAdminRoute) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   }
