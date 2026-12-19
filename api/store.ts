@@ -1026,6 +1026,24 @@ async function loadState(forceExternalRefresh = false): Promise<StoreState> {
   return cachedState;
 }
 
+/**
+ * Returns only public products from the same authoritative store state used by
+ * /api/catalog. Bypasses the short in-process read cache so sitemap generation
+ * never merges Firestore snapshots or build-time seed products into live data.
+ */
+export async function getPublishedProductsForSitemap(): Promise<any[]> {
+  const state = await loadState(true);
+  if (!Array.isArray(state.products)) {
+    throw new Error('CATALOG_PRODUCTS_UNAVAILABLE');
+  }
+  return state.products.filter((product: any) =>
+    product &&
+    typeof product.id === 'string' &&
+    typeof product.name === 'string' &&
+    (product.status === 'ATIVO' || product.status === 'ESGOTADO')
+  );
+}
+
 async function persistState(state: StoreState): Promise<void> {
   state.version = (state.version || 0) + 1;
   state.updatedAt = new Date().toISOString();
