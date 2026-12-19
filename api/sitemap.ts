@@ -89,79 +89,56 @@ async function fetchExternalStoreProducts(): Promise<any[] | null> {
 }
 
 async function fetchLivePublishedProducts(): Promise<SitemapProduct[]> {
-  if (cachedSitemapProducts && Date.now() - cachedSitemapProductsAt < 5_000) {
-    return cachedSitemapProducts;
-  }
-
-  const byId = new Map<string, SitemapProduct>();
-  for (const p of SEED_PRODUCTS) {
-    byId.set(p.id, { ...p });
-  }
-
+  // Read only the admin-managed persistent store. No embedded seeds or Firestore merge.
+  const kvUrl = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim();
+  const kvToken = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+  const supaUrl = (process.env.SUPABASE_URL || '').trim();
+  const supaKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
   try {
-    const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-      FIREBASE_PROJECT_ID
-    )}/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/documents/products?pageSize=300`;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 900);
-    const firestorePromise = fetch(endpoint, { signal: controller.signal })
-      .then(async (res) => (res.ok ? res.json() : null))
-      .catch(() => null)
-      .finally(() => clearTimeout(timer));
-
-    const [externalProducts, fsJson] = await Promise.all([
-      fetchExternalStoreProducts(),
-      firestorePromise,
-    ]);
-
-    if (externalProducts && externalProducts.length > 0) {
-      byId.clear();
-      for (const decoded of externalProducts) {
-        if (decoded && decoded.id && decoded.name) {
-          byId.set(String(decoded.id), {
-            id: String(decoded.id),
-            name: String(decoded.name),
-            slug: decoded.slug ? String(decoded.slug) : undefined,
-            status: String(decoded.status || 'ATIVO'),
-            mainImage: decoded.mainImage ? String(decoded.mainImage) : undefined,
-            isFeatured: Boolean(decoded.isFeatured),
-            isPromo: Boolean(decoded.isPromo),
-            createdAt: decoded.createdAt ? String(decoded.createdAt) : undefined,
-            updatedAt: decoded.updatedAt ? String(decoded.updatedAt) : undefined,
-          });
-        }
-      }
+    let products: any[] | null = null;
+    if (kvUrl && kvToken) {
+      const response = await fetch(`${kvUrl.replace(/\\/+$/, '')}/get/${encodeURIComponent('semsaida:store_state:v1')}`, {
+        headers: { Authorization: `Bearer ${kvToken}`, 'Cache-Control': 'no-cache' },
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+      if (!response.ok) return [];
+      const payload: any = await response.json();
+      const state = typeof payload?.result === 'string' ? JSON.parse(payload.result) : payload?.result;
+      products = Array.isArray(state?.products) ? state.products : [];
+    } else if (supaUrl && supaKey) {
+      const response = await fetch(`${supaUrl.replace(/\\/+$/, '')}/rest/v1/store_state?id=eq.main&select=payload`, {
+        headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}`, 'Cache-Control': 'no-cache' },
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+      if (!response.ok) return [];
+      const rows: any = await response.json();
+      products = Array.isArray(rows?.[0]?.payload?.products) ? rows[0].payload.products : [];
+    } else {
+      return [];
     }
-
-    const docs = Array.isArray((fsJson as any)?.documents) ? (fsJson as any).documents : [];
-    for (const doc of docs) {
-      const decoded = decodeFirestoreValue({ mapValue: { fields: doc?.fields || {} } });
-      if (decoded && decoded.name) {
-        const docId = decoded.id || String(doc.name || '').split('/').pop() || '';
-        if (docId) {
-          byId.set(docId, {
-            id: docId,
-            name: String(decoded.name),
-            slug: decoded.slug ? String(decoded.slug) : undefined,
-            status: String(decoded.status || 'ATIVO'),
-            mainImage: decoded.mainImage ? String(decoded.mainImage) : undefined,
-            isFeatured: Boolean(decoded.isFeatured),
-            isPromo: Boolean(decoded.isPromo),
-            createdAt: decoded.createdAt ? String(decoded.createdAt) : undefined,
-            updatedAt: decoded.updatedAt ? String(decoded.updatedAt) : undefined,
-          });
-        }
-      }
-    }
-  } catch {
-    // Graceful fallback to embedded seed catalog
+    return products
+      .filter((p) => p && p.id && p.name && (p.status === 'ATIVO' || p.status === 'ESGOTADO'))
+      .map((p) => ({
+        id: String(p.id),
+        name: String(p.name),
+        slug: p.slug ? String(p.slug) : undefined,
+        status: String(p.status),
+        mainImage: p.mainImage ? String(p.mainImage) : undefined,
+        isFeatured: Boolean(p.isFeatured),
+        isPromo: Boolean(p.isPromo),
+        createdAt: p.createdAt ? String(p.createdAt) : undefined,
+        updatedAt: p.updatedAt ? String(p.updatedAt) : undefined,
+      }));
+  } catch (error) {
+    console.error('[Sitemap] Could not read the authoritative admin catalog:', (error as any)?.message || error);
+    return [];
+  } finally {
+    clearTimeout(timer);
   }
-
-  const result = Array.from(byId.values());
-  cachedSitemapProducts = result;
-  cachedSitemapProductsAt = Date.now();
-  return result;
 }
 
 function getProductCanonicalSlug(product: Pick<SitemapProduct, 'id' | 'slug'>): string {
@@ -292,7 +269,7 @@ export default async function handler(req: any, res: any) {
     const xml = buildSitemapXml(products);
 
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=30, must-revalidate');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.status(200);
     if (req.method === 'HEAD') {
       res.end();
@@ -301,8 +278,8 @@ export default async function handler(req: any, res: any) {
     res.send(xml);
   } catch (err: any) {
     console.error('[Vercel Sitemap] Unexpected error:', err?.message || err);
-    const fallbackXml = buildSitemapXml(SEED_PRODUCTS);
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.status(200).send(fallbackXml);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.status(503).send('Sitemap temporariamente indisponível; catálogo administrativo não acessível.');
   }
 }
