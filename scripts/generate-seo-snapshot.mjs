@@ -108,7 +108,7 @@ async function main() {
   }
 
   console.log(
-    `[SEO] Updated self-contained Vercel functions (sitemap, seo-page, store): ${publicProducts.length} products, ${publicCategories.length} categories, ${deliveryZones.length} zones.`
+    `[SEO] Updated self-contained Vercel functions (sitemap, seo-page, store): ${publicCategories.length} categories, ${deliveryZones.length} zones.`
   );
 }
 
