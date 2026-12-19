@@ -1003,15 +1003,15 @@ async function loadState(forceExternalRefresh = false): Promise<StoreState> {
   if (cachedState) return cachedState;
 
   const fresh = createInitialState();
-  const [fsProducts, fsBanners, fsVideos, fsCampaigns, fsZones, fsMeta] = await Promise.all([
-    fetchFirestorePublicCollection('products', 250),
+  const [fsBanners, fsVideos, fsCampaigns, fsZones, fsMeta] = await Promise.all([
     fetchFirestorePublicCollection('banners', 40),
     fetchFirestorePublicCollection('videos', 40),
     fetchFirestorePublicCollection('campaigns', 40),
     fetchFirestorePublicCollection('deliveryZones', 80),
     fetchFirestorePublicCollection('storeMeta', 5),
   ]);
-  if (fsProducts && fsProducts.length > 0) fresh.products = fsProducts;
+  // Product data is never hydrated from legacy Firestore collections.
+  // Only the admin-managed primary store may populate the product catalog.
   if (fsBanners && fsBanners.length > 0) fresh.banners = fsBanners;
   if (fsVideos && fsVideos.length > 0) fresh.videos = fsVideos;
   if (fsCampaigns && fsCampaigns.length > 0) fresh.campaigns = fsCampaigns;
