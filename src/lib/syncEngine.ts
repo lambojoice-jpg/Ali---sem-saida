@@ -122,10 +122,22 @@ async function emitStatus() {
   });
 }
 
+const REQUEST_TIMEOUT_MS = 12000;
+
+async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function uploadDataUrlIfNeeded(dataUrl: string | undefined): Promise<string | undefined> {
   if (!dataUrl || !dataUrl.startsWith('data:image/')) return dataUrl;
   try {
-    const res = await fetch('/api/admin/upload-image', {
+    const res = await fetchWithTimeout('/api/admin/upload-image', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -219,7 +231,7 @@ export async function enqueueSyncOperation(params: {
 
 async function dispatchSingleOperation(
   item: SyncQueueItem
-): Promise<{ ok: boolean; error?: string; conflict?: boolean; deferredAuth?: boolean }> {
+): Promise<{ ok: boolean; error?: string; conflict?: boolean; deferredAuth?: boolean; serverVersion?: number }> {
   const adminHeaders = getAdminAuthHeaders();
   const hasAdminToken = Boolean(adminHeaders.Authorization);
   const commonHeaders: Record<string, string> = {
@@ -230,7 +242,7 @@ async function dispatchSingleOperation(
 
   // Public customer order submission does NOT require admin auth
   if (item.entity === 'order' && item.action === 'UPSERT') {
-    const res = await fetch('/api/orders', {
+    const res = await fetchWithTimeout('/api/orders', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -259,7 +271,7 @@ async function dispatchSingleOperation(
     };
   }
 
-  const handleHttpResponse = (res: Response, allow404 = false) => {
+  const handleHttpResponse = async (res: Response, allow404 = false) => {
     if (res.status === 401) {
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('semsaida:admin_session_expired'));
@@ -269,20 +281,33 @@ async function dispatchSingleOperation(
     if (!res.ok && !(allow404 && res.status === 404)) {
       return { ok: false, error: `Erro ${res.status}` };
     }
-    return { ok: true };
+    let serverVersion: number | undefined;
+    try {
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const body = await res.json();
+        const ver = Number(body?.version);
+        if (Number.isFinite(ver) && ver > 0) {
+          serverVersion = ver;
+        }
+      }
+    } catch {
+      // ignore non-JSON or empty responses
+    }
+    return { ok: true, serverVersion };
   };
 
   switch (item.entity) {
     case 'product': {
       if (item.action === 'DELETE') {
-        const res = await fetch(`/api/admin/products/${encodeURIComponent(item.entityId)}`, {
+        const res = await fetchWithTimeout(`/api/admin/products/${encodeURIComponent(item.entityId)}`, {
           method: 'DELETE',
           headers: commonHeaders,
         });
         return handleHttpResponse(res, true);
       }
       if (item.action === 'UPDATE_PRICE') {
-        const res = await fetch(`/api/admin/products/${encodeURIComponent(item.entityId)}/price`, {
+        const res = await fetchWithTimeout(`/api/admin/products/${encodeURIComponent(item.entityId)}/price`, {
           method: 'PATCH',
           headers: commonHeaders,
           body: JSON.stringify(item.payload),
@@ -290,7 +315,7 @@ async function dispatchSingleOperation(
         return handleHttpResponse(res);
       }
       if (item.action === 'RESET') {
-        const res = await fetch('/api/admin/products/reset', {
+        const res = await fetchWithTimeout('/api/admin/products/reset', {
           method: 'POST',
           headers: commonHeaders,
         });
@@ -305,7 +330,7 @@ async function dispatchSingleOperation(
             )
           ).filter((img): img is string => Boolean(img))
         : p.gallery;
-      const res = await fetch('/api/admin/products', {
+      const res = await fetchWithTimeout('/api/admin/products', {
         method: 'POST',
         headers: commonHeaders,
         body: JSON.stringify({ ...p, mainImage, gallery }),
@@ -315,13 +340,13 @@ async function dispatchSingleOperation(
 
     case 'banner': {
       if (item.action === 'DELETE') {
-        const res = await fetch(`/api/admin/banners/${encodeURIComponent(item.entityId)}`, {
+        const res = await fetchWithTimeout(`/api/admin/banners/${encodeURIComponent(item.entityId)}`, {
           method: 'DELETE',
           headers: commonHeaders,
         });
         return handleHttpResponse(res, true);
       }
-      const res = await fetch('/api/admin/banners', {
+      const res = await fetchWithTimeout('/api/admin/banners', {
         method: 'POST',
         headers: commonHeaders,
         body: JSON.stringify(item.payload),
@@ -331,13 +356,13 @@ async function dispatchSingleOperation(
 
     case 'video': {
       if (item.action === 'DELETE') {
-        const res = await fetch(`/api/admin/videos/${encodeURIComponent(item.entityId)}`, {
+        const res = await fetchWithTimeout(`/api/admin/videos/${encodeURIComponent(item.entityId)}`, {
           method: 'DELETE',
           headers: commonHeaders,
         });
         return handleHttpResponse(res, true);
       }
-      const res = await fetch('/api/admin/videos', {
+      const res = await fetchWithTimeout('/api/admin/videos', {
         method: 'POST',
         headers: commonHeaders,
         body: JSON.stringify(item.payload),
@@ -347,7 +372,7 @@ async function dispatchSingleOperation(
 
     case 'campaign': {
       if (item.action === 'DELETE') {
-        const res = await fetch(`/api/admin/campaigns/${encodeURIComponent(item.entityId)}`, {
+        const res = await fetchWithTimeout(`/api/admin/campaigns/${encodeURIComponent(item.entityId)}`, {
           method: 'DELETE',
           headers: commonHeaders,
         });
@@ -358,7 +383,7 @@ async function dispatchSingleOperation(
         c.mediaType === 'image' && c.mediaUrl
           ? await uploadDataUrlIfNeeded(c.mediaUrl)
           : c.mediaUrl;
-      const res = await fetch('/api/admin/campaigns', {
+      const res = await fetchWithTimeout('/api/admin/campaigns', {
         method: 'POST',
         headers: commonHeaders,
         body: JSON.stringify({ ...c, mediaUrl }),
@@ -368,20 +393,20 @@ async function dispatchSingleOperation(
 
     case 'deliveryZone': {
       if (item.action === 'DELETE') {
-        const res = await fetch(`/api/admin/delivery-zones/${encodeURIComponent(item.entityId)}`, {
+        const res = await fetchWithTimeout(`/api/admin/delivery-zones/${encodeURIComponent(item.entityId)}`, {
           method: 'DELETE',
           headers: commonHeaders,
         });
         return handleHttpResponse(res, true);
       }
       if (item.action === 'RESET') {
-        const res = await fetch('/api/admin/delivery-zones/reset', {
+        const res = await fetchWithTimeout('/api/admin/delivery-zones/reset', {
           method: 'POST',
           headers: commonHeaders,
         });
         return handleHttpResponse(res);
       }
-      const res = await fetch('/api/admin/delivery-zones', {
+      const res = await fetchWithTimeout('/api/admin/delivery-zones', {
         method: 'POST',
         headers: commonHeaders,
         body: JSON.stringify(item.payload),
@@ -392,7 +417,7 @@ async function dispatchSingleOperation(
     case 'order': {
       if (item.action === 'UPDATE_STATUS') {
         const payload = item.payload as { status: string };
-        const res = await fetch(`/api/admin/orders/${encodeURIComponent(item.entityId)}/status`, {
+        const res = await fetchWithTimeout(`/api/admin/orders/${encodeURIComponent(item.entityId)}/status`, {
           method: 'PATCH',
           headers: commonHeaders,
           body: JSON.stringify({ status: payload.status }),
@@ -400,7 +425,7 @@ async function dispatchSingleOperation(
         return handleHttpResponse(res);
       }
       if (item.action === 'DELETE') {
-        const res = await fetch(`/api/admin/orders/${encodeURIComponent(item.entityId)}`, {
+        const res = await fetchWithTimeout(`/api/admin/orders/${encodeURIComponent(item.entityId)}`, {
           method: 'DELETE',
           headers: commonHeaders,
         });
@@ -412,10 +437,20 @@ async function dispatchSingleOperation(
     case 'logo': {
       const payload = item.payload as { logoUrl: string | null };
       const uploadedUrl = payload.logoUrl ? await uploadDataUrlIfNeeded(payload.logoUrl) : null;
-      const res = await fetch('/api/admin/logo', {
+      const res = await fetchWithTimeout('/api/admin/logo', {
         method: 'POST',
         headers: commonHeaders,
         body: JSON.stringify({ logoUrl: uploadedUrl }),
+      });
+      return handleHttpResponse(res);
+    }
+
+    case 'bankDetails': {
+      const payload = item.payload as { bankDetails: unknown[] };
+      const res = await fetchWithTimeout('/api/admin/bank-details', {
+        method: 'POST',
+        headers: commonHeaders,
+        body: JSON.stringify({ bankDetails: Array.isArray(payload?.bankDetails) ? payload.bankDetails : [] }),
       });
       return handleHttpResponse(res);
     }
@@ -467,6 +502,7 @@ export async function processSyncQueue(forceRetryErrors = false): Promise<{
 
   let succeeded = 0;
   let failed = 0;
+  let latestVersion = 0;
 
   try {
     for (const item of pendingItems) {
@@ -493,12 +529,20 @@ export async function processSyncQueue(forceRetryErrors = false): Promise<{
             updatedAt: new Date().toISOString(),
           });
           succeeded += 1;
+          if (typeof result.serverVersion === 'number' && result.serverVersion > latestVersion) {
+            latestVersion = result.serverVersion;
+          }
           lastSyncAt = new Date().toISOString();
           lastError = null;
           await addLocalAudit(
             item.entity,
             'SYNC_CONFIRMED',
-            `Sincronizado com sucesso: ${item.action} ${item.entityId}`
+            `Sincronizado com sucesso: ${item.action} ${item.entityId}${
+              result.serverVersion ? ` (v${result.serverVersion})` : ''
+            }`
+          );
+          console.info(
+            `[CATALOG_SYNC] queue_synced entity=${item.entity} action=${item.action} id=${item.entityId} serverVersion=${result.serverVersion ?? 'n/a'}`
           );
         } else {
           const attempts = item.attempts + 1;
@@ -539,7 +583,11 @@ export async function processSyncQueue(forceRetryErrors = false): Promise<{
     if (succeeded > 0) {
       await createAutoBackup('Após sincronização concluída');
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('semsaida:sync_completed', { detail: { succeeded } }));
+        window.dispatchEvent(
+          new CustomEvent('semsaida:sync_completed', {
+            detail: { succeeded, latestVersion: latestVersion || undefined },
+          })
+        );
       }
     }
   } finally {

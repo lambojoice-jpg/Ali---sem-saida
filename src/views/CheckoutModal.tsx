@@ -137,13 +137,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     const signature = JSON.stringify({
       name: cleanName,
       phone: formData.phone.trim(),
-      zoneId: selectedZone.id,
+      zoneId: selectedZone?.id || '',
       address: cleanAddress,
       reference: cleanRef,
       notes: formData.notes.trim(),
       paymentMethod,
       cashChangeFor,
       customChangeAmount,
+      receiptLen: paymentReceiptUrl ? paymentReceiptUrl.length : 0,
+      receiptTail: paymentReceiptUrl ? paymentReceiptUrl.slice(-24) : '',
       total,
       items: cartItems.map((i) => `${i.product.id}:${i.quantity}`),
     });
@@ -263,9 +265,41 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   };
 
   const handleCopyIban = (iban: string) => {
-    navigator.clipboard.writeText(iban);
-    setCopiedIban(iban);
-    setTimeout(() => setCopiedIban(null), 2500);
+    const done = () => {
+      setCopiedIban(iban);
+      setTimeout(() => setCopiedIban(null), 2500);
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(iban).then(done).catch(() => {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = iban;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          done();
+        } catch {
+          // ignore clipboard restrictions
+        }
+      });
+    } else {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = iban;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        done();
+      } catch {
+        // ignore clipboard restrictions
+      }
+    }
   };
 
   const validateForm = () => {

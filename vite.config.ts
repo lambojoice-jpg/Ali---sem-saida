@@ -65,9 +65,9 @@ export default defineConfig(() => {
               handler: 'NetworkOnly',
             },
             {
-              // Catalog data must always come from the live API. Never serve an older
-              // product list from CacheStorage when the network is slow or unavailable.
-              urlPattern: /\/api\/(?:catalog|products|store-status)$/i,
+              // Catalog and status endpoints must always come from the live API (including query-string cache-busters).
+              // Never serve an older product list from CacheStorage when the network is slow or unavailable.
+              urlPattern: /\/api\/(?:catalog|products|store-status|health)(?:\?|$)/i,
               handler: 'NetworkOnly',
             },
             {

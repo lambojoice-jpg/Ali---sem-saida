@@ -24,6 +24,7 @@ export const DeliveryZoneFormModal: React.FC<DeliveryZoneFormModalProps> = ({
     zoneToEdit?.estimatedTime || 'Mesmo dia (2 a 4h)'
   );
   const [status, setStatus] = useState<'ATIVO' | 'INATIVO'>(zoneToEdit?.status || 'ATIVO');
+  const [formError, setFormError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -39,9 +40,10 @@ export const DeliveryZoneFormModal: React.FC<DeliveryZoneFormModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
-      alert('Informe o nome da zona ou município de entrega.');
+      setFormError('Informe o nome da zona ou município de entrega.');
       return;
     }
+    setFormError(null);
 
     const zoneId =
       zoneToEdit?.id ||
@@ -102,6 +104,12 @@ export const DeliveryZoneFormModal: React.FC<DeliveryZoneFormModalProps> = ({
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 text-xs sm:text-sm">
+          {formError && (
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-rose-800 text-xs font-semibold">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              <span>{formError}</span>
+            </div>
+          )}
           {/* Nome da Zona */}
           <div className="space-y-1">
             <label className="font-bold text-gray-700 flex items-center gap-1.5">

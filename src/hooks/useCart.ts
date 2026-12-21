@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { CartItem, DeliveryZone, Product } from '../types';
-import { getStoredDeliveryZones } from '../lib/productsStore';
+import { getStoredDeliveryZones, getStoredProducts } from '../lib/productsStore';
 
 const CART_STORAGE_KEY = 'semsaida_cart_v1';
 const ZONE_STORAGE_KEY = 'semsaida_zone_v1';
@@ -9,7 +9,8 @@ export function useCart() {
   const [items, setItems] = useState<CartItem[]>(() => {
     try {
       const saved = localStorage.getItem(CART_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : [];
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
@@ -21,7 +22,7 @@ export function useCart() {
       const saved = localStorage.getItem(ZONE_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        const match = zones.find((z) => z.id === parsed.id && z.status !== 'INATIVO');
+        const match = zones.find((z) => z.id === parsed?.id && z.status !== 'INATIVO');
         if (match) return match;
       }
     } catch {
@@ -31,17 +32,53 @@ export function useCart() {
     return activeFirst;
   });
 
-  // Manter a taxa atualizada se o administrador alterar no painel de controlo
+  // Manter preços, stock, produtos e taxa de entrega atualizados quando o catálogo muda
   useEffect(() => {
     const handleCatalogUpdate = () => {
       const zones = getStoredDeliveryZones();
       setSelectedZone((prev) => {
-        const updatedMatch = zones.find((z) => z.id === prev.id);
+        const updatedMatch = prev ? zones.find((z) => z.id === prev.id && z.status !== 'INATIVO') : undefined;
         if (updatedMatch) {
           return updatedMatch;
         }
         return zones.find((z) => z.status !== 'INATIVO') || zones[0] || prev;
       });
+
+      const latestProducts = getStoredProducts();
+      if (latestProducts.length > 0) {
+        const byId = new Map(latestProducts.map((p) => [p.id, p]));
+        setItems((currentItems) => {
+          let changed = false;
+          const next: CartItem[] = [];
+          for (const item of currentItems) {
+            const latest = byId.get(item?.product?.id);
+            if (!latest || latest.status === 'INATIVO') {
+              changed = true;
+              continue;
+            }
+            const maxStock = Number(latest.stock) || 0;
+            const clampedQty = maxStock > 0 ? Math.min(item.quantity, maxStock) : 0;
+            if (clampedQty <= 0) {
+              changed = true;
+              continue;
+            }
+            if (
+              clampedQty !== item.quantity ||
+              latest.currentPrice !== item.product.currentPrice ||
+              latest.stock !== item.product.stock ||
+              latest.name !== item.product.name ||
+              latest.mainImage !== item.product.mainImage ||
+              latest.status !== item.product.status
+            ) {
+              changed = true;
+              next.push({ product: latest, quantity: clampedQty });
+            } else {
+              next.push(item);
+            }
+          }
+          return changed ? next : currentItems;
+        });
+      }
     };
 
     window.addEventListener('semsaida:catalog_updated', handleCatalogUpdate);
@@ -63,6 +100,7 @@ export function useCart() {
 
   // Salvar zona de entrega selecionada
   useEffect(() => {
+    if (!selectedZone) return;
     try {
       localStorage.setItem(ZONE_STORAGE_KEY, JSON.stringify(selectedZone));
     } catch (e) {
@@ -71,22 +109,25 @@ export function useCart() {
   }, [selectedZone]);
 
   const addToCart = (product: Product, quantity = 1) => {
-    if (product.stock <= 0 || product.status === 'ESGOTADO') {
+    const latest = getStoredProducts().find((p) => p.id === product.id) || product;
+    if (latest.stock <= 0 || latest.status === 'ESGOTADO' || latest.status === 'INATIVO') {
       return false;
     }
 
     setItems((currentItems) => {
-      const existingIndex = currentItems.findIndex((item) => item.product.id === product.id);
+      const existingIndex = currentItems.findIndex((item) => item.product.id === latest.id);
 
       if (existingIndex > -1) {
         const updated = [...currentItems];
         const newQty = updated[existingIndex].quantity + quantity;
-        // Não exceder stock
-        updated[existingIndex].quantity = Math.min(newQty, product.stock);
+        updated[existingIndex] = {
+          product: latest,
+          quantity: Math.min(newQty, latest.stock),
+        };
         return updated;
       }
 
-      return [...currentItems, { product, quantity: Math.min(quantity, product.stock) }];
+      return [...currentItems, { product: latest, quantity: Math.min(Math.max(1, quantity), latest.stock) }];
     });
 
     return true;
@@ -98,14 +139,16 @@ export function useCart() {
       return;
     }
 
+    const latest = getStoredProducts().find((p) => p.id === productId);
     setItems((currentItems) =>
       currentItems.map((item) => {
         if (item.product.id === productId) {
-          const clampedQty = Math.min(newQuantity, item.product.stock);
-          return { ...item, quantity: clampedQty };
+          const prod = latest || item.product;
+          const clampedQty = Math.min(newQuantity, Math.max(0, prod.stock));
+          return { product: prod, quantity: clampedQty };
         }
         return item;
-      })
+      }).filter((item) => item.quantity > 0)
     );
   };
 

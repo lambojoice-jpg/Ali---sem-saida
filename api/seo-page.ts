@@ -70,13 +70,12 @@ async function fetchExternalStoreProducts(): Promise<any[] | null> {
   if (!kvUrl && !supaUrl) return null;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), 900);
   try {
     if (kvUrl && kvToken) {
-      const res = await fetch(`${kvUrl.replace(/\\/+$/, '')}/get/${encodeURIComponent('semsaida:store_state:v1')}`, {
-        headers: { Authorization: `Bearer ${kvToken}`, 'Cache-Control': 'no-cache' },
+      const res = await fetch(`${kvUrl.replace(/\/+$/, '')}/get/${encodeURIComponent('semsaida:store_state:v1')}`, {
+        headers: { Authorization: `Bearer ${kvToken}` },
         signal: controller.signal,
-        cache: 'no-store',
       });
       if (res.ok) {
         const json: any = await res.json();
@@ -85,11 +84,10 @@ async function fetchExternalStoreProducts(): Promise<any[] | null> {
       }
     } else if (supaUrl && supaKey) {
       const res = await fetch(
-        `${supaUrl.replace(/\\/+$/, '')}/rest/v1/store_state?id=eq.main&select=payload`,
+        `${supaUrl.replace(/\/+$/, '')}/rest/v1/store_state?id=eq.main&select=payload`,
         {
-          headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}`, 'Cache-Control': 'no-cache' },
+          headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}` },
           signal: controller.signal,
-          cache: 'no-store',
         }
       );
       if (res.ok) {
@@ -100,7 +98,7 @@ async function fetchExternalStoreProducts(): Promise<any[] | null> {
       }
     }
   } catch {
-    // Keep the last-resort SEO fallback if the primary store cannot be reached.
+    // fallback gracefully
   } finally {
     clearTimeout(timer);
   }
@@ -118,43 +116,8 @@ async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
   }
 
   try {
-    const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-      FIREBASE_PROJECT_ID
-    )}/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/documents/products?pageSize=300`;
+    const externalProducts = await fetchExternalStoreProducts();
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const firestorePromise = fetch(endpoint, { signal: controller.signal, cache: 'no-store' })
-      .then(async (res) => (res.ok ? res.json() : null))
-      .catch(() => null)
-      .finally(() => clearTimeout(timer));
-
-    const [externalProducts, fsJson] = await Promise.all([
-      fetchExternalStoreProducts(),
-      firestorePromise,
-    ]);
-
-    // Firestore is a compatibility fallback only. The persistent live catalog
-    // is authoritative and must win when the same product exists in both stores.
-    const docs = Array.isArray((fsJson as any)?.documents) ? (fsJson as any).documents : [];
-    for (const doc of docs) {
-      const decoded = decodeFirestoreValue({ mapValue: { fields: doc?.fields || {} } });
-      if (decoded && decoded.name) {
-        const docId = decoded.id || String(doc.name || '').split('/').pop() || '';
-        if (docId) {
-          byId.set(docId, {
-            ...decoded,
-            id: docId,
-            currentPrice: Number(decoded.currentPrice) || 0,
-            stock: decoded.stock !== undefined ? Number(decoded.stock) : 0,
-            status: String(decoded.status || 'ATIVO'),
-          });
-        }
-      }
-    }
-
-    // Apply the authoritative KV/Supabase catalog last, preventing stale
-    // Firestore documents from overwriting recent admin updates.
     if (externalProducts !== null) {
       byId.clear();
       for (const decoded of externalProducts) {
@@ -168,9 +131,53 @@ async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
           });
         }
       }
+    } else {
+      // Only consult Firestore as a fallback when the primary KV/Supabase store is unavailable
+      const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        FIREBASE_PROJECT_ID
+      )}/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/documents:runQuery`;
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 900);
+      const fsJson = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'products' }],
+            limit: 300,
+          },
+        }),
+        signal: controller.signal,
+      })
+        .then(async (res) => (res.ok ? res.json() : null))
+        .catch(() => null)
+        .finally(() => clearTimeout(timer));
+
+      const docs = Array.isArray(fsJson)
+        ? fsJson.map((r: any) => r?.document).filter(Boolean)
+        : Array.isArray((fsJson as any)?.documents)
+        ? (fsJson as any).documents
+        : [];
+      for (const doc of docs) {
+        const decoded = decodeFirestoreValue({ mapValue: { fields: doc?.fields || {} } });
+        if (decoded && decoded.name) {
+          const docId = decoded.id || String(doc.name || '').split('/').pop() || '';
+          if (docId) {
+            byId.set(docId, {
+              ...decoded,
+              id: docId,
+              currentPrice: Number(decoded.currentPrice) || 0,
+              stock: decoded.stock !== undefined ? Number(decoded.stock) : 0,
+              status: String(decoded.status || 'ATIVO'),
+            });
+          }
+        }
+      }
     }
-  } catch {
-    // Graceful fallback to the last available embedded/Firestore catalog.
+  } catch (err: any) {
+    console.error('[SEO Page] Catalog load error:', err?.message || err);
+    // Graceful fallback to embedded seed catalog
   }
 
   const result = Array.from(byId.values());
@@ -337,7 +344,12 @@ function resolveSeoForRoute(
   }
 
   if (cleanPath.startsWith('/produto/')) {
-    const requestedSlug = decodeURIComponent(cleanPath.slice('/produto/'.length)).trim();
+    let requestedSlug = cleanPath.slice('/produto/'.length).trim();
+    try {
+      requestedSlug = decodeURIComponent(requestedSlug).trim();
+    } catch {
+      // keep raw slug if percent-encoding is malformed
+    }
     const product = publishedProducts.find(
       (p) =>
         getProductCanonicalSlug(p) === requestedSlug.toLowerCase() ||
@@ -447,7 +459,12 @@ function resolveSeoForRoute(
   }
 
   if (cleanPath.startsWith('/categoria/')) {
-    const catId = decodeURIComponent(cleanPath.slice('/categoria/'.length)).trim();
+    let catId = cleanPath.slice('/categoria/'.length).trim();
+    try {
+      catId = decodeURIComponent(catId).trim();
+    } catch {
+      // keep raw category id if percent-encoding is malformed
+    }
     const catInfo = SEED_CATEGORIES.find((c) => c.id === catId);
 
     if (!catInfo) {
@@ -609,39 +626,60 @@ function injectSeoIntoHtml(baseHtml: string, seo: SeoRoutePayload): string {
 }
 
 export default async function handler(req: any, res: any) {
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.status(405).end('Method Not Allowed');
-    return;
+  try {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.status(405).end('Method Not Allowed');
+      return;
+    }
+
+    const rawUrl = String(req.url || '/');
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl, CANONICAL_ORIGIN);
+    } catch {
+      parsed = new URL('/', CANONICAL_ORIGIN);
+    }
+    const routeParam = parsed.searchParams.get('route');
+    const targetPath = routeParam
+      ? routeParam.startsWith('/')
+        ? routeParam
+        : `/${routeParam}`
+      : parsed.pathname;
+
+    const products = await fetchLiveCatalogProducts();
+    const seo = resolveSeoForRoute(targetPath, parsed.searchParams, products);
+    const html = injectSeoIntoHtml(INDEX_HTML_SHELL, seo);
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader(
+      'Cache-Control',
+      seo.robots.includes('noindex')
+        ? 'private, no-cache, no-store, must-revalidate'
+        : 'public, max-age=0, s-maxage=15, must-revalidate'
+    );
+    if (seo.robots.includes('noindex')) {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    }
+
+    res.status(seo.statusCode);
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    res.send(html);
+  } catch (err: any) {
+    console.error('[SEO Page] Unexpected error:', err?.message || err);
+    try {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
+      res.status(200);
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+      res.send(INDEX_HTML_SHELL);
+    } catch {
+      res.status(500).end('Internal Server Error');
+    }
   }
-
-  const rawUrl = String(req.url || '/');
-  const parsed = new URL(rawUrl, CANONICAL_ORIGIN);
-  const routeParam = parsed.searchParams.get('route');
-  const targetPath = routeParam
-    ? routeParam.startsWith('/')
-      ? routeParam
-      : `/${routeParam}`
-    : parsed.pathname;
-
-  const products = await fetchLiveCatalogProducts();
-  const seo = resolveSeoForRoute(targetPath, parsed.searchParams, products);
-  const html = injectSeoIntoHtml(INDEX_HTML_SHELL, seo);
-
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader(
-    'Cache-Control',
-    seo.robots.includes('noindex')
-      ? 'no-cache, no-store, must-revalidate'
-      : 'private, no-store, no-cache, must-revalidate'
-  );
-  if (seo.robots.includes('noindex')) {
-    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-  }
-
-  res.status(seo.statusCode);
-  if (req.method === 'HEAD') {
-    res.end();
-    return;
-  }
-  res.send(html);
 }

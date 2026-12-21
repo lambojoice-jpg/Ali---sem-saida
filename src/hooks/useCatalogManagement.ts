@@ -43,10 +43,36 @@ import { ensureLocalDbInitialized, localDb, saveCatalogEntityToLocalDb } from '.
 import { enqueueSyncOperation, initSyncEngine } from '../lib/syncEngine';
 import { getAdminAuthHeaders } from './useAdminAuth';
 import {
+  deleteFirestoreCatalogItem,
   saveLogoToFirestore,
   saveBankDetailsToFirestore,
+  subscribeToFirestoreCatalog,
+  upsertFirestoreCatalogItem,
   type CatalogCollectionName,
 } from '../lib/firebase';
+
+function getMaxProductTimestamp(list: Product[]): number {
+  let maxTs = 0;
+  for (const item of list) {
+    const ts = Date.parse(item?.updatedAt || item?.createdAt || '');
+    if (Number.isFinite(ts) && ts > maxTs) {
+      maxTs = ts;
+    }
+  }
+  return maxTs;
+}
+
+export interface CatalogSyncDiagnostics {
+  clientVersion: number;
+  serverVersion: number;
+  lastSyncAt: string | null;
+  dataSource: string;
+  persistent: boolean;
+  online: boolean;
+  lastError: string | null;
+}
+
+const POLL_INTERVAL_MS = 15000;
 
 export function useCatalogManagement() {
   const [products, setProducts] = useState<Product[]>(() => getStoredProducts());
@@ -56,17 +82,42 @@ export function useCatalogManagement() {
   const [deliveryZones, setDeliveryZones] = useState<DeliveryZone[]>(() => getStoredDeliveryZones());
   const [customLogo, setCustomLogo] = useState<string | null>(() => getStoredLogo());
   const [bankDetails, setBankDetails] = useState<BankAccountDetails[]>(() => getStoredBankDetails());
+  const [syncDiagnostics, setSyncDiagnostics] = useState<CatalogSyncDiagnostics>(() => ({
+    clientVersion: 0,
+    serverVersion: 0,
+    lastSyncAt: null,
+    dataSource: 'local-cache',
+    persistent: false,
+    online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+    lastError: null,
+  }));
+
+  const productsLenRef = useRef<number>(products.length);
+  productsLenRef.current = products.length;
 
   const serverCatalogVersionRef = useRef<number>(0);
+  const serverCatalogUpdatedAtRef = useRef<number>(0);
+  const serverPersistentRef = useRef<boolean>(false);
+  const serverDataSourceRef = useRef<string>('local-cache');
   const lastLocalMutationAtRef = useRef<number>(0);
   const syncingRef = useRef<boolean>(false);
+  const fetchSeqRef = useRef<number>(0);
+  const isApplyingRemoteRef = useRef<boolean>(false);
 
-  // Sync live catalog from server so every visitor across the domain sees admin updates
-  // Uses cache: 'no-store' to bypass stale browser/CDN edge caches and preserves pending admin edits
-  const syncFromServer = useCallback(async () => {
-    if (syncingRef.current) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  // Sync live catalog from server so every visitor across the domain sees admin updates.
+  // Performs lightweight version check via /api/store-status before downloading the full catalog,
+  // enforces strict monotonic versioning, and preserves pending admin edits.
+  const syncFromServer = useCallback(async (options?: { forceFull?: boolean }) => {
+    const forceFull = Boolean(options?.forceFull);
+    if (syncingRef.current && !forceFull) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSyncDiagnostics((prev) => ({ ...prev, online: false }));
+      return;
+    }
+
     syncingRef.current = true;
+    const reqSeq = ++fetchSeqRef.current;
+
     try {
       await ensureLocalDbInitialized();
       const hasAdminSession = Boolean(getAdminAuthHeaders().Authorization);
@@ -82,23 +133,85 @@ export function useCatalogManagement() {
         }
       }
 
+      const noCacheHeaders: Record<string, string> = {
+        'Cache-Control': 'no-cache, no-store',
+        Pragma: 'no-cache',
+      };
+
+      // Lightweight version probe when we already hold a synced server version
+      if (serverCatalogVersionRef.current > 0 && !forceFull) {
+        const probeCtrl = new AbortController();
+        const probeTimer = setTimeout(() => probeCtrl.abort(), 8000);
+        try {
+          const probeRes = await fetch('/api/store-status', {
+            signal: probeCtrl.signal,
+            cache: 'no-store',
+            headers: noCacheHeaders,
+          });
+          if (probeRes.ok && reqSeq === fetchSeqRef.current) {
+            const statusData = await probeRes.json();
+            const probeVer = Number(statusData?.catalogVersion || 0);
+            const probePersistent = Boolean(statusData?.persistent);
+            const probeSource = String(statusData?.dataSource || statusData?.engine || 'server');
+            if (probePersistent) {
+              serverPersistentRef.current = true;
+              serverDataSourceRef.current = probeSource;
+            }
+            if (probeVer > 0 && probeVer < serverCatalogVersionRef.current) {
+              console.warn(
+                `[CATALOG_SYNC] ignored_regressive_status probeVersion=${probeVer} currentVersion=${serverCatalogVersionRef.current}`
+              );
+              return;
+            }
+            if (
+              probeVer > 0 &&
+              probeVer === serverCatalogVersionRef.current &&
+              productsLenRef.current > 0
+            ) {
+              setSyncDiagnostics((prev) => ({
+                ...prev,
+                serverVersion: probeVer,
+                lastSyncAt: new Date().toISOString(),
+                dataSource: probeSource,
+                persistent: probePersistent || prev.persistent,
+                online: true,
+                lastError: null,
+              }));
+              return;
+            }
+          }
+        } catch {
+          // Fall through to full /api/catalog attempt or offline fallback
+        } finally {
+          clearTimeout(probeTimer);
+        }
+      }
+
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 10000);
       let res: Response;
       try {
-        res = await fetch(`/api/catalog?_sync=${Date.now()}`, {
+        res = await fetch('/api/catalog', {
           signal: controller.signal,
           cache: 'no-store',
-          headers: {
-            'Cache-Control': 'no-cache, no-store',
-            Pragma: 'no-cache',
-          },
+          headers: noCacheHeaders,
         });
       } finally {
         clearTimeout(timer);
       }
-      if (!res.ok) return;
+
+      if (reqSeq !== fetchSeqRef.current) return; // Discard out-of-order response
+      if (!res.ok) {
+        setSyncDiagnostics((prev) => ({
+          ...prev,
+          online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+          lastError: `HTTP ${res.status}`,
+        }));
+        return;
+      }
+
       const data = await res.json();
+      if (reqSeq !== fetchSeqRef.current) return; // Discard out-of-order response
 
       // If running on an ephemeral serverless container with no cloud DB configured
       // and the server only returned cold seed version 1, avoid wiping local admin edits.
@@ -112,56 +225,120 @@ export function useCatalogManagement() {
       }
 
       // Skip if user just made a local admin mutation in the last 1.5s while it's in flight
-      if (Date.now() - lastLocalMutationAtRef.current < 1500 && hasAdminSession) {
+      if (!forceFull && Date.now() - lastLocalMutationAtRef.current < 1500 && hasAdminSession) {
         return;
       }
 
       const incomingVer = Number(data.version || 0);
-      // Never let a delayed response roll this client back to an older server catalog.
-      if (!Number.isFinite(incomingVer) || incomingVer < serverCatalogVersionRef.current) return;
-      serverCatalogVersionRef.current = incomingVer;
+      const prevVer = serverCatalogVersionRef.current;
 
-      if (Array.isArray(data.products)) {
-        setProducts(data.products);
-        saveProducts(data.products);
-        void saveCatalogEntityToLocalDb('products', data.products);
+      // Strict monotonic protection: never let an older server snapshot overwrite a newer confirmed version
+      if (incomingVer > 0 && prevVer > 0 && incomingVer < prevVer) {
+        console.warn(
+          `[CATALOG_SYNC] rejected_regressive_catalog incomingVersion=${incomingVer} currentVersion=${prevVer}`
+        );
+        return;
       }
-      if (Array.isArray(data.banners)) {
-        setBanners(data.banners);
-        saveBanners(data.banners);
-        void saveCatalogEntityToLocalDb('banners', data.banners);
+
+      const incomingPersistent = Boolean(data.persistent);
+      const incomingSource = String(data.dataSource || (incomingPersistent ? 'cloud' : 'server'));
+      const incomingUpdatedTs = Date.parse(data.updatedAt || '');
+      serverPersistentRef.current = incomingPersistent;
+      serverDataSourceRef.current = incomingSource;
+      if (Number.isFinite(incomingUpdatedTs)) {
+        serverCatalogUpdatedAtRef.current = incomingUpdatedTs;
       }
-      if (Array.isArray(data.videos)) {
-        setVideos(data.videos);
-        saveVideos(data.videos);
-        void saveCatalogEntityToLocalDb('videos', data.videos);
+
+      const nowIso = new Date().toISOString();
+
+      // Avoid redundant re-renders and localStorage writes when version is unchanged
+      if (!forceFull && incomingVer > 0 && incomingVer === prevVer && productsLenRef.current > 0) {
+        setSyncDiagnostics({
+          clientVersion: prevVer,
+          serverVersion: incomingVer,
+          lastSyncAt: nowIso,
+          dataSource: incomingSource,
+          persistent: incomingPersistent,
+          online: true,
+          lastError: null,
+        });
+        return;
       }
-      if (Array.isArray(data.campaigns)) {
-        setCampaigns(data.campaigns);
-        saveCampaigns(data.campaigns);
-        void saveCatalogEntityToLocalDb('campaigns', data.campaigns);
-      }
-      if (Array.isArray(data.deliveryZones)) {
-        setDeliveryZones(data.deliveryZones);
-        saveDeliveryZones(data.deliveryZones);
-        void saveCatalogEntityToLocalDb('deliveryZones', data.deliveryZones);
-      }
-      if (data.customLogo !== undefined) {
-        setCustomLogo(data.customLogo);
-        if (data.customLogo) {
-          updateStoredLogo(data.customLogo);
-        } else {
-          resetStoredLogo();
+
+      serverCatalogVersionRef.current = incomingVer;
+      isApplyingRemoteRef.current = true;
+      try {
+        if (
+          Array.isArray(data.products) &&
+          (data.products.length > 0 || (incomingPersistent && incomingVer > 1))
+        ) {
+          setProducts(data.products);
+          saveProducts(data.products);
+          void saveCatalogEntityToLocalDb('products', data.products);
         }
+        if (Array.isArray(data.banners)) {
+          setBanners(data.banners);
+          saveBanners(data.banners);
+          void saveCatalogEntityToLocalDb('banners', data.banners);
+        }
+        if (Array.isArray(data.videos)) {
+          setVideos(data.videos);
+          saveVideos(data.videos);
+          void saveCatalogEntityToLocalDb('videos', data.videos);
+        }
+        if (Array.isArray(data.campaigns)) {
+          setCampaigns(data.campaigns);
+          saveCampaigns(data.campaigns);
+          void saveCatalogEntityToLocalDb('campaigns', data.campaigns);
+        }
+        if (Array.isArray(data.deliveryZones) && data.deliveryZones.length > 0) {
+          setDeliveryZones(data.deliveryZones);
+          saveDeliveryZones(data.deliveryZones);
+          void saveCatalogEntityToLocalDb('deliveryZones', data.deliveryZones);
+        }
+        if (data.customLogo !== undefined) {
+          setCustomLogo(data.customLogo);
+          if (data.customLogo) {
+            updateStoredLogo(data.customLogo);
+          } else {
+            resetStoredLogo();
+          }
+        }
+        if (Array.isArray(data.bankDetails) && data.bankDetails.length > 0) {
+          setBankDetails(data.bankDetails);
+          updateStoredBankDetails(data.bankDetails);
+        }
+      } finally {
+        isApplyingRemoteRef.current = false;
       }
-      if (Array.isArray(data.bankDetails)) {
-        setBankDetails(data.bankDetails);
-        updateStoredBankDetails(data.bankDetails);
+
+      if (prevVer !== incomingVer) {
+        console.info(
+          `[CATALOG_SYNC] applied_remote prevVersion=${prevVer} newVersion=${incomingVer} source=${incomingSource} products=${Array.isArray(data.products) ? data.products.length : 0}`
+        );
       }
-    } catch {
+
+      setSyncDiagnostics({
+        clientVersion: incomingVer,
+        serverVersion: incomingVer,
+        lastSyncAt: nowIso,
+        dataSource: incomingSource,
+        persistent: incomingPersistent,
+        online: true,
+        lastError: null,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro de rede';
+      setSyncDiagnostics((prev) => ({
+        ...prev,
+        online: typeof navigator !== 'undefined' ? navigator.onLine : false,
+        lastError: msg,
+      }));
       // Keep local resilient cache when offline
     } finally {
-      syncingRef.current = false;
+      if (reqSeq === fetchSeqRef.current) {
+        syncingRef.current = false;
+      }
     }
   }, []);
 
@@ -178,42 +355,139 @@ export function useCatalogManagement() {
   useEffect(() => {
     initSyncEngine();
     void ensureLocalDbInitialized().then(() => {
-      void syncFromServer();
+      void syncFromServer({ forceFull: true });
     });
 
-    // The API/KV catalog is the only public source of truth.
-    // Firestore listeners are intentionally not attached to storefront catalog data.
+    const unsubscribeFirestore = subscribeToFirestoreCatalog(async (remote) => {
+      // When persistent KV/Supabase server is authoritative, NEVER allow Firestore to overwrite catalog data.
+      if (serverPersistentRef.current) {
+        return;
+      }
+      // Never allow an older Firestore snapshot to overwrite pending local admin edits
+      // or a newer server catalog snapshot (e.g. edited without Firebase Auth)
+      try {
+        await ensureLocalDbInitialized();
+        const pendingCatalogCount = await localDb.syncQueue
+          .where('status')
+          .equals('PENDING')
+          .filter((q) => q.entity !== 'order')
+          .count();
+        if (pendingCatalogCount > 0 || Date.now() - lastLocalMutationAtRef.current < 4000) {
+          return;
+        }
+      } catch {
+        // continue gracefully
+      }
+
+      if (Array.isArray(remote.products) && remote.products.length > 0) {
+        const currentProducts = getStoredProducts();
+        const currentMaxTs = Math.max(
+          getMaxProductTimestamp(currentProducts),
+          serverCatalogUpdatedAtRef.current
+        );
+        const remoteMaxTs = getMaxProductTimestamp(remote.products);
+        const serverIsNewer =
+          serverCatalogVersionRef.current > 1 &&
+          remoteMaxTs > 0 &&
+          currentMaxTs > remoteMaxTs;
+
+        if (!serverIsNewer) {
+          isApplyingRemoteRef.current = true;
+          try {
+            setProducts(remote.products);
+            saveProducts(remote.products);
+            void saveCatalogEntityToLocalDb('products', remote.products);
+          } finally {
+            isApplyingRemoteRef.current = false;
+          }
+        }
+      }
+      if (Array.isArray(remote.banners) && !serverPersistentRef.current) {
+        setBanners(remote.banners);
+        saveBanners(remote.banners);
+        void saveCatalogEntityToLocalDb('banners', remote.banners);
+      }
+      if (Array.isArray(remote.videos) && !serverPersistentRef.current) {
+        setVideos(remote.videos);
+        saveVideos(remote.videos);
+        void saveCatalogEntityToLocalDb('videos', remote.videos);
+      }
+      if (Array.isArray(remote.campaigns) && !serverPersistentRef.current) {
+        setCampaigns(remote.campaigns);
+        saveCampaigns(remote.campaigns);
+        void saveCatalogEntityToLocalDb('campaigns', remote.campaigns);
+      }
+      if (Array.isArray(remote.deliveryZones) && remote.deliveryZones.length > 0 && !serverPersistentRef.current) {
+        setDeliveryZones(remote.deliveryZones);
+        saveDeliveryZones(remote.deliveryZones);
+        void saveCatalogEntityToLocalDb('deliveryZones', remote.deliveryZones);
+      }
+      if (remote.customLogo !== undefined && !serverPersistentRef.current) {
+        setCustomLogo(remote.customLogo);
+        if (remote.customLogo) {
+          updateStoredLogo(remote.customLogo);
+        } else {
+          resetStoredLogo();
+        }
+      }
+      if (Array.isArray(remote.bankDetails) && remote.bankDetails.length > 0 && !serverPersistentRef.current) {
+        setBankDetails(remote.bankDetails);
+        updateStoredBankDetails(remote.bankDetails);
+      }
+    });
 
     const handleUpdate = () => {
+      if (isApplyingRemoteRef.current) return;
       refreshAll();
     };
-    const handleSyncCompleted = () => {
-      void syncFromServer();
+    const handleSyncCompleted = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ latestVersion?: number }>)?.detail;
+      if (detail?.latestVersion && detail.latestVersion > serverCatalogVersionRef.current) {
+        // Admin mutation confirmed on server: pull authoritative snapshot immediately
+        void syncFromServer({ forceFull: true });
+      } else {
+        void syncFromServer({ forceFull: true });
+      }
     };
     const handleFocusOrVisible = () => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
         void syncFromServer();
       }
     };
+    const handleOnline = () => {
+      setSyncDiagnostics((prev) => ({ ...prev, online: true }));
+      void syncFromServer({ forceFull: true });
+    };
+    const handleOffline = () => {
+      setSyncDiagnostics((prev) => ({ ...prev, online: false }));
+    };
 
     window.addEventListener('semsaida:catalog_updated', handleUpdate);
     window.addEventListener('storage', handleUpdate);
     window.addEventListener('semsaida:sync_completed', handleSyncCompleted);
     window.addEventListener('focus', handleFocusOrVisible);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
     document.addEventListener('visibilitychange', handleFocusOrVisible);
 
-    // Revalidate frequently against the authoritative API so all open browsers converge quickly.
+    // Lightweight version check every 15s while tab is visible (full catalog downloaded only on version change)
     const pollTimer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      if (
+        (typeof document === 'undefined' || document.visibilityState === 'visible') &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
         void syncFromServer();
       }
-    }, 3000);
+    }, POLL_INTERVAL_MS);
 
     return () => {
+      unsubscribeFirestore();
       window.removeEventListener('semsaida:catalog_updated', handleUpdate);
       window.removeEventListener('storage', handleUpdate);
       window.removeEventListener('semsaida:sync_completed', handleSyncCompleted);
       window.removeEventListener('focus', handleFocusOrVisible);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
       document.removeEventListener('visibilitychange', handleFocusOrVisible);
       window.clearInterval(pollTimer);
     };
@@ -228,9 +502,25 @@ export function useCatalogManagement() {
     ) => {
       lastLocalMutationAtRef.current = Date.now();
       void saveCatalogEntityToLocalDb(table, updated);
-      // Persist catalogue mutations only through the authenticated API queue.
-      // Do not mirror product data to Firestore: that created a second, competing source.
       void enqueueSyncOperation(syncOp);
+      if (syncOp.action === 'DELETE') {
+        void deleteFirestoreCatalogItem(table, syncOp.entityId).catch(() => {});
+      } else if (syncOp.action === 'UPSERT' && syncOp.payload && typeof syncOp.payload === 'object') {
+        void upsertFirestoreCatalogItem(
+          table,
+          syncOp.entityId,
+          syncOp.payload as Record<string, unknown>
+        ).catch(() => {});
+      } else if (syncOp.action === 'UPDATE_PRICE') {
+        const matched = (updated as Array<{ id?: string }>).find((item) => item?.id === syncOp.entityId);
+        if (matched) {
+          void upsertFirestoreCatalogItem(
+            table,
+            syncOp.entityId,
+            matched as Record<string, unknown>
+          ).catch(() => {});
+        }
+      }
     },
     []
   );
@@ -571,6 +861,7 @@ export function useCatalogManagement() {
   }, []);
 
   const handleUpdateBankDetails = useCallback((details: BankAccountDetails[]) => {
+    lastLocalMutationAtRef.current = Date.now();
     updateStoredBankDetails(details);
     setBankDetails(details);
     void localDb.settings.put({
@@ -585,30 +876,21 @@ export function useCatalogManagement() {
       payload: { bankDetails: details },
     });
     void saveBankDetailsToFirestore(details).catch(() => {});
-    fetch('/api/admin/bank-details', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAdminAuthHeaders(),
-      },
-      body: JSON.stringify({ bankDetails: details }),
-    }).catch(() => {});
   }, []);
 
   const handleResetBankDetails = useCallback(() => {
+    lastLocalMutationAtRef.current = Date.now();
     resetStoredBankDetails();
     const defaults = STORE_CONFIG.bankDetails || [];
     setBankDetails(defaults);
     void localDb.settings.delete('bankDetails');
+    void enqueueSyncOperation({
+      entity: 'bankDetails',
+      action: 'UPSERT',
+      entityId: 'bank-details',
+      payload: { bankDetails: defaults },
+    });
     void saveBankDetailsToFirestore(defaults).catch(() => {});
-    fetch('/api/admin/bank-details', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAdminAuthHeaders(),
-      },
-      body: JSON.stringify({ bankDetails: defaults }),
-    }).catch(() => {});
   }, []);
 
   return {
@@ -619,6 +901,7 @@ export function useCatalogManagement() {
     deliveryZones,
     customLogo,
     bankDetails,
+    syncDiagnostics,
     refreshAll,
     syncFromServer,
     addProduct: handleAddProduct,

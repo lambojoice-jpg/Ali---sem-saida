@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  AlertCircle,
   Check,
   Image as ImageIcon,
   Link as LinkIcon,
@@ -100,6 +101,7 @@ export const CampaignFormModal: React.FC<CampaignFormModalProps> = ({
   const [textColor, setTextColor] = useState(campaignToEdit?.textColor || '#FFFFFF');
   const [isActive, setIsActive] = useState(campaignToEdit?.isActive ?? true);
   const [isProcessingImg, setIsProcessingImg] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -117,12 +119,13 @@ export const CampaignFormModal: React.FC<CampaignFormModalProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     setIsProcessingImg(true);
+    setFormError(null);
     try {
       const result = await optimizeThumbnailImage(file, 1200, 0.85);
       setMediaType('image');
       setMediaUrl(result.dataUrl);
     } catch {
-      alert('Não foi possível processar a imagem selecionada.');
+      setFormError('Não foi possível processar a imagem selecionada.');
     } finally {
       setIsProcessingImg(false);
       if (e.target) e.target.value = '';
@@ -132,9 +135,10 @@ export const CampaignFormModal: React.FC<CampaignFormModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !marqueeText.trim()) {
-      alert('Preencha o título e o texto animado da campanha.');
+      setFormError('Preencha o título e o texto animado da campanha.');
       return;
     }
+    setFormError(null);
 
     const campaign: Campaign = {
       id: campaignToEdit?.id || `campaign-${Date.now()}`,
@@ -192,6 +196,12 @@ export const CampaignFormModal: React.FC<CampaignFormModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs sm:text-sm">
+          {formError && (
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-rose-800 text-xs font-semibold">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              <span>{formError}</span>
+            </div>
+          )}
           {/* Season Presets */}
           <div className="space-y-1.5">
             <label className="font-bold text-gray-800 flex items-center gap-1.5">

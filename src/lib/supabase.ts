@@ -24,7 +24,7 @@ export interface ServerDbStatus {
 
 export async function fetchServerDbStatus(): Promise<ServerDbStatus | null> {
   try {
-    const res = await fetch('/api/store-status');
+    const res = await fetch('/api/store-status', { cache: 'no-store' });
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -135,7 +135,9 @@ export async function registerOrder(
 
 export async function trackOrderPublic(orderNumber: string): Promise<Partial<Order> | null> {
   try {
-    const res = await fetch(`/api/orders/track/${encodeURIComponent(orderNumber)}`);
+    const res = await fetch(`/api/orders/track/${encodeURIComponent(orderNumber.trim())}`, {
+      cache: 'no-store',
+    });
     if (res.ok) {
       const data = await res.json();
       return data.order || null;
@@ -144,8 +146,9 @@ export async function trackOrderPublic(orderNumber: string): Promise<Partial<Ord
     // fallback to local device lookup
   }
 
+  const normalized = orderNumber.trim().toUpperCase().replace(/^#/, '');
   const localMatch = getLocalOrders().find(
-    (o) => o.orderNumber.toUpperCase() === orderNumber.trim().toUpperCase()
+    (o) => String(o?.orderNumber || '').toUpperCase().replace(/^#/, '') === normalized
   );
   return localMatch || null;
 }
@@ -154,11 +157,22 @@ export async function trackOrderPublic(orderNumber: string): Promise<Partial<Ord
    Admin-Protected Server Order Management & Approval-Gated Invoicing
    ===================================================================== */
 
+function emitAdminSessionExpired() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('semsaida:admin_session_expired'));
+  }
+}
+
 export async function fetchAdminOrders(): Promise<Order[]> {
   try {
     const res = await fetch('/api/admin/orders', {
       headers: getAdminAuthHeaders(),
+      cache: 'no-store',
     });
+    if (res.status === 401) {
+      emitAdminSessionExpired();
+      return getLocalOrders();
+    }
     if (res.ok) {
       const data = await res.json();
       const serverOrders: Order[] = Array.isArray(data.orders) ? data.orders : [];
@@ -188,7 +202,11 @@ export async function approveOrderServer(
       method: 'POST',
       headers: getAdminAuthHeaders(),
     });
-    const data = await res.json();
+    if (res.status === 401) {
+      emitAdminSessionExpired();
+      return { success: false, message: 'Sessão administrativa expirada. Inicie sessão novamente.' };
+    }
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       return { success: false, message: data.error || 'Erro ao aprovar venda.' };
     }
@@ -222,6 +240,10 @@ export async function updateOrderStatusServer(
       },
       body: JSON.stringify({ status }),
     });
+    if (res.status === 401) {
+      emitAdminSessionExpired();
+      return { success: false };
+    }
     if (res.ok) {
       const data = await res.json();
       if (data.order) saveOrderLocally(data.order);
@@ -242,20 +264,29 @@ export async function updateOrderStatusServer(
 }
 
 export async function deleteOrderServer(orderId: string): Promise<boolean> {
-  deleteLocalOrder(orderId);
   try {
     const res = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
       method: 'DELETE',
       headers: getAdminAuthHeaders(),
     });
+    if (res.status === 401) {
+      emitAdminSessionExpired();
+      return false;
+    }
     if (res.ok) {
+      deleteLocalOrder(orderId);
       notifyOrdersUpdated();
       return true;
     }
+    if (res.status === 404) {
+      deleteLocalOrder(orderId);
+      return true;
+    }
   } catch {
-    // fall through to queue
+    // fall through to queue when offline
   }
 
+  deleteLocalOrder(orderId);
   await enqueueSyncOperation({
     entity: 'order',
     action: 'DELETE',

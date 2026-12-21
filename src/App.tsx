@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { Headphones } from 'lucide-react';
 import { WhatsAppIcon } from './components/SocialIcons';
-import { Product, ProductCategory, AdBanner, PromoVideo, Order } from './types';
+import { Product, ProductCategory, AdBanner, PromoVideo } from './types';
 import { CATEGORIES } from './data/catalog';
 import { useCart } from './hooks/useCart';
 import { useFavorites } from './hooks/useFavorites';
@@ -13,7 +13,6 @@ import { CampaignBanner } from './components/CampaignBanner';
 import { BottomNav, NavTab } from './components/BottomNav';
 import { OfflineBadge } from './components/OfflineBadge';
 import { HomeView } from './views/HomeView';
-import { getLocalOrders } from './lib/supabase';
 import { FlyingCartProvider } from './lib/FlyingCartContext';
 import { LuxuryMotionExperience } from './components/luxury/LuxuryMotionExperience';
 import { openWhatsAppChat } from './utils/whatsapp';
@@ -110,7 +109,7 @@ export default function App() {
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isAIAssistantOpen, setIsAIAssistantOpen] = useState(false);
   const [isAPKModalOpen, setIsAPKModalOpen] = useState(false);
-  const [directTrackOrder, setDirectTrackOrder] = useState<Order | null>(null);
+  const [directTrackQuery, setDirectTrackQuery] = useState<string | null>(null);
 
   // Admin and Catalog Management
   const adminAuth = useAdminAuth();
@@ -245,52 +244,26 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [adminAuth.isAdmin, catalog.products]);
 
-  // Listen for order tracking links and Ctrl+Shift+A admin shortcut (primary trigger is 10 clicks on logo)
+  // Verificação inicial de link de rastreio exclusivo (sem reabrir ao alternar sessão admin)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    const trackParam =
+      url.searchParams.get('track') ||
+      url.searchParams.get('rastreio') ||
+      url.searchParams.get('pedido');
+
+    if (trackParam) {
+      const cleanTrack = trackParam.trim();
+      if (cleanTrack) {
+        const formatted = cleanTrack.startsWith('#') ? cleanTrack : `#${cleanTrack}`;
+        setDirectTrackQuery(formatted);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-
-      // Verificação de link de rastreio exclusivo para o cliente sem login
-      const trackParam =
-        url.searchParams.get('track') ||
-        url.searchParams.get('rastreio') ||
-        url.searchParams.get('pedido');
-
-      if (trackParam) {
-        const cleanTrack = trackParam.trim();
-        const formatted = cleanTrack.startsWith('#') ? cleanTrack : `#${cleanTrack}`;
-        const localOrders = getLocalOrders();
-        const matched = localOrders.find(
-          (o) =>
-            o.orderNumber.toUpperCase() === formatted.toUpperCase() ||
-            o.orderNumber.replace(/\D/g, '') === cleanTrack.replace(/\D/g, '')
-        );
-
-        if (matched) {
-          setDirectTrackOrder(matched);
-        } else {
-          setDirectTrackOrder({
-            id: `track_${cleanTrack}`,
-            orderNumber: formatted,
-            customer: {
-              name: 'Cliente Sem Saída',
-              phone: '',
-              zoneId: 'maianga',
-              zoneName: 'Luanda Central',
-              address: 'Endereço Registado em Luanda',
-              reference: 'Ponto de entrega',
-            },
-            items: [],
-            subtotal: 0,
-            deliveryFee: 0,
-            total: 0,
-            status: 'A_CAMINHO',
-            approved: false,
-            createdAt: new Date().toISOString(),
-          });
-        }
-      }
-
       // Shortcut: Ctrl + Shift + A to open admin login
       const handleKeyDown = (e: KeyboardEvent) => {
         if (e.ctrlKey && e.shiftKey && (e.key === 'A' || e.key === 'a')) {
@@ -717,11 +690,11 @@ export default function App() {
         )}
 
         {/* MODAL: Rastreio de Pedido em Tempo Real (Link Direto) */}
-        {directTrackOrder && (
+        {directTrackQuery && (
           <OrderTrackingModal
-            order={directTrackOrder}
-            isOpen={Boolean(directTrackOrder)}
-            onClose={() => setDirectTrackOrder(null)}
+            orderNumberQuery={directTrackQuery}
+            isOpen={Boolean(directTrackQuery)}
+            onClose={() => setDirectTrackQuery(null)}
           />
         )}
 

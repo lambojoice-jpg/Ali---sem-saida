@@ -21,6 +21,7 @@ import { WhatsAppIcon } from './SocialIcons';
 import { Order, OrderStatus } from '../types';
 import { formatKwanza, STORE_CONFIG } from '../config/storeConfig';
 import { findOrderByNumber } from '../utils/customerHistory';
+import { trackOrderPublic } from '../lib/supabase';
 import { ThermalReceiptModal } from './admin/ThermalReceiptModal';
 
 interface OrderTrackingModalProps {
@@ -53,44 +54,103 @@ export const OrderTrackingModal: React.FC<OrderTrackingModalProps> = ({
 }) => {
   const [searchInput, setSearchInput] = useState('');
   const [currentOrder, setCurrentOrder] = useState<Order | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [isSearching, setIsSearching] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
 
   useEffect(() => {
+    setSearchError(null);
     if (initialOrder) {
       setCurrentOrder(initialOrder);
       setSearchInput(initialOrder.orderNumber);
     } else if (orderNumberQuery) {
+      setSearchInput(orderNumberQuery);
       const found = findOrderByNumber(orderNumberQuery);
-      if (found) {
-        setCurrentOrder(found);
-        setSearchInput(found.orderNumber);
-      } else {
-        setSearchInput(orderNumberQuery);
-      }
+      setCurrentOrder(found || null);
+      // Refresh live status from server so tracking links work across devices
+      let cancelled = false;
+      setIsSearching(true);
+      void trackOrderPublic(orderNumberQuery)
+        .then((remote) => {
+          if (cancelled) return;
+          if (remote) {
+            setCurrentOrder((prev) => ({ ...(prev || {}), ...remote } as Order));
+            setSearchError(null);
+          } else if (!found) {
+            setSearchError(
+              `Não encontramos nenhuma encomenda com o identificador "${orderNumberQuery}". Verifique o número ou confirme se a encomenda foi concluída.`
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setIsSearching(false);
+        });
+      return () => {
+        cancelled = true;
+      };
     }
   }, [initialOrder, orderNumberQuery]);
 
   if (!isOpen) return null;
 
-  const handleSearchOrder = (e: React.FormEvent) => {
+  const handleSearchOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!searchInput.trim()) return;
-    const found = findOrderByNumber(searchInput.trim());
-    if (found) {
-      setCurrentOrder(found);
-    } else {
-      alert(`Não encontramos nenhuma encomenda com o identificador "${searchInput.trim()}". Verifique o número digitado.`);
+    const query = searchInput.trim();
+    if (!query) return;
+    setSearchError(null);
+    setIsSearching(true);
+
+    const localFound = findOrderByNumber(query);
+    if (localFound) {
+      setCurrentOrder(localFound);
+    }
+
+    try {
+      const remoteFound = await trackOrderPublic(query);
+      if (remoteFound) {
+        setCurrentOrder((prev) =>
+          localFound
+            ? ({ ...localFound, ...remoteFound } as Order)
+            : ({ ...(prev || {}), ...remoteFound } as Order)
+        );
+        return;
+      }
+      if (!localFound) {
+        setSearchError(
+          `Não encontramos nenhuma encomenda com o identificador "${query}". Verifique o número digitado.`
+        );
+      }
+    } finally {
+      setIsSearching(false);
     }
   };
 
   const handleCopyTrackingLink = () => {
     if (!currentOrder) return;
     const cleanNum = currentOrder.orderNumber.replace(/^#/, '');
-    const url = `${window.location.origin}${window.location.pathname}?track=${cleanNum}`;
-    navigator.clipboard.writeText(url);
-    setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 3000);
+    const url = `${window.location.origin}${window.location.pathname}?track=${encodeURIComponent(cleanNum)}`;
+    const done = () => {
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 3000);
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(url).then(done).catch(() => {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = url;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          done();
+        } catch {
+          // ignore clipboard restrictions
+        }
+      });
+    }
   };
 
   // Coordenadas da Loja (Morro Bento)
@@ -211,12 +271,19 @@ export const OrderTrackingModal: React.FC<OrderTrackingModalProps> = ({
               </div>
               <button
                 type="submit"
-                className="px-4 py-2.5 bg-[#70375E] hover:bg-[#582749] text-white rounded-xl text-xs sm:text-sm font-bold transition shadow-xs flex items-center gap-1.5 shrink-0"
+                disabled={isSearching}
+                className="px-4 py-2.5 bg-[#70375E] hover:bg-[#582749] disabled:opacity-60 text-white rounded-xl text-xs sm:text-sm font-bold transition shadow-xs flex items-center gap-1.5 shrink-0"
               >
-                <span>Localizar</span>
+                <span>{isSearching ? 'A procurar...' : 'Localizar'}</span>
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
+            {searchError && (
+              <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{searchError}</span>
+              </div>
+            )}
           </form>
 
           {currentOrder ? (

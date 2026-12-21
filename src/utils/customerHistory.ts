@@ -59,8 +59,11 @@ export function findCustomerByPhone(inputPhone: string): CustomerInfo | null {
     // 2. Verificar encomendas anteriores
     const orders = getLocalOrders();
     for (const order of orders) {
-      const orderNorm = normalizePhoneNumber(order.customer.phone);
-      if (orderNorm === norm || orderNorm.endsWith(norm) || norm.endsWith(orderNorm)) {
+      const orderNorm = normalizePhoneNumber(order?.customer?.phone || '');
+      if (
+        orderNorm.length >= 9 &&
+        (orderNorm === norm || orderNorm.endsWith(norm) || norm.endsWith(orderNorm))
+      ) {
         // Guarda no cache para futuras consultas
         saveCustomerProfile(order.customer);
         return order.customer;
@@ -82,8 +85,11 @@ export function getCustomerOrdersByPhone(inputPhone: string): Order[] {
 
   const orders = getLocalOrders();
   return orders.filter((order) => {
-    const orderNorm = normalizePhoneNumber(order.customer.phone);
-    return orderNorm === norm || orderNorm.endsWith(norm) || norm.endsWith(orderNorm);
+    const orderNorm = normalizePhoneNumber(order?.customer?.phone || '');
+    return (
+      orderNorm.length >= 9 &&
+      (orderNorm === norm || orderNorm.endsWith(norm) || norm.endsWith(orderNorm))
+    );
   });
 }
 
@@ -93,14 +99,17 @@ export function getCustomerOrdersByPhone(inputPhone: string): Order[] {
 export function findOrderByNumber(query: string): Order | null {
   if (!query) return null;
   const cleanQuery = query.trim().toUpperCase().replace(/^#/, '');
+  if (!cleanQuery) return null;
   const orders = getLocalOrders();
 
-  const found = orders.find(
-    (o) =>
-      o.orderNumber.toUpperCase().replace(/^#/, '') === cleanQuery ||
-      o.id === query.trim() ||
-      o.orderNumber.toUpperCase().includes(cleanQuery)
-  );
+  const found = orders.find((o) => {
+    const orderNum = String(o?.orderNumber || '').toUpperCase();
+    return (
+      orderNum.replace(/^#/, '') === cleanQuery ||
+      o?.id === query.trim() ||
+      orderNum.includes(cleanQuery)
+    );
+  });
 
   return found || null;
 }

@@ -99,23 +99,9 @@ async function fetchLivePublishedProducts(): Promise<SitemapProduct[]> {
   }
 
   try {
-    const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-      FIREBASE_PROJECT_ID
-    )}/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/documents/products?pageSize=300`;
+    const externalProducts = await fetchExternalStoreProducts();
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 900);
-    const firestorePromise = fetch(endpoint, { signal: controller.signal })
-      .then(async (res) => (res.ok ? res.json() : null))
-      .catch(() => null)
-      .finally(() => clearTimeout(timer));
-
-    const [externalProducts, fsJson] = await Promise.all([
-      fetchExternalStoreProducts(),
-      firestorePromise,
-    ]);
-
-    if (externalProducts && externalProducts.length > 0) {
+    if (externalProducts !== null) {
       byId.clear();
       for (const decoded of externalProducts) {
         if (decoded && decoded.id && decoded.name) {
@@ -132,29 +118,56 @@ async function fetchLivePublishedProducts(): Promise<SitemapProduct[]> {
           });
         }
       }
-    }
+    } else {
+      // Only consult Firestore as a fallback when the primary KV/Supabase store is unavailable
+      const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        FIREBASE_PROJECT_ID
+      )}/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/documents:runQuery`;
 
-    const docs = Array.isArray((fsJson as any)?.documents) ? (fsJson as any).documents : [];
-    for (const doc of docs) {
-      const decoded = decodeFirestoreValue({ mapValue: { fields: doc?.fields || {} } });
-      if (decoded && decoded.name) {
-        const docId = decoded.id || String(doc.name || '').split('/').pop() || '';
-        if (docId) {
-          byId.set(docId, {
-            id: docId,
-            name: String(decoded.name),
-            slug: decoded.slug ? String(decoded.slug) : undefined,
-            status: String(decoded.status || 'ATIVO'),
-            mainImage: decoded.mainImage ? String(decoded.mainImage) : undefined,
-            isFeatured: Boolean(decoded.isFeatured),
-            isPromo: Boolean(decoded.isPromo),
-            createdAt: decoded.createdAt ? String(decoded.createdAt) : undefined,
-            updatedAt: decoded.updatedAt ? String(decoded.updatedAt) : undefined,
-          });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 900);
+      const fsJson = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'products' }],
+            limit: 300,
+          },
+        }),
+        signal: controller.signal,
+      })
+        .then(async (res) => (res.ok ? res.json() : null))
+        .catch(() => null)
+        .finally(() => clearTimeout(timer));
+
+      const docs = Array.isArray(fsJson)
+        ? fsJson.map((r: any) => r?.document).filter(Boolean)
+        : Array.isArray((fsJson as any)?.documents)
+        ? (fsJson as any).documents
+        : [];
+      for (const doc of docs) {
+        const decoded = decodeFirestoreValue({ mapValue: { fields: doc?.fields || {} } });
+        if (decoded && decoded.name) {
+          const docId = decoded.id || String(doc.name || '').split('/').pop() || '';
+          if (docId) {
+            byId.set(docId, {
+              id: docId,
+              name: String(decoded.name),
+              slug: decoded.slug ? String(decoded.slug) : undefined,
+              status: String(decoded.status || 'ATIVO'),
+              mainImage: decoded.mainImage ? String(decoded.mainImage) : undefined,
+              isFeatured: Boolean(decoded.isFeatured),
+              isPromo: Boolean(decoded.isPromo),
+              createdAt: decoded.createdAt ? String(decoded.createdAt) : undefined,
+              updatedAt: decoded.updatedAt ? String(decoded.updatedAt) : undefined,
+            });
+          }
         }
       }
     }
-  } catch {
+  } catch (err: any) {
+    console.error('[Vercel Sitemap] Catalog load error:', err?.message || err);
     // Graceful fallback to embedded seed catalog
   }
 

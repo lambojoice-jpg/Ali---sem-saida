@@ -242,10 +242,21 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+function setDynamicNoStoreHeaders(res: express.Response) {
+  res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('CDN-Cache-Control', 'no-store');
+  res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+}
+
 app.get('/api/store-status', (req, res) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  setDynamicNoStoreHeaders(res);
+  const s = getStoreState();
   res.json({
     online: true,
+    updatedAt: s.updatedAt,
+    dataSource: 'server-json-atomic',
     ...getServerDatabaseStatus(),
   });
 });
@@ -279,13 +290,13 @@ app.get('/api/catalog', (req, res) => {
   const snapshot = getPublicCatalogSnapshot();
   const etag = `"cat-v${snapshot.version}"`;
   res.setHeader('ETag', etag);
-  res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=0, must-revalidate');
+  setDynamicNoStoreHeaders(res);
   if (req.headers['if-none-match'] === etag) {
     res.status(304).end();
     return;
   }
   if (cachedCatalogVer !== snapshot.version) {
-    cachedCatalogJson = JSON.stringify(snapshot);
+    cachedCatalogJson = JSON.stringify({ ...snapshot, dataSource: 'server-json-atomic' });
     cachedCatalogGzip = zlib.gzipSync(Buffer.from(cachedCatalogJson, 'utf8'));
     cachedCatalogVer = snapshot.version;
   }
@@ -296,13 +307,18 @@ app.get('/api/products', (req, res) => {
   const s = getStoreState();
   const etag = `"prod-v${s.version}"`;
   res.setHeader('ETag', etag);
-  res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=0, must-revalidate');
+  setDynamicNoStoreHeaders(res);
   if (req.headers['if-none-match'] === etag) {
     res.status(304).end();
     return;
   }
   if (cachedProductsVer !== s.version) {
-    cachedProductsJson = JSON.stringify({ version: s.version, products: s.products });
+    cachedProductsJson = JSON.stringify({
+      version: s.version,
+      updatedAt: s.updatedAt,
+      dataSource: 'server-json-atomic',
+      products: s.products,
+    });
     cachedProductsGzip = zlib.gzipSync(Buffer.from(cachedProductsJson, 'utf8'));
     cachedProductsVer = s.version;
   }

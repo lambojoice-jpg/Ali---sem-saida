@@ -148,13 +148,14 @@ export const VideoFormModal: React.FC<VideoFormModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      alert('Informe o título do vídeo de demonstração.');
+      setUploadError('Informe o título do vídeo de demonstração.');
       return;
     }
     if (!videoUrl.trim()) {
-      alert('Faça o upload do vídeo ou informe um link válido.');
+      setUploadError('Faça o upload do vídeo ou informe um link válido.');
       return;
     }
+    setUploadError(null);
 
     const video: PromoVideo = {
       id: videoToEdit?.id || `video-${Date.now()}`,

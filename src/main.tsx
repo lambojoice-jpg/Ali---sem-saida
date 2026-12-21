@@ -48,6 +48,57 @@ if (typeof window !== 'undefined') {
   });
 }
 
+// Limpa apenas entradas obsoletas de APIs dinâmicas do catálogo no CacheStorage
+// sem afetar caches estáticos da PWA, carrinho, encomendas ou localStorage.
+async function purgeStaleCatalogCaches(): Promise<void> {
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  try {
+    const cacheNames = await window.caches.keys();
+    for (const name of cacheNames) {
+      const cache = await window.caches.open(name);
+      const requests = await cache.keys();
+      for (const req of requests) {
+        if (/\/api\/(?:catalog|products|store-status|health)(?:\?|$)/i.test(req.url)) {
+          await cache.delete(req);
+        }
+      }
+    }
+  } catch {
+    // ignore CacheStorage permission or quota errors
+  }
+}
+
+function setupServiceWorkerUpdates(): void {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  void purgeStaleCatalogCaches();
+
+  if (!import.meta.env.PROD) return;
+
+  const checkForUpdate = () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    navigator.serviceWorker
+      .getRegistration('/')
+      .then((reg) => reg?.update().catch(() => {}))
+      .catch(() => {});
+  };
+
+  window.addEventListener('online', () => {
+    void purgeStaleCatalogCaches();
+    checkForUpdate();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      checkForUpdate();
+    }
+  });
+
+  // Periodic background check for updated SW bundle every 5 minutes while online
+  window.setInterval(checkForUpdate, 5 * 60 * 1000);
+}
+
+setupServiceWorkerUpdates();
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

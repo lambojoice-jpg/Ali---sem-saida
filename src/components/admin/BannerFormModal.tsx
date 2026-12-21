@@ -109,9 +109,10 @@ export const BannerFormModal: React.FC<BannerFormModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      alert('Informe o título do banner de publicidade.');
+      setErrorMessage('Informe o título do banner de publicidade.');
       return;
     }
+    setErrorMessage(null);
 
     const banner: AdBanner = {
       id: bannerToEdit?.id || `banner-${Date.now()}`,
