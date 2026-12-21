@@ -94,15 +94,13 @@ async function fetchLivePublishedProducts(): Promise<SitemapProduct[]> {
   }
 
   const byId = new Map<string, SitemapProduct>();
-  for (const p of SEED_PRODUCTS) {
-    byId.set(p.id, { ...p });
-  }
+  let fetchedFromSource = false;
 
   try {
     const externalProducts = await fetchExternalStoreProducts();
 
     if (externalProducts !== null) {
-      byId.clear();
+      fetchedFromSource = true;
       for (const decoded of externalProducts) {
         if (decoded && decoded.id && decoded.name) {
           byId.set(String(decoded.id), {
@@ -141,40 +139,47 @@ async function fetchLivePublishedProducts(): Promise<SitemapProduct[]> {
         .catch(() => null)
         .finally(() => clearTimeout(timer));
 
-      const docs = Array.isArray(fsJson)
-        ? fsJson.map((r: any) => r?.document).filter(Boolean)
-        : Array.isArray((fsJson as any)?.documents)
-        ? (fsJson as any).documents
-        : [];
-      for (const doc of docs) {
-        const decoded = decodeFirestoreValue({ mapValue: { fields: doc?.fields || {} } });
-        if (decoded && decoded.name) {
-          const docId = decoded.id || String(doc.name || '').split('/').pop() || '';
-          if (docId) {
-            byId.set(docId, {
-              id: docId,
-              name: String(decoded.name),
-              slug: decoded.slug ? String(decoded.slug) : undefined,
-              status: String(decoded.status || 'ATIVO'),
-              mainImage: decoded.mainImage ? String(decoded.mainImage) : undefined,
-              isFeatured: Boolean(decoded.isFeatured),
-              isPromo: Boolean(decoded.isPromo),
-              createdAt: decoded.createdAt ? String(decoded.createdAt) : undefined,
-              updatedAt: decoded.updatedAt ? String(decoded.updatedAt) : undefined,
-            });
+      if (fsJson !== null) {
+        fetchedFromSource = true;
+        const docs = Array.isArray(fsJson)
+          ? fsJson.map((r: any) => r?.document).filter(Boolean)
+          : Array.isArray((fsJson as any)?.documents)
+          ? (fsJson as any).documents
+          : [];
+        for (const doc of docs) {
+          const decoded = decodeFirestoreValue({ mapValue: { fields: doc?.fields || {} } });
+          if (decoded && decoded.name) {
+            const docId = decoded.id || String(doc.name || '').split('/').pop() || '';
+            if (docId) {
+              byId.set(docId, {
+                id: docId,
+                name: String(decoded.name),
+                slug: decoded.slug ? String(decoded.slug) : undefined,
+                status: String(decoded.status || 'ATIVO'),
+                mainImage: decoded.mainImage ? String(decoded.mainImage) : undefined,
+                isFeatured: Boolean(decoded.isFeatured),
+                isPromo: Boolean(decoded.isPromo),
+                createdAt: decoded.createdAt ? String(decoded.createdAt) : undefined,
+                updatedAt: decoded.updatedAt ? String(decoded.updatedAt) : undefined,
+              });
+            }
           }
         }
       }
     }
   } catch (err: any) {
     console.error('[Vercel Sitemap] Catalog load error:', err?.message || err);
-    // Graceful fallback to embedded seed catalog
   }
 
-  const result = Array.from(byId.values());
-  cachedSitemapProducts = result;
-  cachedSitemapProductsAt = Date.now();
-  return result;
+  if (fetchedFromSource) {
+    const result = Array.from(byId.values());
+    cachedSitemapProducts = result;
+    cachedSitemapProductsAt = Date.now();
+    return result;
+  }
+
+  // Never serve old SEED_PRODUCTS: keep last live cache or empty list
+  return cachedSitemapProducts || [];
 }
 
 function getProductCanonicalSlug(product: Pick<SitemapProduct, 'id' | 'slug'>): string {
@@ -314,7 +319,7 @@ export default async function handler(req: any, res: any) {
     res.send(xml);
   } catch (err: any) {
     console.error('[Vercel Sitemap] Unexpected error:', err?.message || err);
-    const fallbackXml = buildSitemapXml(SEED_PRODUCTS);
+    const fallbackXml = buildSitemapXml(cachedSitemapProducts || []);
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
     res.status(200).send(fallbackXml);
   }

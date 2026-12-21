@@ -118,22 +118,30 @@ function notifyCatalogUpdated() {
    PRODUTOS
    ======================================================== */
 
+export function hasStoredProducts(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(STORAGE_KEY_PRODUCTS) !== null;
+  } catch {
+    return false;
+  }
+}
+
 export function getStoredProducts(): Product[] {
-  if (typeof window === 'undefined') return PRODUCTS_CATALOG;
+  if (typeof window === 'undefined') return [];
   try {
     const raw = localStorage.getItem(STORAGE_KEY_PRODUCTS);
     if (!raw) {
-      localStorage.setItem(STORAGE_KEY_PRODUCTS, JSON.stringify(PRODUCTS_CATALOG));
-      return PRODUCTS_CATALOG;
+      return [];
     }
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
+    if (Array.isArray(parsed)) {
       return parsed;
     }
-    return PRODUCTS_CATALOG;
+    return [];
   } catch (err) {
     console.warn('Erro ao carregar catálogo do localStorage:', err);
-    return PRODUCTS_CATALOG;
+    return [];
   }
 }
 

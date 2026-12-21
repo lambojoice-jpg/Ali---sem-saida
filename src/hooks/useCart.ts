@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { CartItem, DeliveryZone, Product } from '../types';
-import { getStoredDeliveryZones, getStoredProducts } from '../lib/productsStore';
+import { getStoredDeliveryZones, getStoredProducts, hasStoredProducts } from '../lib/productsStore';
 
 const CART_STORAGE_KEY = 'semsaida_cart_v1';
 const ZONE_STORAGE_KEY = 'semsaida_zone_v1';
@@ -45,7 +45,7 @@ export function useCart() {
       });
 
       const latestProducts = getStoredProducts();
-      if (latestProducts.length > 0) {
+      if (hasStoredProducts()) {
         const byId = new Map(latestProducts.map((p) => [p.id, p]));
         setItems((currentItems) => {
           let changed = false;

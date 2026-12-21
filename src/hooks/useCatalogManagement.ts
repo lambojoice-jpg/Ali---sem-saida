@@ -98,6 +98,7 @@ export function useCatalogManagement() {
   const serverCatalogVersionRef = useRef<number>(0);
   const serverCatalogUpdatedAtRef = useRef<number>(0);
   const serverPersistentRef = useRef<boolean>(false);
+  const serverStatusCheckedRef = useRef<boolean>(false);
   const serverDataSourceRef = useRef<string>('local-cache');
   const lastLocalMutationAtRef = useRef<number>(0);
   const syncingRef = useRef<boolean>(false);
@@ -244,6 +245,7 @@ export function useCatalogManagement() {
       const incomingSource = String(data.dataSource || (incomingPersistent ? 'cloud' : 'server'));
       const incomingUpdatedTs = Date.parse(data.updatedAt || '');
       serverPersistentRef.current = incomingPersistent;
+      serverStatusCheckedRef.current = true;
       serverDataSourceRef.current = incomingSource;
       if (Number.isFinite(incomingUpdatedTs)) {
         serverCatalogUpdatedAtRef.current = incomingUpdatedTs;
@@ -359,8 +361,8 @@ export function useCatalogManagement() {
     });
 
     const unsubscribeFirestore = subscribeToFirestoreCatalog(async (remote) => {
-      // When persistent KV/Supabase server is authoritative, NEVER allow Firestore to overwrite catalog data.
-      if (serverPersistentRef.current) {
+      // Wait until the primary API responds, and NEVER allow Firestore to overwrite a persistent KV/Supabase catalog.
+      if (!serverStatusCheckedRef.current || serverPersistentRef.current) {
         return;
       }
       // Never allow an older Firestore snapshot to overwrite pending local admin edits

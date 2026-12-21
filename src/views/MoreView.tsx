@@ -141,7 +141,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
 
   const handleOpenMap = (location: string) => {
     const query = encodeURIComponent(`${location}, Luanda, Angola`);
-    window.open(`https://www.google.com/maps/search/?api=1&query=${query}`, '_blank');
+    window.open(`https://www.google.com/maps/search/?api=1&query=${query}`, '_blank', 'noopener,noreferrer');
   };
 
   return (

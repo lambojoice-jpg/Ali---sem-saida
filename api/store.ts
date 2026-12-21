@@ -1092,13 +1092,15 @@ function buildOtpAuthUri(
   return `otpauth://totp/${label}?${params.toString().replace(/\+/g, '%20')}`;
 }
 
+const EPHEMERAL_INTEGRITY_SECRET = crypto.randomBytes(32).toString('hex');
+
 function generateDocumentVerificationHash(
   orderNumber: string,
   invoiceNumber: string,
   receiptNumber: string,
   total: number
 ): string {
-  const secret = process.env.INVOICE_SIGNING_SECRET || 'semsaida-ao-doc-sig';
+  const secret = process.env.INVOICE_SIGNING_SECRET || EPHEMERAL_INTEGRITY_SECRET;
   return crypto
     .createHmac('sha256', secret)
     .update(`${orderNumber}|${invoiceNumber}|${receiptNumber}|${total}`)
@@ -1117,7 +1119,7 @@ function generateDailyClosingIntegrityHash(payload: {
   closedAt: string;
   closedByManagerId: string;
 }): string {
-  const secret = process.env.INVOICE_SIGNING_SECRET || 'semsaida-ao-closing-sig';
+  const secret = process.env.INVOICE_SIGNING_SECRET || EPHEMERAL_INTEGRITY_SECRET;
   return crypto
     .createHmac('sha256', secret)
     .update(
@@ -1132,13 +1134,61 @@ function isSafeImageUrl(url: unknown): boolean {
   if (typeof url !== 'string' || !url.trim()) return false;
   const trimmed = url.trim();
   if (trimmed.startsWith('/uploads/') || trimmed.startsWith('/assets/')) return true;
-  if (trimmed.startsWith('data:image/')) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif|avif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed.length <= 5_600_000;
+  }
+  if (trimmed.startsWith('data:')) return false;
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
   } catch {
     return false;
   }
+}
+
+function isSafeLinkUrl(url: unknown): boolean {
+  if (typeof url !== 'string' || !url.trim()) return true;
+  const trimmed = url.trim();
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function normalizePhoneDigits(phone: unknown): string {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.startsWith('244') && digits.length === 12) return digits.slice(3);
+  return digits.length > 9 ? digits.slice(-9) : digits;
+}
+
+const rateLimitBuckets = new Map<string, number[]>();
+
+function getClientIp(req: any): string {
+  const fwd = req.headers?.['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim();
+  }
+  return String(req.socket?.remoteAddress || 'unknown');
+}
+
+function checkRateLimit(bucketKey: string, limit: number, windowMs: number): boolean {
+  const now = Date.now();
+  const prev = rateLimitBuckets.get(bucketKey) || [];
+  const active = prev.filter((ts) => now - ts < windowMs);
+  if (active.length >= limit) {
+    rateLimitBuckets.set(bucketKey, active);
+    return false;
+  }
+  active.push(now);
+  if (rateLimitBuckets.size > 4000) {
+    const oldest = rateLimitBuckets.keys().next().value;
+    if (oldest !== undefined) rateLimitBuckets.delete(oldest);
+  }
+  rateLimitBuckets.set(bucketKey, active);
+  return true;
 }
 
 /* =====================================================================
@@ -1166,7 +1216,7 @@ function createInitialState(): StoreState {
   return {
     version: 1,
     updatedAt: new Date().toISOString(),
-    products: JSON.parse(JSON.stringify(SEED_PRODUCTS)),
+    products: [],
     banners: JSON.parse(JSON.stringify(INITIAL_AD_BANNERS)),
     videos: JSON.parse(JSON.stringify(INITIAL_PROMO_VIDEOS)),
     campaigns: JSON.parse(JSON.stringify(INITIAL_CAMPAIGNS)),
@@ -1196,8 +1246,7 @@ function normalizeState(parsed: Partial<StoreState> | null | undefined): StoreSt
     ...base,
     ...parsed,
     version: typeof parsed.version === 'number' ? parsed.version : base.version,
-    products:
-      Array.isArray(parsed.products) && parsed.products.length > 0 ? parsed.products : base.products,
+    products: Array.isArray(parsed.products) ? parsed.products : [],
     banners: Array.isArray(parsed.banners) ? parsed.banners : base.banners,
     videos: Array.isArray(parsed.videos) ? parsed.videos : base.videos,
     campaigns: Array.isArray(parsed.campaigns) ? parsed.campaigns : base.campaigns,
@@ -1567,16 +1616,28 @@ function getPublicManagers(state: StoreState) {
   }));
 }
 
+function sanitizeParsedObject(value: any, depth = 0): any {
+  if (depth > 12 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((item) => sanitizeParsedObject(item, depth + 1));
+  const clean: Record<string, any> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    clean[k] = sanitizeParsedObject(v, depth + 1);
+  }
+  return clean;
+}
+
 function parseJsonBody(req: any): any {
   if (!req.body) return {};
   if (typeof req.body === 'string') {
     try {
-      return JSON.parse(req.body);
+      const parsed = JSON.parse(req.body);
+      return parsed && typeof parsed === 'object' ? sanitizeParsedObject(parsed) : {};
     } catch {
       return {};
     }
   }
-  return req.body;
+  return typeof req.body === 'object' ? sanitizeParsedObject(req.body) : {};
 }
 
 function getNormalizedPath(req: any): string {
@@ -1616,6 +1677,8 @@ function recordOrderIdempotency(key: string, order: any) {
 export default async function handler(req: any, res: any) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
 
   if (req.method === 'OPTIONS') {
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
@@ -1731,6 +1794,10 @@ export default async function handler(req: any, res: any) {
 
     /* ---------- PUBLIC CUSTOMER ORDERS ---------- */
     if (method === 'POST' && reqPath === '/api/orders') {
+      if (!checkRateLimit(`orders:${getClientIp(req)}`, 20, 60_000)) {
+        res.status(429).json({ error: 'Muitos pedidos num curto espaço de tempo. Tente novamente em 1 minuto.' });
+        return;
+      }
       const body = parseJsonBody(req);
       if (
         !body?.customer?.name ||
@@ -1740,6 +1807,12 @@ export default async function handler(req: any, res: any) {
       ) {
         res.status(400).json({ error: 'Dados do pedido incompletos.' });
         return;
+      }
+      if (body.paymentReceiptUrl !== undefined && body.paymentReceiptUrl !== null && body.paymentReceiptUrl !== '') {
+        if (!isSafeImageUrl(body.paymentReceiptUrl) || String(body.paymentReceiptUrl).length > 2_500_000) {
+          res.status(400).json({ error: 'Comprovativo de pagamento inválido ou demasiado grande.' });
+          return;
+        }
       }
 
       const headerKey = req.headers?.['x-idempotency-key'];
@@ -1758,14 +1831,16 @@ export default async function handler(req: any, res: any) {
         return;
       }
 
-      const authoritativeItems = body.items.map((item: any) => {
+      const authoritativeItems = body.items.slice(0, 100).map((item: any) => {
         const prod = state.products.find((p) => p.id === item.productId);
-        const unitPrice = prod ? prod.currentPrice : Math.max(0, Number(item.unitPrice) || 0);
+        const rawClientPrice = Number(item.unitPrice);
+        const safeClientPrice = Number.isFinite(rawClientPrice) ? Math.max(0, rawClientPrice) : 0;
+        const unitPrice = prod ? prod.currentPrice : safeClientPrice;
         const qty = Math.max(1, Math.min(999, Math.floor(Number(item.quantity) || 1)));
         return {
           productId: String(item.productId || ''),
-          name: prod ? prod.name : String(item.name || 'Artigo'),
-          sku: prod ? prod.sku : String(item.sku || 'SS'),
+          name: prod ? prod.name : String(item.name || 'Artigo').slice(0, 160),
+          sku: prod ? prod.sku : String(item.sku || 'SS').slice(0, 60),
           quantity: qty,
           unitPrice,
           subtotal: unitPrice * qty,
@@ -1773,9 +1848,9 @@ export default async function handler(req: any, res: any) {
       });
       const subtotal = authoritativeItems.reduce((sum: number, i: any) => sum + i.subtotal, 0);
       const matchedZone = state.deliveryZones.find((z) => z.id === body.customer?.zoneId);
-      const deliveryFee = matchedZone
-        ? matchedZone.fee
-        : Math.max(0, Number(body.deliveryFee) || 0);
+      const rawClientFee = Number(body.deliveryFee);
+      const safeClientFee = Number.isFinite(rawClientFee) ? Math.max(0, rawClientFee) : 0;
+      const deliveryFee = matchedZone ? matchedZone.fee : safeClientFee;
 
       const customerInfo = {
         name: String(body.customer?.name || '').slice(0, 120),
@@ -1790,6 +1865,13 @@ export default async function handler(req: any, res: any) {
       const existingIdx = body.id ? state.orders.findIndex((o) => o.id === body.id) : -1;
       if (existingIdx !== -1) {
         const existing = state.orders[existingIdx];
+        const reqPhone = normalizePhoneDigits(customerInfo.phone);
+        const existingPhone = normalizePhoneDigits(existing.customer?.phone);
+        const phoneMatches = reqPhone.length >= 9 && existingPhone === reqPhone;
+        if (!phoneMatches) {
+          res.status(403).json({ error: 'Não autorizado a alterar este pedido.' });
+          return;
+        }
         if (!existing.approved && existing.status === 'PENDENTE') {
           const isSent = Boolean(existing.whatsappSent || body.whatsappSent);
           const updatedOrder = {
@@ -1853,6 +1935,11 @@ export default async function handler(req: any, res: any) {
     }
 
     if (method === 'GET' && reqPath.startsWith('/api/orders/track/')) {
+      setNoStoreHeaders();
+      if (!checkRateLimit(`track:${getClientIp(req)}`, 40, 60_000)) {
+        res.status(429).json({ error: 'Muitas consultas de rastreio. Aguarde um momento.' });
+        return;
+      }
       const target = safeDecodeParam(reqPath.slice('/api/orders/track/'.length)).trim().toUpperCase();
       const normalized = target.startsWith('#') ? target : `#${target}`;
       const digits = target.replace(/\D/g, '');
@@ -1897,6 +1984,13 @@ export default async function handler(req: any, res: any) {
 
     /* ---------- ADMIN AUTH (3 LAYERS + TOTP LAYER 4) ---------- */
     if (method === 'POST' && reqPath === '/api/admin/auth/login') {
+      if (!checkRateLimit(`login:${getClientIp(req)}`, 15, 5 * 60_000)) {
+        res.status(429).json({
+          success: false,
+          error: 'Demasiadas tentativas de acesso. Aguarde alguns minutos e tente novamente.',
+        });
+        return;
+      }
       const { layer1 = '', layer2 = '', layer3 = '' } = parseJsonBody(req);
       if (typeof layer1 !== 'string' || typeof layer2 !== 'string' || typeof layer3 !== 'string') {
         res.status(400).json({ error: 'Introduza as 3 camadas de senha obrigatórias.' });
@@ -2639,6 +2733,10 @@ export default async function handler(req: any, res: any) {
         res.status(400).json({ error: 'URL da imagem principal inválida.' });
         return;
       }
+      if (Array.isArray(product.gallery) && product.gallery.some((img: unknown) => img && !isSafeImageUrl(img))) {
+        res.status(400).json({ error: 'Uma ou mais imagens da galeria são inválidas.' });
+        return;
+      }
       const now = new Date().toISOString();
       const original = Number(product.originalPrice) || Number(product.currentPrice) || 0;
       const current = Number(product.currentPrice) || 0;
@@ -2707,6 +2805,14 @@ export default async function handler(req: any, res: any) {
       const banner = parseJsonBody(req);
       if (!banner?.id || !banner?.title) {
         res.status(400).json({ error: 'Dados do banner inválidos.' });
+        return;
+      }
+      if (banner.imageUrl && !isSafeImageUrl(banner.imageUrl)) {
+        res.status(400).json({ error: 'URL da imagem do banner inválido.' });
+        return;
+      }
+      if (banner.linkUrl && !isSafeLinkUrl(banner.linkUrl)) {
+        res.status(400).json({ error: 'Link do banner inválido.' });
         return;
       }
       const idx = state.banners.findIndex((b) => b.id === banner.id);
@@ -2818,6 +2924,14 @@ export default async function handler(req: any, res: any) {
       const campaign = parseJsonBody(req);
       if (!campaign?.id || !campaign?.title || !campaign?.marqueeText) {
         res.status(400).json({ error: 'Título e texto animado da campanha são obrigatórios.' });
+        return;
+      }
+      if (campaign.mediaType === 'image' && campaign.mediaUrl && !isSafeImageUrl(campaign.mediaUrl)) {
+        res.status(400).json({ error: 'URL da imagem da campanha inválida.' });
+        return;
+      }
+      if (campaign.linkUrl && !isSafeLinkUrl(campaign.linkUrl)) {
+        res.status(400).json({ error: 'Link da campanha inválido.' });
         return;
       }
       const now = new Date().toISOString();

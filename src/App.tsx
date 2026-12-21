@@ -131,7 +131,7 @@ export default function App() {
 
   // Custom persistent hooks
   const cart = useCart();
-  const favorites = useFavorites();
+  const favorites = useFavorites(catalog.products);
 
   // Sync dynamic client SEO metadata & structured JSON-LD
   useSeoMetadata({

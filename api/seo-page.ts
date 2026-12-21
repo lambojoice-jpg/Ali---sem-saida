@@ -111,15 +111,13 @@ async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
   }
 
   const byId = new Map<string, SeoProduct>();
-  for (const p of SEED_PRODUCTS) {
-    byId.set(p.id, { ...p });
-  }
+  let fetchedFromSource = false;
 
   try {
     const externalProducts = await fetchExternalStoreProducts();
 
     if (externalProducts !== null) {
-      byId.clear();
+      fetchedFromSource = true;
       for (const decoded of externalProducts) {
         if (decoded && decoded.id && decoded.name) {
           byId.set(String(decoded.id), {
@@ -154,36 +152,43 @@ async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
         .catch(() => null)
         .finally(() => clearTimeout(timer));
 
-      const docs = Array.isArray(fsJson)
-        ? fsJson.map((r: any) => r?.document).filter(Boolean)
-        : Array.isArray((fsJson as any)?.documents)
-        ? (fsJson as any).documents
-        : [];
-      for (const doc of docs) {
-        const decoded = decodeFirestoreValue({ mapValue: { fields: doc?.fields || {} } });
-        if (decoded && decoded.name) {
-          const docId = decoded.id || String(doc.name || '').split('/').pop() || '';
-          if (docId) {
-            byId.set(docId, {
-              ...decoded,
-              id: docId,
-              currentPrice: Number(decoded.currentPrice) || 0,
-              stock: decoded.stock !== undefined ? Number(decoded.stock) : 0,
-              status: String(decoded.status || 'ATIVO'),
-            });
+      if (fsJson !== null) {
+        fetchedFromSource = true;
+        const docs = Array.isArray(fsJson)
+          ? fsJson.map((r: any) => r?.document).filter(Boolean)
+          : Array.isArray((fsJson as any)?.documents)
+          ? (fsJson as any).documents
+          : [];
+        for (const doc of docs) {
+          const decoded = decodeFirestoreValue({ mapValue: { fields: doc?.fields || {} } });
+          if (decoded && decoded.name) {
+            const docId = decoded.id || String(doc.name || '').split('/').pop() || '';
+            if (docId) {
+              byId.set(docId, {
+                ...decoded,
+                id: docId,
+                currentPrice: Number(decoded.currentPrice) || 0,
+                stock: decoded.stock !== undefined ? Number(decoded.stock) : 0,
+                status: String(decoded.status || 'ATIVO'),
+              });
+            }
           }
         }
       }
     }
   } catch (err: any) {
     console.error('[SEO Page] Catalog load error:', err?.message || err);
-    // Graceful fallback to embedded seed catalog
   }
 
-  const result = Array.from(byId.values());
-  cachedLiveProducts = result;
-  cachedLiveProductsAt = Date.now();
-  return result;
+  if (fetchedFromSource) {
+    const result = Array.from(byId.values());
+    cachedLiveProducts = result;
+    cachedLiveProductsAt = Date.now();
+    return result;
+  }
+
+  // Never serve old SEED_PRODUCTS: keep last live cache or empty list
+  return cachedLiveProducts || [];
 }
 
 function getProductCanonicalSlug(product: Pick<SeoProduct, 'id' | 'slug'>): string {
@@ -651,6 +656,9 @@ export default async function handler(req: any, res: any) {
     const html = injectSeoIntoHtml(INDEX_HTML_SHELL, seo);
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
     res.setHeader(
       'Cache-Control',
       seo.robots.includes('noindex')

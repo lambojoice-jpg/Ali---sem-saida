@@ -1,10 +1,9 @@
 import { useState, useEffect } from 'react';
-import { PRODUCTS_CATALOG } from '../data/catalog';
 import { Product } from '../types';
 
 const FAVORITES_STORAGE_KEY = 'semsaida_favorites_v1';
 
-export function useFavorites() {
+export function useFavorites(products: Product[] = []) {
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem(FAVORITES_STORAGE_KEY);
@@ -32,7 +31,7 @@ export function useFavorites() {
     );
   };
 
-  const favoriteProducts: Product[] = PRODUCTS_CATALOG.filter((p) =>
+  const favoriteProducts: Product[] = products.filter((p) =>
     favoriteIds.includes(p.id)
   );
 

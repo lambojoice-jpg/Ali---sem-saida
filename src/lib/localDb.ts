@@ -10,7 +10,7 @@ import type {
   Product,
   PromoVideo,
 } from '../types';
-import { CATEGORIES, PRODUCTS_CATALOG } from '../data/catalog';
+import { CATEGORIES } from '../data/catalog';
 import { INITIAL_DELIVERY_ZONES } from '../config/storeConfig';
 
 export type SyncEntity =
@@ -260,7 +260,7 @@ export async function ensureLocalDbInitialized(): Promise<void> {
 
       const products = safeReadLocalStorage<Product[]>(
         'semsaida_catalog_products_v3',
-        PRODUCTS_CATALOG
+        []
       );
       const banners = safeReadLocalStorage<AdBanner[]>('semsaida_catalog_banners_v3', []);
       const videos = safeReadLocalStorage<PromoVideo[]>('semsaida_catalog_videos_v4', []);
