@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { Headphones } from 'lucide-react';
 import { WhatsAppIcon } from './components/SocialIcons';
 import { Product, ProductCategory, AdBanner, PromoVideo } from './types';
@@ -131,7 +131,11 @@ export default function App() {
 
   // Custom persistent hooks
   const cart = useCart();
-  const favorites = useFavorites(catalog.products);
+  const publicProducts = useMemo(
+    () => catalog.products.filter((p) => p.status !== 'INATIVO'),
+    [catalog.products]
+  );
+  const favorites = useFavorites(publicProducts);
 
   // Sync dynamic client SEO metadata & structured JSON-LD
   useSeoMetadata({
@@ -429,7 +433,7 @@ export default function App() {
           <>
             {activeTab === 'home' && (
               <HomeView
-                products={catalog.products}
+                products={publicProducts}
                 banners={catalog.banners}
                 videos={catalog.videos}
                 onSelectProduct={(p) => setSelectedProduct(p)}
@@ -448,7 +452,7 @@ export default function App() {
             {activeTab === 'categories' && (
               <Suspense fallback={null}>
                 <CategoriesView
-                  products={catalog.products}
+                  products={publicProducts}
                   selectedCategory={selectedCategory}
                   onSelectCategory={setSelectedCategory}
                   onSelectProduct={(p) => setSelectedProduct(p)}
@@ -463,7 +467,7 @@ export default function App() {
             {activeTab === 'search' && (
               <Suspense fallback={null}>
                 <SearchView
-                  products={catalog.products}
+                  products={publicProducts}
                   onSelectProduct={(p) => setSelectedProduct(p)}
                   onAddToCart={(p) => cart.addToCart(p, 1)}
                   isFavorite={favorites.isFavorite}

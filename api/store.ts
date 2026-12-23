@@ -2738,11 +2738,31 @@ export default async function handler(req: any, res: any) {
         return;
       }
       const now = new Date().toISOString();
+      const baseSlug =
+        String(product.slug || product.name || '')
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/(^-|-$)+/g, '') || 'produto';
+      const slugConflict = state.products.some(
+        (p) => p.id !== product.id && String(p.slug || '').toLowerCase() === baseSlug
+      );
+      const uniqueSlug = slugConflict
+        ? `${baseSlug}-${String(product.id).replace(/[^a-z0-9]/gi, '').slice(-4).toLowerCase() || Date.now().toString().slice(-4)}`
+        : baseSlug;
       const original = Number(product.originalPrice) || Number(product.currentPrice) || 0;
       const current = Number(product.currentPrice) || 0;
       const discount = original > current ? Math.round(((original - current) / original) * 100) : 0;
+      const cleanGallery = Array.isArray(product.gallery)
+        ? product.gallery.filter((img: unknown): img is string => typeof img === 'string' && img.trim().length > 0)
+        : [];
       const cleanProduct = {
         ...product,
+        slug: uniqueSlug,
+        sku: String(product.sku || '').trim(),
+        description: String(product.description || product.name || '').trim(),
+        gallery: cleanGallery.length > 0 ? cleanGallery : product.mainImage ? [product.mainImage] : [],
         currentPrice: Math.max(0, current),
         originalPrice: Math.max(0, original),
         discountPercentage: discount > 0 ? discount : undefined,

@@ -7,12 +7,13 @@ import './index.css';
 if (typeof window !== 'undefined') {
   const origError = console.error;
   console.error = (...args: any[]) => {
-    const firstArg = typeof args[0] === 'string' ? args[0] : '';
+    const first = args[0];
+    const firstMsg = typeof first === 'string' ? first : (first?.message ? String(first.message) : '');
     if (
-      firstArg.includes('[vite]') ||
-      firstArg.includes('failed to connect to websocket') ||
-      firstArg.includes('WebSocket') ||
-      firstArg.includes('vite-plugin-pwa')
+      firstMsg.includes('[vite]') ||
+      firstMsg.includes('failed to connect to websocket') ||
+      firstMsg.includes('WebSocket closed without opened') ||
+      firstMsg.includes('vite-plugin-pwa')
     ) {
       return;
     }
@@ -21,10 +22,11 @@ if (typeof window !== 'undefined') {
 
   const origWarn = console.warn;
   console.warn = (...args: any[]) => {
-    const firstArg = typeof args[0] === 'string' ? args[0] : '';
+    const first = args[0];
+    const firstMsg = typeof first === 'string' ? first : (first?.message ? String(first.message) : '');
     if (
-      firstArg.includes('[vite]') ||
-      firstArg.includes('failed to connect to websocket')
+      firstMsg.includes('[vite]') ||
+      firstMsg.includes('failed to connect to websocket')
     ) {
       return;
     }

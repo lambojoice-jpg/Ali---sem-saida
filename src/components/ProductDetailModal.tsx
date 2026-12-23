@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Heart,
@@ -61,6 +61,13 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [activeModalTab, setActiveModalTab] = useState<ModalTab>('detalhes');
 
+  useEffect(() => {
+    setSelectedImageIndex(0);
+    setQuantity(1);
+    setActiveModalTab('detalhes');
+    setIsLightboxOpen(false);
+  }, [product?.id]);
+
   if (!product) return null;
 
   const guidance = CATEGORY_GUIDANCE[product.category] || CATEGORY_GUIDANCE['variedades-utilidades'];
@@ -69,11 +76,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const careList = product.careInstructions || guidance.careInstructions;
 
   const isOutOfStock = product.stock <= 0 || product.status === 'ESGOTADO';
-  const allImages = [product.mainImage, ...(product.gallery || [])].filter(
-    (img, index, self) => self.indexOf(img) === index
-  );
+  const allImages = [product.mainImage, ...(product.gallery || [])]
+    .filter((img): img is string => typeof img === 'string' && img.trim().length > 0)
+    .filter((img, index, self) => self.indexOf(img) === index);
 
-  const activeImage = allImages[selectedImageIndex] || product.mainImage;
+  const activeImage = allImages[selectedImageIndex] || allImages[0] || '/icon-192.png';
 
   const handlePrevImage = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -174,6 +181,14 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               <img
                 src={activeImage}
                 alt={`${product.name} - Imagem ${selectedImageIndex + 1}`}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  if (img.dataset.fallbackApplied !== '1') {
+                    img.dataset.fallbackApplied = '1';
+                    img.src = '/icon-192.png';
+                  }
+                }}
                 className={`w-full h-full object-cover transition-opacity duration-200 cursor-zoom-in ${
                   isOutOfStock ? 'opacity-60 grayscale' : ''
                 }`}
@@ -826,6 +841,14 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             <img
               src={activeImage}
               alt={`${product.name} - Vista ampliada ${selectedImageIndex + 1}`}
+              referrerPolicy="no-referrer"
+              onError={(e) => {
+                const img = e.currentTarget;
+                if (img.dataset.fallbackApplied !== '1') {
+                  img.dataset.fallbackApplied = '1';
+                  img.src = '/icon-192.png';
+                }
+              }}
               className="max-h-[75vh] max-w-full object-contain rounded-lg shadow-2xl transition-all duration-200"
             />
 

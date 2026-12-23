@@ -88,9 +88,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
     return true;
   });
-  const promoProducts = products.filter((p) => p.isPromo && p.stock > 0).slice(0, 4);
-  const featuredProducts = products.filter((p) => p.isFeatured).slice(0, 6);
-  const popularProducts = products.filter((p) => p.isPopular).slice(0, 6);
+  const getProductTs = (p: Product) => Date.parse(p.updatedAt || p.createdAt || '') || 0;
+  const sortedProducts = [...products]
+    .filter((p) => p.status !== 'INATIVO')
+    .sort((a, b) => getProductTs(b) - getProductTs(a));
+
+  const promoProducts = sortedProducts.filter((p) => p.isPromo && p.stock > 0).slice(0, 4);
+  const featuredCandidates = sortedProducts.filter((p) => p.isFeatured);
+  const featuredProducts = (featuredCandidates.length > 0 ? featuredCandidates : sortedProducts).slice(0, 8);
+  const popularProducts = sortedProducts.filter((p) => p.isPopular).slice(0, 6);
 
   const getCategoryIcon = (iconName: string) => {
     switch (iconName) {
@@ -868,39 +874,78 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </div>
 
       {/* Storytelling - Cena 05: Conversão & Catálogo Oficial Luanda */}
+      {popularProducts.length > 0 && (
+        <div className="space-y-3 pt-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-[#70375E]" />
+              <span className="text-[10px] font-black uppercase tracking-widest text-[#70375E]/80">
+                Mais Procurados em Luanda
+              </span>
+            </div>
+            <span className="text-[10px] font-semibold text-gray-600">Alta Procura</span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+            {popularProducts.map((product) => (
+              <ProductCard
+                key={`pop-${product.id}`}
+                product={product}
+                onSelect={onSelectProduct}
+                onAddToCart={onAddToCart}
+                isFavorite={isFavorite(product.id)}
+                onToggleFavorite={onToggleFavorite}
+                isInCart={cartProductIds.includes(product.id)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Catálogo Completo — garante que todos os produtos publicados pelo admin apareçam na loja */}
       <div className="space-y-3 pt-2">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-[#70375E]" />
             <span className="text-[10px] font-black uppercase tracking-widest text-[#70375E]/80">
-              Cena 05 • Conversão &amp; Catálogo de Excelência
+              Cena 05 • Catálogo Completo da Loja
             </span>
           </div>
-          <span className="text-[10px] font-semibold text-gray-600">Alta Procura</span>
+          <span className="text-[10px] font-bold text-[#70375E]">
+            {sortedProducts.length} {sortedProducts.length === 1 ? 'produto' : 'produtos'}
+          </span>
         </div>
 
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-base sm:text-lg font-black text-[#222222] tracking-tight">
-              Novidades e Mais Procurados em Luanda
+              Todos os Produtos Disponíveis
             </h2>
-            <p className="text-xs text-gray-600">Equipamentos e utilidades testados com entrega imediata</p>
+            <p className="text-xs text-gray-600">
+              Ordenados das últimas novidades e atualizações publicadas pela loja
+            </p>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-          {popularProducts.map((product) => (
-            <ProductCard
-              key={product.id}
-              product={product}
-              onSelect={onSelectProduct}
-              onAddToCart={onAddToCart}
-              isFavorite={isFavorite(product.id)}
-              onToggleFavorite={onToggleFavorite}
-              isInCart={cartProductIds.includes(product.id)}
-            />
-          ))}
-        </div>
+        {sortedProducts.length > 0 ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+            {sortedProducts.map((product) => (
+              <ProductCard
+                key={`all-${product.id}`}
+                product={product}
+                onSelect={onSelectProduct}
+                onAddToCart={onAddToCart}
+                isFavorite={isFavorite(product.id)}
+                onToggleFavorite={onToggleFavorite}
+                isInCart={cartProductIds.includes(product.id)}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="py-10 px-4 text-center bg-gray-50 rounded-2xl border border-gray-100 text-xs text-gray-500">
+            A carregar o catálogo atualizado da loja...
+          </div>
+        )}
       </div>
     </div>
   );

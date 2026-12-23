@@ -30,13 +30,20 @@ export const SearchView: React.FC<SearchViewProps> = ({
   const [promoOnly, setPromoOnly] = useState(false);
 
   const filteredAndSortedProducts = useMemo(() => {
+    const normalize = (v: unknown) =>
+      String(v || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+
     let result = products.filter((item) => {
+      if (item.status === 'INATIVO') return false;
       // Search term matching
       if (searchTerm.trim()) {
-        const query = searchTerm.toLowerCase();
-        const matchesName = item.name.toLowerCase().includes(query);
-        const matchesSku = item.sku.toLowerCase().includes(query);
-        const matchesDesc = item.description.toLowerCase().includes(query);
+        const query = normalize(searchTerm.trim());
+        const matchesName = normalize(item.name).includes(query);
+        const matchesSku = normalize(item.sku).includes(query);
+        const matchesDesc = normalize(item.description).includes(query);
         if (!matchesName && !matchesSku && !matchesDesc) return false;
       }
 
@@ -70,7 +77,9 @@ export const SearchView: React.FC<SearchViewProps> = ({
         return (b.discountPercentage || 0) - (a.discountPercentage || 0);
       }
       // 'recent'
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      const tsB = Date.parse(b.updatedAt || b.createdAt || '') || 0;
+      const tsA = Date.parse(a.updatedAt || a.createdAt || '') || 0;
+      return tsB - tsA;
     });
   }, [products, searchTerm, selectedCategory, sortBy, inStockOnly, promoOnly]);
 
@@ -147,7 +156,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-50'
               }`}
             >
-              Disponíveis ({products.filter((p) => p.stock > 0).length})
+              Disponíveis ({products.filter((p) => p.stock > 0 && p.status !== 'ESGOTADO' && p.status !== 'INATIVO').length})
             </button>
 
             <button

@@ -152,12 +152,15 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       .map((u) => u.trim())
       .filter((u) => u.length > 0);
 
-    const slug = name
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)+/g, '');
+    const slug =
+      name
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)+/g, '') || 'produto';
+
+    const cleanGallery = galleryImages.map((img) => img.trim()).filter(Boolean);
 
     const finalProduct: Product = {
       id: productToEdit?.id || `prod-${slug}-${Date.now().toString().slice(-4)}`,
@@ -172,7 +175,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       stock: Number(stock),
       status,
       mainImage: mainImage.trim(),
-      gallery: galleryImages.length > 0 ? galleryImages : [mainImage.trim()],
+      gallery: cleanGallery.length > 0 ? cleanGallery : [mainImage.trim()],
       features: features.length > 0 ? features : ['Produto com qualidade garantida Sem Saída'],
       usageGuide: usageGuide.length > 0 ? usageGuide : undefined,
       troubleshootingTips: troubleshooting.length > 0 ? troubleshooting : undefined,

@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Heart, Plus, Check, Images, Play, Sparkles } from 'lucide-react';
 import { Product } from '../types';
 import { formatKwanza } from '../config/storeConfig';
@@ -24,6 +24,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 }) => {
   const { triggerFlyToCart } = useFlyingCart();
   const cardRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
 
   const [tiltStyle, setTiltStyle] = useState<React.CSSProperties>({});
@@ -32,10 +33,20 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   const [isHovered, setIsHovered] = useState(false);
 
   const isOutOfStock = product.stock <= 0 || product.status === 'ESGOTADO';
-  const allImages = [product.mainImage, ...(product.gallery || [])].filter(
-    (img, index, self) => self.indexOf(img) === index
-  );
+  const allImages = [product.mainImage, ...(product.gallery || [])]
+    .filter((img): img is string => typeof img === 'string' && img.trim().length > 0)
+    .filter((img, index, self) => self.indexOf(img) === index);
+  const primaryImage = allImages[0] || '/icon-192.png';
   const secondImage = allImages.length > 1 ? allImages[1] : null;
+
+  useEffect(() => {
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setImageLoaded(true);
+    } else {
+      setImageLoaded(false);
+    }
+  }, [primaryImage]);
 
   // 3D Real Tilt baseado na posição do ponteiro
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -152,15 +163,20 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         className="w-full aspect-square bg-gray-50 overflow-hidden relative text-left focus:outline-none cursor-pointer group/img"
       >
         <img
-          src={optimizeImageUrl(product.mainImage, 480, 72)}
+          ref={imgRef}
+          src={optimizeImageUrl(primaryImage, 480, 72)}
           alt={product.name}
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
           onLoad={() => setImageLoaded(true)}
           onError={(e) => {
-            e.currentTarget.src =
-              'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?w=480&q=70&auto=format&fit=crop';
+            const img = e.currentTarget;
+            if (img.dataset.fallbackApplied !== '1') {
+              img.dataset.fallbackApplied = '1';
+              img.src = '/icon-192.png';
+            }
+            setImageLoaded(true);
           }}
           className={`w-full h-full object-cover group-hover:scale-105 transition-all duration-300 ease-out ${
             imageLoaded ? 'opacity-100' : 'opacity-0'
