@@ -6,6 +6,9 @@ import { ProductCard } from '../components/ProductCard';
 
 interface SearchViewProps {
   products: Product[];
+  isLoading?: boolean;
+  loadError?: string | null;
+  onRetryLoad?: () => void;
   onSelectProduct: (product: Product) => void;
   onAddToCart: (product: Product) => void;
   isFavorite: (id: string) => boolean;
@@ -17,6 +20,9 @@ type SortOption = 'recent' | 'price-asc' | 'price-desc' | 'discount';
 
 export const SearchView: React.FC<SearchViewProps> = ({
   products,
+  isLoading = false,
+  loadError = null,
+  onRetryLoad,
   onSelectProduct,
   onAddToCart,
   isFavorite,
@@ -216,6 +222,34 @@ export const SearchView: React.FC<SearchViewProps> = ({
               onToggleFavorite={onToggleFavorite}
               isInCart={cartProductIds.includes(product.id)}
             />
+          ))}
+        </div>
+      ) : products.length === 0 && loadError ? (
+        <div className="text-center py-12 bg-white rounded-3xl border border-rose-100 p-6 space-y-3">
+          <p className="font-bold text-gray-800 text-sm">{loadError}</p>
+          {onRetryLoad && (
+            <button
+              type="button"
+              onClick={onRetryLoad}
+              className="px-4 py-2 bg-[#70375E] text-white text-xs font-bold rounded-xl active:scale-95 transition"
+            >
+              Tentar novamente
+            </button>
+          )}
+        </div>
+      ) : products.length === 0 && isLoading ? (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3" aria-busy="true">
+          {Array.from({ length: 8 }).map((_, idx) => (
+            <div
+              key={`search-skel-${idx}`}
+              className="bg-white rounded-2xl border border-gray-100 overflow-hidden animate-pulse"
+            >
+              <div className="w-full aspect-square bg-gray-100" />
+              <div className="p-3.5 space-y-2">
+                <div className="h-3 w-1/3 bg-gray-100 rounded" />
+                <div className="h-4 w-5/6 bg-gray-100 rounded" />
+              </div>
+            </div>
           ))}
         </div>
       ) : (

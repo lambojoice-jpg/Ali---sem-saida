@@ -40,6 +40,9 @@ interface HomeViewProps {
   products: Product[];
   banners?: AdBanner[];
   videos?: PromoVideo[];
+  isLoading?: boolean;
+  loadError?: string | null;
+  onRetryLoad?: () => void;
   onSelectProduct: (product: Product) => void;
   onAddToCart: (product: Product) => void;
   isFavorite: (id: string) => boolean;
@@ -56,6 +59,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
   products,
   banners = [],
   videos = [],
+  isLoading = false,
+  loadError = null,
+  onRetryLoad,
   onSelectProduct,
   onAddToCart,
   isFavorite,
@@ -941,9 +947,38 @@ export const HomeView: React.FC<HomeViewProps> = ({
               />
             ))}
           </div>
+        ) : loadError ? (
+          <div className="py-10 px-4 text-center bg-white rounded-2xl border border-rose-100 space-y-3">
+            <p className="text-sm font-bold text-gray-800">{loadError}</p>
+            {onRetryLoad && (
+              <button
+                type="button"
+                onClick={onRetryLoad}
+                className="px-5 py-2.5 rounded-xl bg-[#70375E] hover:bg-[#5A2548] text-white text-xs font-bold active:scale-95 transition"
+              >
+                Tentar novamente
+              </button>
+            )}
+          </div>
+        ) : isLoading ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3" aria-busy="true" aria-label="A carregar produtos">
+            {Array.from({ length: 8 }).map((_, idx) => (
+              <div
+                key={`home-skel-${idx}`}
+                className="bg-white rounded-2xl border border-gray-100 overflow-hidden animate-pulse"
+              >
+                <div className="w-full aspect-square bg-gray-100" />
+                <div className="p-3.5 space-y-2">
+                  <div className="h-3 w-1/3 bg-gray-100 rounded" />
+                  <div className="h-4 w-5/6 bg-gray-100 rounded" />
+                  <div className="h-4 w-2/5 bg-gray-100 rounded" />
+                </div>
+              </div>
+            ))}
+          </div>
         ) : (
           <div className="py-10 px-4 text-center bg-gray-50 rounded-2xl border border-gray-100 text-xs text-gray-500">
-            A carregar o catálogo atualizado da loja...
+            Nenhum produto disponível no momento.
           </div>
         )}
       </div>

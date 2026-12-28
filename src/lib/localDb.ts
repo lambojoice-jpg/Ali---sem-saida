@@ -354,10 +354,14 @@ export async function ensureLocalDbInitialized(): Promise<void> {
         }
       );
 
-      // Create initial safety snapshot
-      await createAutoBackup('Migração inicial concluída');
+      // Create initial safety snapshot off the critical startup path
+      setTimeout(() => {
+        void createAutoBackup('Migração inicial concluída');
+      }, 0);
     } catch (err) {
       console.warn('Falha ao inicializar IndexedDB local:', err);
+      // Allow future retries instead of caching a permanently failed promise
+      bootstrapPromise = null;
     }
   })();
 

@@ -136,7 +136,10 @@ export function getStoredProducts(): Product[] {
     }
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return parsed;
+      return parsed.filter(
+        (item): item is Product =>
+          Boolean(item && typeof item === 'object' && typeof item.id === 'string' && typeof item.name === 'string')
+      );
     }
     return [];
   } catch (err) {

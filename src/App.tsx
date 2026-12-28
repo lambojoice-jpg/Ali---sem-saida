@@ -436,6 +436,9 @@ export default function App() {
                 products={publicProducts}
                 banners={catalog.banners}
                 videos={catalog.videos}
+                isLoading={catalog.isCatalogLoading}
+                loadError={catalog.catalogLoadError}
+                onRetryLoad={catalog.retryCatalogSync}
                 onSelectProduct={(p) => setSelectedProduct(p)}
                 onAddToCart={(p) => cart.addToCart(p, 1)}
                 isFavorite={favorites.isFavorite}
@@ -453,6 +456,9 @@ export default function App() {
               <Suspense fallback={null}>
                 <CategoriesView
                   products={publicProducts}
+                  isLoading={catalog.isCatalogLoading}
+                  loadError={catalog.catalogLoadError}
+                  onRetryLoad={catalog.retryCatalogSync}
                   selectedCategory={selectedCategory}
                   onSelectCategory={setSelectedCategory}
                   onSelectProduct={(p) => setSelectedProduct(p)}
@@ -468,6 +474,9 @@ export default function App() {
               <Suspense fallback={null}>
                 <SearchView
                   products={publicProducts}
+                  isLoading={catalog.isCatalogLoading}
+                  loadError={catalog.catalogLoadError}
+                  onRetryLoad={catalog.retryCatalogSync}
                   onSelectProduct={(p) => setSelectedProduct(p)}
                   onAddToCart={(p) => cart.addToCart(p, 1)}
                   isFavorite={favorites.isFavorite}
