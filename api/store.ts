@@ -1454,7 +1454,7 @@ async function saveToExternalBackend(state: StoreState): Promise<{ ok: boolean; 
           Authorization: `Bearer ${cfg.token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(compressed),
+        body: compressed,
         signal: controller.signal,
       });
       if (!res.ok) {
