@@ -1549,7 +1549,7 @@ let lastLoadError: string | null = null;
 async function loadState(forceExternalRefresh = false): Promise<StoreState> {
   const cfg = getExternalBackendConfig();
   const now = Date.now();
-  const ttl = forceExternalRefresh ? 0 : 1500;
+  const ttl = forceExternalRefresh ? 0 : 2000;
 
   if (cfg.kind !== 'none') {
     if (cachedState && !cachedStateIsFallback && now - lastExternalLoadAt < ttl) {
@@ -1791,8 +1791,6 @@ export default async function handler(req: any, res: any) {
   const isAdminRoute = reqPath.startsWith('/api/admin');
   const shouldForceFreshLoad =
     isAdminRoute ||
-    reqPath === '/api/catalog' ||
-    reqPath === '/api/products' ||
     reqPath === '/api/store-status' ||
     reqPath === '/api/health' ||
     reqPath === '/api/orders' ||
@@ -1806,6 +1804,15 @@ export default async function handler(req: any, res: any) {
     res.setHeader('Expires', '0');
     res.setHeader('CDN-Cache-Control', 'no-store');
     res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+  };
+
+  // Public catalog data is safe to cache briefly at the Vercel edge.
+  // A 3-second shared cache sharply reduces repeated full-state Redis reads
+  // while keeping admin changes visible to all visitors within a short window.
+  const setPublicCatalogCacheHeaders = () => {
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=3');
+    res.setHeader('CDN-Cache-Control', 'public, s-maxage=3');
+    res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=3');
   };
 
   if (isAdminRoute) {
@@ -1869,7 +1876,7 @@ export default async function handler(req: any, res: any) {
     if (method === 'GET' && reqPath === '/api/catalog') {
       const etag = `"cat-v${state.version}"`;
       res.setHeader('ETag', etag);
-      setNoStoreHeaders();
+      setPublicCatalogCacheHeaders();
       if (req.headers?.['if-none-match'] === etag) {
         res.status(304).end();
         return;
@@ -1893,7 +1900,7 @@ export default async function handler(req: any, res: any) {
     if (method === 'GET' && reqPath === '/api/products') {
       const etag = `"prod-v${state.version}"`;
       res.setHeader('ETag', etag);
-      setNoStoreHeaders();
+      setPublicCatalogCacheHeaders();
       if (req.headers?.['if-none-match'] === etag) {
         res.status(304).end();
         return;
