@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import QRCode from 'qrcode';
+import { gzipSync, gunzipSync } from 'node:zlib';
 
 const FIREBASE_PROJECT_ID = 'uplifted-reducer-9pthm';
 const FIRESTORE_DATABASE_ID = 'ai-studio-semsadalojaonlin-8c509a8b-4546-45ea-9579-d6f5c7845e02';
@@ -1387,7 +1388,13 @@ async function loadFromExternalBackendOnce(timeoutMs = 8000): Promise<ExternalLo
       }
       const json: any = await res.json();
       if (typeof json?.result === 'string' && json.result) {
-        return { ok: true, found: true, data: JSON.parse(json.result) as Partial<StoreState> };
+        const storedValue = json.result as string;
+        // Backward compatible: existing Redis records are plain JSON.
+        // New records use gzip+base64 to reduce Redis transfer bandwidth.
+        const jsonText = storedValue.startsWith('gzip:v1:')
+          ? gunzipSync(Buffer.from(storedValue.slice('gzip:v1:'.length), 'base64')).toString('utf8')
+          : storedValue;
+        return { ok: true, found: true, data: JSON.parse(jsonText) as Partial<StoreState> };
       }
       if (json?.result && typeof json.result === 'object') {
         return { ok: true, found: true, data: json.result as Partial<StoreState> };
@@ -1440,13 +1447,14 @@ async function saveToExternalBackend(state: StoreState): Promise<{ ok: boolean; 
   try {
     if (cfg.kind === 'kv') {
       const serialized = JSON.stringify(state);
+      const compressed = `gzip:v1:${gzipSync(Buffer.from(serialized, 'utf8')).toString('base64')}`;
       const res = await fetch(`${cfg.url}/set/${encodeURIComponent(KV_KEY)}`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${cfg.token}`,
           'Content-Type': 'application/json',
         },
-        body: serialized,
+        body: JSON.stringify(compressed),
         signal: controller.signal,
       });
       if (!res.ok) {
