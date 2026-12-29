@@ -60,7 +60,8 @@ function decodeFirestoreValue(val: any): any {
 
 let cachedLiveProducts: SeoProduct[] | null = null;
 let cachedLiveProductsAt = 0;
-const CATALOG_CACHE_TTL_MS = 5_000;
+let inFlightSeoProducts: Promise<SeoProduct[]> | null = null;
+const CATALOG_CACHE_TTL_MS = 15_000;
 
 async function fetchExternalStoreProducts(): Promise<any[] | null> {
   const kvUrl = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim();
@@ -109,9 +110,13 @@ async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
   if (cachedLiveProducts && Date.now() - cachedLiveProductsAt < CATALOG_CACHE_TTL_MS) {
     return cachedLiveProducts;
   }
+  if (inFlightSeoProducts) {
+    return inFlightSeoProducts;
+  }
 
-  const byId = new Map<string, SeoProduct>();
-  let fetchedFromSource = false;
+  const run = (async (): Promise<SeoProduct[]> => {
+    const byId = new Map<string, SeoProduct>();
+    let fetchedFromSource = false;
 
   try {
     const externalProducts = await fetchExternalStoreProducts();
@@ -189,6 +194,16 @@ async function fetchLiveCatalogProducts(): Promise<SeoProduct[]> {
 
   // Never serve old SEED_PRODUCTS: keep last live cache or empty list
   return cachedLiveProducts || [];
+  })();
+
+  inFlightSeoProducts = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightSeoProducts === run) {
+      inFlightSeoProducts = null;
+    }
+  }
 }
 
 function getProductCanonicalSlug(product: Pick<SeoProduct, 'id' | 'slug'>): string {
@@ -663,7 +678,7 @@ export default async function handler(req: any, res: any) {
       'Cache-Control',
       seo.robots.includes('noindex')
         ? 'private, no-cache, no-store, must-revalidate'
-        : 'public, max-age=0, s-maxage=15, must-revalidate'
+        : 'public, max-age=0, s-maxage=15, stale-while-revalidate=30'
     );
     if (seo.robots.includes('noindex')) {
       res.setHeader('X-Robots-Tag', 'noindex, nofollow');

@@ -43,6 +43,16 @@
     </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <script>
+      (function () {
+        try {
+          var p = window.location.pathname || '/';
+          if (p.indexOf('/admin') !== 0 && typeof fetch === 'function') {
+            window.__PRELOADED_CATALOG_PROMISE__ = fetch('/api/catalog').catch(function () { return null; });
+          }
+        } catch (e) {}
+      })();
+    </script>
     <!-- SEO:START -->
     <title>Ali Sem Saída | Loja Online em Angola</title>
     <meta name="description" content="Ali Sem Saída é a sua loja online em Angola com produtos para casa, cozinha, eletrónicos, escritório e material escolar, com entregas rápidas em Luanda." />

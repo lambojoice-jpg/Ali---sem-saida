@@ -62,6 +62,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   const [matchedManagerName, setMatchedManagerName] = useState<string>('Gestor Júnior');
   const [totpEnabled, setTotpEnabled] = useState(false);
   const [totpCode, setTotpCode] = useState('');
+  const [roleView, setRoleView] = useState<'master' | 'junior'>('master');
 
   // First-time Google Authenticator binding for Master Admin
   const [setupQr, setSetupQr] = useState<string | null>(null);
@@ -137,7 +138,11 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     setChallengeToken(result.challengeToken);
     setMatchedManagerName(result.managerName || 'Gestor Júnior');
     setTotpEnabled(Boolean(result.totpEnabled));
+    setRoleView('master');
     setSuccessMsg(result.message);
+    requestAnimationFrame(() => {
+      bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    });
   };
 
   const handleEnterJunior = async () => {
@@ -196,6 +201,10 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     setSetupSecret(res.secret || null);
     setSetupToken(res.setupToken || null);
     setSetupCode('');
+    setRoleView('master');
+    requestAnimationFrame(() => {
+      bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    });
   };
 
   const handleConfirmInitialSetup = async (e: React.FormEvent) => {
@@ -402,8 +411,61 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
               </button>
             </form>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-3.5">
+              {/* Compact Level Switcher — both Master Admin (Google Auth) & Gestor Júnior always visible right after 3 codes */}
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-gray-100 border border-gray-200">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRoleView('master');
+                    setErrorMsg(null);
+                  }}
+                  className={`py-2.5 px-2 rounded-xl text-xs font-black flex flex-col items-center justify-center gap-0.5 transition ${
+                    roleView === 'master'
+                      ? 'bg-amber-600 text-white shadow-sm'
+                      : 'text-gray-700 hover:bg-white/70'
+                  }`}
+                >
+                  <span className="flex items-center gap-1">
+                    <Crown className="w-3.5 h-3.5" />
+                    <span>Master Admin</span>
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold ${
+                      roleView === 'master' ? 'text-amber-100' : 'text-amber-700'
+                    }`}
+                  >
+                    {totpEnabled ? 'Google Auth • 6 díg.' : 'Vincular QR Code'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRoleView('junior');
+                    setErrorMsg(null);
+                  }}
+                  className={`py-2.5 px-2 rounded-xl text-xs font-black flex flex-col items-center justify-center gap-0.5 transition ${
+                    roleView === 'junior'
+                      ? 'bg-[#70375E] text-white shadow-sm'
+                      : 'text-gray-700 hover:bg-white/70'
+                  }`}
+                >
+                  <span className="flex items-center gap-1">
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>Gestor Júnior</span>
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold truncate max-w-full px-1 ${
+                      roleView === 'junior' ? 'text-white/85' : 'text-gray-500'
+                    }`}
+                  >
+                    {matchedManagerName}
+                  </span>
+                </button>
+              </div>
+
               {/* OPTION 1: ENTRAR COMO GESTOR JÚNIOR */}
+              {roleView === 'junior' && (
               <div className="p-4 rounded-2xl border-2 border-[#70375E]/25 bg-[#FAF6F8] space-y-3">
                 <div className="flex items-center gap-2.5">
                   <div className="w-9 h-9 rounded-xl bg-[#70375E] text-white flex items-center justify-center shrink-0">
@@ -466,9 +528,11 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                   <span>Entrar como Gestor Júnior</span>
                 </button>
               </div>
+              )}
 
               {/* OPTION 2: MASTER ADMIN (4ª CAMADA GOOGLE AUTHENTICATOR) */}
-              <div className="p-4 rounded-2xl border border-amber-300 bg-amber-50/70 space-y-3">
+              {roleView === 'master' && (
+              <div className="p-4 rounded-2xl border-2 border-amber-300 bg-amber-50/70 space-y-3">
                 <div className="flex items-center gap-2.5">
                   <div className="w-9 h-9 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0">
                     <Crown className="w-5 h-5" />
@@ -492,7 +556,8 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                     <input
                       type="text"
                       inputMode="numeric"
-                      maxLength={6}
+                      autoComplete="one-time-code"
+                      maxLength={12}
                       required
                       value={totpCode}
                       onChange={(e) => {
@@ -567,7 +632,8 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                     <input
                       type="text"
                       inputMode="numeric"
-                      maxLength={6}
+                      autoComplete="one-time-code"
+                      maxLength={12}
                       required
                       value={setupCode}
                       onChange={(e) => {
@@ -634,6 +700,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                   </button>
                 )}
               </div>
+              )}
 
               <button
                 type="button"

@@ -153,18 +153,22 @@ export function computeTotpCode(secret: string, counter: number, digits = 6): st
 
 export function verifyTotpToken(secret: string, code: string, window = 2): boolean {
   if (!secret || !code) return false;
-  const cleanCode = code.replace(/\s+/g, '').trim();
-  if (!/^\d{6}$/.test(cleanCode)) return false;
+  const cleanCode = String(code).replace(/\D/g, '');
+  if (cleanCode.length !== 6) return false;
 
   const step = 30;
   const currentCounter = Math.floor(Date.now() / 1000 / step);
-  for (let delta = -window; delta <= window; delta++) {
-    const candidate = computeTotpCode(secret, currentCounter + delta, 6);
-    if (timingSafeStringEqual(cleanCode, candidate)) {
-      return true;
+  try {
+    for (let delta = -window; delta <= window; delta++) {
+      const candidate = computeTotpCode(secret, currentCounter + delta, 6);
+      if (timingSafeStringEqual(cleanCode, candidate)) {
+        return true;
+      }
     }
+    return false;
+  } catch {
+    return false;
   }
-  return false;
 }
 
 export function buildOtpAuthUri(

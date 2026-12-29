@@ -679,6 +679,34 @@ function resolveRememberTtlMs(rememberDays?: unknown): { days: number; ttlMs: nu
 let cachedState: StoreState | null = null;
 let cachedStateIsFallback = false;
 let lastExternalLoadAt = 0;
+let lastLoadStatus = 0;
+let externalRateLimitCooldownUntil = 0;
+let stateGeneration = 0;
+let inFlightExternalLoad: Promise<ExternalLoadResult> | null = null;
+const PUBLIC_STATE_CACHE_TTL_MS = 3_000;
+const ADMIN_READ_CACHE_TTL_MS = 2_000;
+const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 5_000;
+const MAX_RATE_LIMIT_COOLDOWN_MS = 15_000;
+let cachedCatalogPayloadKey = '';
+let cachedCatalogPayloadJson = '';
+let cachedProductsPayloadKey = '';
+let cachedProductsPayloadJson = '';
+const redisMetrics = {
+  externalReads: 0,
+  externalWrites: 0,
+  cacheHits: 0,
+  cacheMisses: 0,
+  singleFlightShared: 0,
+  skippedNoopWrites: 0,
+  staleReadPrevented: 0,
+  rateLimitedEvents: 0,
+  readBytes: 0,
+  writeBytes: 0,
+  loadErrors: 0,
+  saveErrors: 0,
+  lastLoadLatencyMs: 0,
+  lastSaveLatencyMs: 0,
+};
 const revokedTokens = new Set<string>();
 const orderIdempotencyMap = new Map<string, any>();
 
@@ -1092,15 +1120,19 @@ function computeTotpCode(secret: string, counter: number, digits = 6): string {
 
 function verifyTotpToken(secret: string, code: string, window = 2): boolean {
   if (!secret || !code) return false;
-  const cleanCode = code.replace(/\s+/g, '').trim();
-  if (!/^\d{6}$/.test(cleanCode)) return false;
+  const cleanCode = String(code).replace(/\D/g, '');
+  if (cleanCode.length !== 6) return false;
   const currentCounter = Math.floor(Date.now() / 1000 / 30);
-  for (let delta = -window; delta <= window; delta++) {
-    if (timingSafeStringEqual(cleanCode, computeTotpCode(secret, currentCounter + delta, 6))) {
-      return true;
+  try {
+    for (let delta = -window; delta <= window; delta++) {
+      if (timingSafeStringEqual(cleanCode, computeTotpCode(secret, currentCounter + delta, 6))) {
+        return true;
+      }
     }
+    return false;
+  } catch {
+    return false;
   }
-  return false;
 }
 
 function buildOtpAuthUri(
@@ -1369,7 +1401,24 @@ function getExternalBackendConfig(): {
 type ExternalLoadResult =
   | { ok: true; found: true; data: Partial<StoreState> }
   | { ok: true; found: false; data: null }
-  | { ok: false; error: string };
+  | { ok: false; error: string; status?: number; rateLimited?: boolean; retryAfterMs?: number };
+
+function parseRetryAfterMs(headerVal: string | null): number {
+  if (!headerVal) return DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+  const trimmed = headerVal.trim();
+  const asSeconds = Number(trimmed);
+  if (Number.isFinite(asSeconds) && asSeconds > 0) {
+    return Math.min(Math.max(Math.round(asSeconds * 1000), 3_000), MAX_RATE_LIMIT_COOLDOWN_MS);
+  }
+  const asDate = Date.parse(trimmed);
+  if (Number.isFinite(asDate)) {
+    const delta = asDate - Date.now();
+    if (delta > 0) {
+      return Math.min(Math.max(delta, 3_000), MAX_RATE_LIMIT_COOLDOWN_MS);
+    }
+  }
+  return DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+}
 
 async function loadFromExternalBackendOnce(timeoutMs = 8000): Promise<ExternalLoadResult> {
   const cfg = getExternalBackendConfig();
@@ -1378,14 +1427,30 @@ async function loadFromExternalBackendOnce(timeoutMs = 8000): Promise<ExternalLo
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     if (cfg.kind === 'kv') {
+      const t0 = Date.now();
       const res = await fetch(`${cfg.url}/get/${encodeURIComponent(KV_KEY)}`, {
         headers: { Authorization: `Bearer ${cfg.token}` },
         signal: controller.signal,
       });
       if (!res.ok) {
-        return { ok: false, error: `KV HTTP ${res.status}` };
+        redisMetrics.loadErrors += 1;
+        if (res.status === 429) {
+          redisMetrics.rateLimitedEvents += 1;
+          return {
+            ok: false,
+            status: 429,
+            rateLimited: true,
+            retryAfterMs: parseRetryAfterMs(res.headers.get('retry-after')),
+            error: 'Limite temporário de pedidos da base de dados (HTTP 429).',
+          };
+        }
+        return { ok: false, status: res.status, error: `KV HTTP ${res.status}` };
       }
-      const json: any = await res.json();
+      const rawText = await res.text();
+      redisMetrics.externalReads += 1;
+      redisMetrics.readBytes += Buffer.byteLength(rawText, 'utf8');
+      redisMetrics.lastLoadLatencyMs = Date.now() - t0;
+      const json: any = JSON.parse(rawText);
       if (typeof json?.result === 'string' && json.result) {
         return { ok: true, found: true, data: JSON.parse(json.result) as Partial<StoreState> };
       }
@@ -1396,6 +1461,7 @@ async function loadFromExternalBackendOnce(timeoutMs = 8000): Promise<ExternalLo
     }
 
     if (cfg.kind === 'supabase') {
+      const t0 = Date.now();
       const res = await fetch(
         `${cfg.url}/rest/v1/${SUPABASE_TABLE}?id=eq.${encodeURIComponent(SUPABASE_ROW_ID)}&select=payload`,
         {
@@ -1407,15 +1473,31 @@ async function loadFromExternalBackendOnce(timeoutMs = 8000): Promise<ExternalLo
         }
       );
       if (!res.ok) {
-        return { ok: false, error: `Supabase HTTP ${res.status}` };
+        redisMetrics.loadErrors += 1;
+        if (res.status === 429) {
+          redisMetrics.rateLimitedEvents += 1;
+          return {
+            ok: false,
+            status: 429,
+            rateLimited: true,
+            retryAfterMs: parseRetryAfterMs(res.headers.get('retry-after')),
+            error: 'Limite temporário de pedidos da base de dados (HTTP 429).',
+          };
+        }
+        return { ok: false, status: res.status, error: `Supabase HTTP ${res.status}` };
       }
-      const rows: any = await res.json();
+      const rawText = await res.text();
+      redisMetrics.externalReads += 1;
+      redisMetrics.readBytes += Buffer.byteLength(rawText, 'utf8');
+      redisMetrics.lastLoadLatencyMs = Date.now() - t0;
+      const rows: any = JSON.parse(rawText);
       if (Array.isArray(rows) && rows[0]?.payload) {
         return { ok: true, found: true, data: rows[0].payload as Partial<StoreState> };
       }
       return { ok: true, found: false, data: null };
     }
   } catch (err: any) {
+    redisMetrics.loadErrors += 1;
     return { ok: false, error: err?.message || 'Timeout/erro de ligação à base de dados.' };
   } finally {
     clearTimeout(timer);
@@ -1424,21 +1506,56 @@ async function loadFromExternalBackendOnce(timeoutMs = 8000): Promise<ExternalLo
 }
 
 async function loadFromExternalBackend(): Promise<ExternalLoadResult> {
-  const first = await loadFromExternalBackendOnce(8000);
-  if (first.ok === true) return first;
-  // Retry once on transient timeout/network error before failing safely.
-  const firstErr = 'error' in first ? first.error : 'unknown';
-  console.warn('[CATALOG_SYNC] External load failed, retrying once:', firstErr);
-  return loadFromExternalBackendOnce(8000);
+  if (Date.now() < externalRateLimitCooldownUntil) {
+    return {
+      ok: false,
+      status: 429,
+      rateLimited: true,
+      error: 'Limite temporário de pedidos da base de dados (HTTP 429).',
+    };
+  }
+  if (inFlightExternalLoad) {
+    redisMetrics.singleFlightShared += 1;
+    return inFlightExternalLoad;
+  }
+  const run = (async (): Promise<ExternalLoadResult> => {
+    const first = await loadFromExternalBackendOnce(3500);
+    if (first.ok === true) return first;
+    // Never retry immediately on HTTP 429 (Rate exceeded): enter a short cooldown instead.
+    if (first.ok === false && first.rateLimited) {
+      const cooldownMs = first.retryAfterMs || DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+      externalRateLimitCooldownUntil = Date.now() + cooldownMs;
+      console.warn(`[CATALOG_SYNC] External backend rate-limited (429), cooling down for ${cooldownMs}ms`);
+      return first;
+    }
+    // Retry once quickly on transient timeout/network/5xx error (total <=7.5s, safely under Vercel 10s limit).
+    const firstErr = 'error' in first ? first.error : 'unknown';
+    console.warn('[CATALOG_SYNC] External load failed, retrying once:', firstErr);
+    const second = await loadFromExternalBackendOnce(4000);
+    if (second.ok === false && second.rateLimited) {
+      const cooldownMs = second.retryAfterMs || DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+      externalRateLimitCooldownUntil = Date.now() + cooldownMs;
+    }
+    return second;
+  })();
+  inFlightExternalLoad = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightExternalLoad === run) {
+      inFlightExternalLoad = null;
+    }
+  }
 }
 
-async function saveToExternalBackend(state: StoreState): Promise<{ ok: boolean; error?: string }> {
+async function saveToExternalBackend(state: StoreState): Promise<{ ok: boolean; error?: string; status?: number }> {
   const cfg = getExternalBackendConfig();
   if (cfg.kind === 'none') return { ok: true };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4500);
   try {
     if (cfg.kind === 'kv') {
+      const t0 = Date.now();
       const serialized = JSON.stringify(state);
       const res = await fetch(`${cfg.url}/set/${encodeURIComponent(KV_KEY)}`, {
         method: 'POST',
@@ -1449,13 +1566,33 @@ async function saveToExternalBackend(state: StoreState): Promise<{ ok: boolean; 
         body: serialized,
         signal: controller.signal,
       });
+      redisMetrics.lastSaveLatencyMs = Date.now() - t0;
       if (!res.ok) {
+        redisMetrics.saveErrors += 1;
+        if (res.status === 429) {
+          redisMetrics.rateLimitedEvents += 1;
+          externalRateLimitCooldownUntil =
+            Date.now() + parseRetryAfterMs(res.headers.get('retry-after'));
+          return {
+            ok: false,
+            status: 429,
+            error: 'Limite temporário da base de dados atingido. Aguarde alguns segundos e tente novamente.',
+          };
+        }
         const text = await res.text().catch(() => '');
-        return { ok: false, error: `KV/Redis HTTP ${res.status}: ${text.slice(0, 140)}` };
+        return { ok: false, status: res.status, error: `KV/Redis HTTP ${res.status}: ${text.slice(0, 140)}` };
       }
+      redisMetrics.externalWrites += 1;
+      redisMetrics.writeBytes += Buffer.byteLength(serialized, 'utf8');
       return { ok: true };
     }
     if (cfg.kind === 'supabase') {
+      const t0 = Date.now();
+      const payloadStr = JSON.stringify({
+        id: SUPABASE_ROW_ID,
+        payload: state,
+        updated_at: state.updatedAt,
+      });
       const res = await fetch(`${cfg.url}/rest/v1/${SUPABASE_TABLE}`, {
         method: 'POST',
         headers: {
@@ -1464,20 +1601,21 @@ async function saveToExternalBackend(state: StoreState): Promise<{ ok: boolean; 
           'Content-Type': 'application/json',
           Prefer: 'resolution=merge-duplicates',
         },
-        body: JSON.stringify({
-          id: SUPABASE_ROW_ID,
-          payload: state,
-          updated_at: state.updatedAt,
-        }),
+        body: payloadStr,
         signal: controller.signal,
       });
+      redisMetrics.lastSaveLatencyMs = Date.now() - t0;
       if (!res.ok) {
+        redisMetrics.saveErrors += 1;
         const text = await res.text().catch(() => '');
         return { ok: false, error: `Supabase HTTP ${res.status}: ${text.slice(0, 140)}` };
       }
+      redisMetrics.externalWrites += 1;
+      redisMetrics.writeBytes += Buffer.byteLength(payloadStr, 'utf8');
       return { ok: true };
     }
   } catch (err: any) {
+    redisMetrics.saveErrors += 1;
     return { ok: false, error: err?.message || 'Falha ao gravar na base de dados externa.' };
   } finally {
     clearTimeout(timer);
@@ -1546,20 +1684,45 @@ async function fetchFirestorePublicCollection(colName: string, pageSize = 250): 
 
 let lastLoadError: string | null = null;
 
-async function loadState(forceExternalRefresh = false): Promise<StoreState> {
+async function loadState(forceExternalRefresh = false, customTtlMs?: number): Promise<StoreState> {
   const cfg = getExternalBackendConfig();
   const now = Date.now();
-  const ttl = forceExternalRefresh ? 0 : 1500;
+  const ttl = forceExternalRefresh
+    ? 0
+    : typeof customTtlMs === 'number'
+    ? customTtlMs
+    : PUBLIC_STATE_CACHE_TTL_MS;
 
   if (cfg.kind !== 'none') {
     if (cachedState && !cachedStateIsFallback && now - lastExternalLoadAt < ttl) {
       lastLoadError = null;
+      lastLoadStatus = 0;
+      redisMetrics.cacheHits += 1;
       return cachedState;
     }
+    if (now < externalRateLimitCooldownUntil) {
+      if (cachedState && !cachedStateIsFallback) {
+        redisMetrics.cacheHits += 1;
+        return cachedState;
+      }
+      lastLoadStatus = 429;
+      lastLoadError = 'Limite temporário de pedidos da base de dados (HTTP 429).';
+      cachedStateIsFallback = true;
+      return createInitialState();
+    }
+    redisMetrics.cacheMisses += 1;
+    const genBefore = stateGeneration;
     const external = await loadFromExternalBackend();
     if (external.ok) {
-      lastExternalLoadAt = now;
+      // Never let a slower read overwrite a newer write committed while this read was in flight
+      if (stateGeneration !== genBefore && cachedState && !cachedStateIsFallback) {
+        redisMetrics.staleReadPrevented += 1;
+        return cachedState;
+      }
+      lastExternalLoadAt = Date.now();
       lastLoadError = null;
+      lastLoadStatus = 0;
+      externalRateLimitCooldownUntil = 0;
       if (external.found && external.data) {
         cachedState = normalizeState(external.data);
         cachedStateIsFallback = false;
@@ -1572,9 +1735,10 @@ async function loadState(forceExternalRefresh = false): Promise<StoreState> {
       return freshEmpty;
     }
 
-    // External read failed (timeout / 5xx / network): NEVER overwrite or cache a fake version=1 state.
+    // External read failed (timeout / 429 / 5xx / network): NEVER overwrite or cache a fake version=1 state.
     const loadErr = 'error' in external ? external.error : 'Erro ao ler base de dados externa.';
     lastLoadError = loadErr;
+    lastLoadStatus = 'status' in external ? external.status || 0 : 0;
     console.error(`[CATALOG_SYNC] External load failed (${cfg.kind}): ${loadErr}`);
     if (cachedState && !cachedStateIsFallback) {
       return cachedState;
@@ -1662,6 +1826,7 @@ async function persistState(state: StoreState, actionLabel = 'MUTATION'): Promis
     }
   }
 
+  stateGeneration += 1;
   cachedState = state;
   cachedStateIsFallback = false;
   lastExternalLoadAt = Date.now();
@@ -1789,14 +1954,13 @@ export default async function handler(req: any, res: any) {
   const reqPath = getNormalizedPath(req);
   const method = String(req.method || 'GET').toUpperCase();
   const isAdminRoute = reqPath.startsWith('/api/admin');
+  const isPublicCatalogRead =
+    method === 'GET' && (reqPath === '/api/catalog' || reqPath === '/api/products');
   const shouldForceFreshLoad =
-    isAdminRoute ||
-    reqPath === '/api/catalog' ||
-    reqPath === '/api/products' ||
-    reqPath === '/api/store-status' ||
     reqPath === '/api/health' ||
     reqPath === '/api/orders' ||
     method !== 'GET';
+  const loadTtlMs = isAdminRoute && method === 'GET' ? ADMIN_READ_CACHE_TTL_MS : undefined;
   const cfg = getExternalBackendConfig();
   const isPersistent = cfg.kind !== 'none';
 
@@ -1808,20 +1972,40 @@ export default async function handler(req: any, res: any) {
     res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
   };
 
+  const setPublicCatalogCacheHeaders = () => {
+    if (cachedStateIsFallback && cfg.kind !== 'none') {
+      setNoStoreHeaders();
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=3, stale-while-revalidate=2');
+    res.setHeader('CDN-Cache-Control', 'public, s-maxage=3, stale-while-revalidate=2');
+    res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=3, stale-while-revalidate=2');
+  };
+
   if (isAdminRoute) {
     setNoStoreHeaders();
   }
 
   try {
-    const state = await loadState(shouldForceFreshLoad);
+    const state = await loadState(shouldForceFreshLoad, loadTtlMs);
 
     const isOrderWriteRoute = method === 'POST' && reqPath === '/api/orders';
     if ((isAdminRoute || isOrderWriteRoute) && cachedStateIsFallback && cfg.kind !== 'none') {
-      res.status(503).json({
+      const isRateLimited = lastLoadStatus === 429;
+      if (isRateLimited) {
+        const retrySec = Math.max(
+          1,
+          Math.ceil((externalRateLimitCooldownUntil - Date.now()) / 1000) || 5
+        );
+        res.setHeader('Retry-After', String(retrySec));
+      }
+      res.status(isRateLimited ? 429 : 503).json({
         success: false,
         degraded: true,
-        error:
-          'A base de dados na nuvem está temporariamente indisponível. Aguarde alguns segundos e tente novamente.',
+        rateLimited: isRateLimited,
+        error: isRateLimited
+          ? 'Limite temporário de pedidos atingido. Aguarde alguns segundos e tente novamente.'
+          : 'A base de dados na nuvem está temporariamente indisponível. Aguarde alguns segundos e tente novamente.',
       });
       return;
     }
@@ -1857,7 +2041,11 @@ export default async function handler(req: any, res: any) {
           store: 'Sem Saída - Loja Online Angola',
           runtime: 'vercel-serverless',
           geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
-          db: dbStatus,
+          db: {
+            ...dbStatus,
+            cacheTtlMs: PUBLIC_STATE_CACHE_TTL_MS,
+            metrics: { ...redisMetrics },
+          },
           timestamp: new Date().toISOString(),
         });
         return;
@@ -1866,45 +2054,113 @@ export default async function handler(req: any, res: any) {
       return;
     }
 
+    const matchesIfNoneMatch = (headerVal: unknown, targetEtag: string): boolean => {
+      if (!headerVal) return false;
+      const stripWeak = (v: string) => v.trim().replace(/^W\//i, '');
+      const target = stripWeak(targetEtag);
+      return String(headerVal)
+        .split(',')
+        .some((part) => stripWeak(part) === target || part.trim() === '*');
+    };
+
     if (method === 'GET' && reqPath === '/api/catalog') {
+      const dbDegraded = cachedStateIsFallback && cfg.kind !== 'none';
+      if (dbDegraded) {
+        setNoStoreHeaders();
+        const isRateLimited = lastLoadStatus === 429;
+        if (isRateLimited) {
+          const retrySec = Math.max(
+            1,
+            Math.ceil((externalRateLimitCooldownUntil - Date.now()) / 1000) || 5
+          );
+          res.setHeader('Retry-After', String(retrySec));
+        }
+        res.status(isRateLimited ? 429 : 503).json({
+          degraded: true,
+          rateLimited: isRateLimited,
+          persistent: isPersistent,
+          dataSource: 'fallback-unavailable',
+          error: isRateLimited
+            ? 'Muitos pedidos neste momento. A aguardar alguns segundos para recarregar o catálogo...'
+            : 'A base de dados do catálogo está temporariamente indisponível. A tentar novamente...',
+        });
+        return;
+      }
       const etag = `"cat-v${state.version}"`;
       res.setHeader('ETag', etag);
-      setNoStoreHeaders();
-      if (req.headers?.['if-none-match'] === etag) {
+      setPublicCatalogCacheHeaders();
+      if (!isPublicCatalogRead) setNoStoreHeaders();
+      if (matchesIfNoneMatch(req.headers?.['if-none-match'], etag)) {
         res.status(304).end();
         return;
       }
-      res.status(200).json({
-        version: state.version,
-        updatedAt: state.updatedAt,
-        persistent: isPersistent,
-        dataSource: cfg.kind !== 'none' ? cfg.kind : 'ephemeral-fallback',
-        products: state.products,
-        banners: state.banners,
-        videos: state.videos,
-        campaigns: state.campaigns,
-        deliveryZones: state.deliveryZones,
-        customLogo: state.customLogo,
-        bankDetails: state.bankDetails,
-      });
+      const payloadKey = `${stateGeneration}:${state.version}:${cfg.kind}:${state.updatedAt}:${state.products.length}`;
+      if (cachedCatalogPayloadKey !== payloadKey || !cachedCatalogPayloadJson) {
+        cachedCatalogPayloadJson = JSON.stringify({
+          version: state.version,
+          updatedAt: state.updatedAt,
+          persistent: isPersistent,
+          degraded: false,
+          dataSource: cfg.kind !== 'none' ? cfg.kind : 'ephemeral-fallback',
+          products: state.products,
+          banners: state.banners,
+          videos: state.videos,
+          campaigns: state.campaigns,
+          deliveryZones: state.deliveryZones,
+          customLogo: state.customLogo,
+          bankDetails: state.bankDetails,
+        });
+        cachedCatalogPayloadKey = payloadKey;
+      }
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.status(200).end(cachedCatalogPayloadJson);
       return;
     }
 
     if (method === 'GET' && reqPath === '/api/products') {
+      const dbDegraded = cachedStateIsFallback && cfg.kind !== 'none';
+      if (dbDegraded) {
+        setNoStoreHeaders();
+        const isRateLimited = lastLoadStatus === 429;
+        if (isRateLimited) {
+          const retrySec = Math.max(
+            1,
+            Math.ceil((externalRateLimitCooldownUntil - Date.now()) / 1000) || 5
+          );
+          res.setHeader('Retry-After', String(retrySec));
+        }
+        res.status(isRateLimited ? 429 : 503).json({
+          degraded: true,
+          rateLimited: isRateLimited,
+          persistent: isPersistent,
+          dataSource: 'fallback-unavailable',
+          error: isRateLimited
+            ? 'Muitos pedidos neste momento. A aguardar alguns segundos para recarregar os produtos...'
+            : 'A base de dados de produtos está temporariamente indisponível. A tentar novamente...',
+        });
+        return;
+      }
       const etag = `"prod-v${state.version}"`;
       res.setHeader('ETag', etag);
-      setNoStoreHeaders();
-      if (req.headers?.['if-none-match'] === etag) {
+      setPublicCatalogCacheHeaders();
+      if (matchesIfNoneMatch(req.headers?.['if-none-match'], etag)) {
         res.status(304).end();
         return;
       }
-      res.status(200).json({
-        version: state.version,
-        updatedAt: state.updatedAt,
-        persistent: isPersistent,
-        dataSource: cfg.kind !== 'none' ? cfg.kind : 'ephemeral-fallback',
-        products: state.products,
-      });
+      const payloadKey = `${stateGeneration}:${state.version}:${cfg.kind}:${state.updatedAt}:${state.products.length}`;
+      if (cachedProductsPayloadKey !== payloadKey || !cachedProductsPayloadJson) {
+        cachedProductsPayloadJson = JSON.stringify({
+          version: state.version,
+          updatedAt: state.updatedAt,
+          persistent: isPersistent,
+          degraded: false,
+          dataSource: cfg.kind !== 'none' ? cfg.kind : 'ephemeral-fallback',
+          products: state.products,
+        });
+        cachedProductsPayloadKey = payloadKey;
+      }
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.status(200).end(cachedProductsPayloadJson);
       return;
     }
 
@@ -2005,6 +2261,21 @@ export default async function handler(req: any, res: any) {
               ? existing.whatsappSentAt || body.whatsappSentAt || new Date().toISOString()
               : undefined,
           };
+          const noOrderChange =
+            existing.subtotal === updatedOrder.subtotal &&
+            existing.deliveryFee === updatedOrder.deliveryFee &&
+            existing.total === updatedOrder.total &&
+            existing.paymentMethod === updatedOrder.paymentMethod &&
+            existing.cashChangeFor === updatedOrder.cashChangeFor &&
+            existing.paymentReceiptUrl === updatedOrder.paymentReceiptUrl &&
+            Boolean(existing.whatsappSent) === Boolean(updatedOrder.whatsappSent) &&
+            JSON.stringify(existing.customer) === JSON.stringify(updatedOrder.customer) &&
+            JSON.stringify(existing.items) === JSON.stringify(updatedOrder.items);
+          if (noOrderChange) {
+            redisMetrics.skippedNoopWrites += 1;
+            res.status(200).json({ success: true, order: existing });
+            return;
+          }
           state.orders[existingIdx] = updatedOrder;
           await persistState(state);
           if (idempotencyKey) {
@@ -2334,15 +2605,24 @@ export default async function handler(req: any, res: any) {
       }
       const secret = generateTotpSecret(20);
       state.totp.pendingSecret = secret;
-      await persistState(state);
+      try {
+        await persistState(state, 'TOTP_SETUP_PENDING');
+      } catch (err: any) {
+        // setupToken carries the AES-256-GCM encrypted secret across serverless instances
+        console.warn('[TOTP_SETUP] Non-fatal pendingSecret persist error:', err?.message || err);
+      }
       const setupToken = createTotpSetupToken(challenge.managerId, secret);
       const otpauthUri = buildOtpAuthUri(secret, 'Master Admin Sem Saida', 'Sem Saida Luanda');
-      const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
-        width: 240,
-        margin: 2,
-        color: { dark: '#451B38', light: '#FFFFFF' },
-      });
-      res.status(200).json({ success: true, secret, setupToken, qrDataUrl });
+      try {
+        const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
+          width: 240,
+          margin: 2,
+          color: { dark: '#451B38', light: '#FFFFFF' },
+        });
+        res.status(200).json({ success: true, secret, setupToken, qrDataUrl });
+      } catch {
+        res.status(500).json({ error: 'Falha ao gerar QR Code do Google Authenticator.' });
+      }
       return;
     }
 
@@ -2375,9 +2655,9 @@ export default async function handler(req: any, res: any) {
             .json({ error: 'Gere primeiro o QR Code para vincular o Google Authenticator.' });
           return;
         }
-        if (!verifyTotpToken(resolvedSecret, String(code || ''))) {
+        if (!verifyTotpToken(resolvedSecret, String(code || ''), 3)) {
           res.status(400).json({
-            error: 'Código incorreto. Verifique a hora do telemóvel e tente o código atual.',
+            error: 'Código incorreto. Verifique a hora do telemóvel (hora automática) e tente o código atual de 6 dígitos.',
           });
           return;
         }
@@ -2826,15 +3106,23 @@ export default async function handler(req: any, res: any) {
       if (!requireMaster()) return;
       const secret = generateTotpSecret(20);
       state.totp.pendingSecret = secret;
-      await persistState(state);
+      try {
+        await persistState(state, 'TOTP_SETUP_PENDING');
+      } catch (err: any) {
+        console.warn('[TOTP_SETUP] Non-fatal pendingSecret persist error:', err?.message || err);
+      }
       const setupToken = createTotpSetupToken(adminSession!.managerId, secret);
       const otpauthUri = buildOtpAuthUri(secret, 'Master Admin Sem Saida', 'Sem Saida Luanda');
-      const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
-        width: 240,
-        margin: 2,
-        color: { dark: '#451B38', light: '#FFFFFF' },
-      });
-      res.status(200).json({ success: true, secret, setupToken, otpauthUri, qrDataUrl });
+      try {
+        const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
+          width: 240,
+          margin: 2,
+          color: { dark: '#451B38', light: '#FFFFFF' },
+        });
+        res.status(200).json({ success: true, secret, setupToken, otpauthUri, qrDataUrl });
+      } catch {
+        res.status(500).json({ error: 'Falha ao gerar QR Code do Google Authenticator.' });
+      }
       return;
     }
 
@@ -2847,10 +3135,10 @@ export default async function handler(req: any, res: any) {
         res.status(400).json({ error: 'Nenhuma vinculação pendente. Gere primeiro o QR Code.' });
         return;
       }
-      if (!verifyTotpToken(resolvedSecret, String(code || ''))) {
+      if (!verifyTotpToken(resolvedSecret, String(code || ''), 3)) {
         res.status(400).json({
           error:
-            'Código incorreto. Verifique a hora do telemóvel e introduza o código de 6 dígitos atual do Google Authenticator.',
+            'Código incorreto. Verifique a hora do telemóvel (hora automática) e introduza o código de 6 dígitos atual do Google Authenticator.',
         });
         return;
       }
@@ -2859,7 +3147,14 @@ export default async function handler(req: any, res: any) {
       state.totp.pendingSecret = null;
       state.totp.enabled = true;
       state.totp.enabledAt = new Date().toISOString();
-      await persistState(state);
+      addAuditLog(state, {
+        managerId: adminSession!.managerId,
+        managerName: adminSession!.name,
+        role: 'MASTER_ADMIN',
+        action: 'TOTP_ENABLED',
+        details: '4ª camada (Google Authenticator) vinculada/atualizada no painel Master Admin',
+      });
+      await persistState(state, 'TOTP_ENABLED');
       res.status(200).json({
         success: true,
         enabled: true,
@@ -2961,13 +3256,29 @@ export default async function handler(req: any, res: any) {
       const idx = state.products.findIndex((p) => p.id === cleanProduct.id);
       if (idx >= 0) state.products[idx] = cleanProduct;
       else state.products.unshift(cleanProduct);
+      addAuditLog(state, {
+        managerId: adminSession.managerId,
+        managerName: adminSession.name,
+        role: adminSession.role,
+        action: 'PRODUCT_UPSERT',
+        details: `${idx >= 0 ? 'Atualizou' : 'Criou'} produto: ${cleanProduct.name} (${cleanProduct.currentPrice} Kz)`,
+      });
       await persistState(state, `PRODUCT_UPSERT:${cleanProduct.id}`);
       res.status(200).json({ success: true, products: state.products, version: state.version, updatedAt: state.updatedAt });
       return;
     }
 
     if (reqPath === '/api/admin/products/reset' && method === 'POST') {
+      if (!requireMaster()) return;
+      const removedCount = state.products.length;
       state.products = [];
+      addAuditLog(state, {
+        managerId: adminSession.managerId,
+        managerName: adminSession.name,
+        role: 'MASTER_ADMIN',
+        action: 'PRODUCT_RESET',
+        details: `Limpou todos os ${removedCount} produtos do catálogo`,
+      });
       await persistState(state, 'PRODUCT_RESET');
       res.status(200).json({ success: true, products: state.products, version: state.version, updatedAt: state.updatedAt });
       return;
@@ -2986,15 +3297,26 @@ export default async function handler(req: any, res: any) {
             originalPrice !== undefined ? Math.max(0, Number(originalPrice)) : p.originalPrice;
           const discount =
             original > current ? Math.round(((original - current) / original) * 100) : 0;
-          state.products[idx] = {
-            ...p,
-            currentPrice: current,
-            originalPrice: original,
-            discountPercentage: discount > 0 ? discount : undefined,
-            isPromo: discount > 0,
-            updatedAt: new Date().toISOString(),
-          };
-          await persistState(state, `PRODUCT_PRICE:${id}`);
+          if (p.currentPrice === current && p.originalPrice === original) {
+            redisMetrics.skippedNoopWrites += 1;
+          } else {
+            state.products[idx] = {
+              ...p,
+              currentPrice: current,
+              originalPrice: original,
+              discountPercentage: discount > 0 ? discount : undefined,
+              isPromo: discount > 0,
+              updatedAt: new Date().toISOString(),
+            };
+            addAuditLog(state, {
+              managerId: adminSession.managerId,
+              managerName: adminSession.name,
+              role: adminSession.role,
+              action: 'PRODUCT_PRICE',
+              details: `Atualizou preço de "${p.name}" para ${current} Kz`,
+            });
+            await persistState(state, `PRODUCT_PRICE:${id}`);
+          }
         }
         res.status(200).json({ success: true, products: state.products, version: state.version, updatedAt: state.updatedAt });
         return;
@@ -3002,7 +3324,17 @@ export default async function handler(req: any, res: any) {
 
       if (method === 'DELETE') {
         const id = safeDecodeParam(rest);
+        const removed = state.products.find((p) => p.id === id);
         state.products = state.products.filter((p) => p.id !== id);
+        if (removed) {
+          addAuditLog(state, {
+            managerId: adminSession.managerId,
+            managerName: adminSession.name,
+            role: adminSession.role,
+            action: 'PRODUCT_DELETE',
+            details: `Removeu produto: ${removed.name}`,
+          });
+        }
         await persistState(state, `PRODUCT_DELETE:${id}`);
         res.status(200).json({ success: true, products: state.products, version: state.version, updatedAt: state.updatedAt });
         return;
@@ -3216,8 +3548,13 @@ export default async function handler(req: any, res: any) {
         res.status(400).json({ error: 'URL de logotipo inválido.' });
         return;
       }
-      state.customLogo = logoUrl || null;
-      await persistState(state, 'LOGO_UPDATE');
+      const nextLogo = logoUrl || null;
+      if ((state.customLogo || null) === nextLogo) {
+        redisMetrics.skippedNoopWrites += 1;
+      } else {
+        state.customLogo = nextLogo;
+        await persistState(state, 'LOGO_UPDATE');
+      }
       res.status(200).json({
         success: true,
         customLogo: state.customLogo,
@@ -3233,8 +3570,12 @@ export default async function handler(req: any, res: any) {
         res.status(400).json({ error: 'Lista de contas bancárias inválida.' });
         return;
       }
-      state.bankDetails = bankDetails;
-      await persistState(state, 'BANK_DETAILS_UPDATE');
+      if (JSON.stringify(bankDetails) === JSON.stringify(state.bankDetails)) {
+        redisMetrics.skippedNoopWrites += 1;
+      } else {
+        state.bankDetails = bankDetails;
+        await persistState(state, 'BANK_DETAILS_UPDATE');
+      }
       res.status(200).json({
         success: true,
         bankDetails: state.bankDetails,
@@ -3306,6 +3647,11 @@ export default async function handler(req: any, res: any) {
         const idx = state.orders.findIndex((o) => o.id === orderId || o.orderNumber === orderId);
         if (idx < 0) {
           res.status(404).json({ error: 'Encomenda não encontrada.' });
+          return;
+        }
+        if (state.orders[idx].status === status) {
+          redisMetrics.skippedNoopWrites += 1;
+          res.status(200).json({ success: true, order: state.orders[idx] });
           return;
         }
         state.orders[idx].status = status;

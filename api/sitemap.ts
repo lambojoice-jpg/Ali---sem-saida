@@ -44,6 +44,8 @@ function decodeFirestoreValue(val: any): any {
 
 let cachedSitemapProducts: SitemapProduct[] | null = null;
 let cachedSitemapProductsAt = 0;
+let inFlightSitemapProducts: Promise<SitemapProduct[]> | null = null;
+const SITEMAP_CACHE_TTL_MS = 60_000;
 
 async function fetchExternalStoreProducts(): Promise<any[] | null> {
   const kvUrl = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim();
@@ -89,12 +91,16 @@ async function fetchExternalStoreProducts(): Promise<any[] | null> {
 }
 
 async function fetchLivePublishedProducts(): Promise<SitemapProduct[]> {
-  if (cachedSitemapProducts && Date.now() - cachedSitemapProductsAt < 5_000) {
+  if (cachedSitemapProducts && Date.now() - cachedSitemapProductsAt < SITEMAP_CACHE_TTL_MS) {
     return cachedSitemapProducts;
   }
+  if (inFlightSitemapProducts) {
+    return inFlightSitemapProducts;
+  }
 
-  const byId = new Map<string, SitemapProduct>();
-  let fetchedFromSource = false;
+  const run = (async (): Promise<SitemapProduct[]> => {
+    const byId = new Map<string, SitemapProduct>();
+    let fetchedFromSource = false;
 
   try {
     const externalProducts = await fetchExternalStoreProducts();
@@ -180,6 +186,16 @@ async function fetchLivePublishedProducts(): Promise<SitemapProduct[]> {
 
   // Never serve old SEED_PRODUCTS: keep last live cache or empty list
   return cachedSitemapProducts || [];
+  })();
+
+  inFlightSitemapProducts = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightSitemapProducts === run) {
+      inFlightSitemapProducts = null;
+    }
+  }
 }
 
 function getProductCanonicalSlug(product: Pick<SitemapProduct, 'id' | 'slug'>): string {
@@ -310,7 +326,7 @@ export default async function handler(req: any, res: any) {
     const xml = buildSitemapXml(products);
 
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=30, must-revalidate');
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=60');
     res.status(200);
     if (req.method === 'HEAD') {
       res.end();

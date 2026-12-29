@@ -651,8 +651,8 @@ app.post('/api/admin/auth/confirm-totp-initial', authRateLimiter, (req, res) => 
       res.status(400).json({ error: 'Gere primeiro o QR Code para vincular o Google Authenticator.' });
       return;
     }
-    if (!verifyTotpToken(resolvedSecret, String(code || ''))) {
-      res.status(400).json({ error: 'Código incorreto. Verifique a hora do telemóvel e tente o código atual.' });
+    if (!verifyTotpToken(resolvedSecret, String(code || ''), 3)) {
+      res.status(400).json({ error: 'Código incorreto. Verifique a hora do telemóvel (hora automática) e tente o código atual de 6 dígitos.' });
       return;
     }
     if (totp.pendingSecret && totp.pendingSecret === resolvedSecret) {
@@ -1029,9 +1029,9 @@ app.post('/api/admin/totp/confirm', requireMasterAdmin, (req, res) => {
     res.status(400).json({ error: 'Nenhuma vinculação pendente. Gere primeiro o QR Code.' });
     return;
   }
-  if (!verifyTotpToken(resolvedSecret, String(code || ''))) {
+  if (!verifyTotpToken(resolvedSecret, String(code || ''), 3)) {
     res.status(400).json({
-      error: 'Código incorreto. Verifique a hora do telemóvel e introduza o código de 6 dígitos atual do Google Authenticator.',
+      error: 'Código incorreto. Verifique a hora do telemóvel (hora automática) e introduza o código de 6 dígitos atual do Google Authenticator.',
     });
     return;
   }
@@ -1129,8 +1129,17 @@ app.delete('/api/admin/products/:id', requireAdminAuth, (req, res) => {
   res.json({ success: true, products, version: getStoreState().version });
 });
 
-app.post('/api/admin/products/reset', requireAdminAuth, (req, res) => {
+app.post('/api/admin/products/reset', requireMasterAdmin, (req, res) => {
+  const prevCount = getStoreState().products.length;
   const products = resetProductsToFactory();
+  const session = (req as Request & { adminSession?: AdminSession }).adminSession;
+  addAuditLog({
+    managerId: session?.managerId || 'master-admin',
+    managerName: session?.name || 'Master Admin',
+    role: 'MASTER_ADMIN',
+    action: 'PRODUCT_RESET',
+    details: `Limpou todos os ${prevCount} produtos do catálogo`,
+  });
   res.json({ success: true, products, version: getStoreState().version });
 });
 

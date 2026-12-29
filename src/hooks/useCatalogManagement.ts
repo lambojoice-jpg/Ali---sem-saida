@@ -42,14 +42,15 @@ import {
 import { ensureLocalDbInitialized, localDb, saveCatalogEntityToLocalDb } from '../lib/localDb';
 import { enqueueSyncOperation, initSyncEngine } from '../lib/syncEngine';
 import { getAdminAuthHeaders } from './useAdminAuth';
-import {
-  deleteFirestoreCatalogItem,
-  saveLogoToFirestore,
-  saveBankDetailsToFirestore,
-  subscribeToFirestoreCatalog,
-  upsertFirestoreCatalogItem,
-  type CatalogCollectionName,
-} from '../lib/firebase';
+import type { CatalogCollectionName } from '../lib/firebase';
+
+let firebaseModPromise: Promise<typeof import('../lib/firebase')> | null = null;
+function loadFirebaseModule() {
+  if (!firebaseModPromise) {
+    firebaseModPromise = import('../lib/firebase');
+  }
+  return firebaseModPromise;
+}
 
 function getMaxProductTimestamp(list: Product[]): number {
   let maxTs = 0;
@@ -72,8 +73,10 @@ export interface CatalogSyncDiagnostics {
   lastError: string | null;
 }
 
-const POLL_INTERVAL_MS = 15000;
-const INITIAL_RETRY_DELAYS_MS = [1500, 3000, 6000];
+const POLL_INTERVAL_MS = 45000;
+const FOCUS_REFETCH_COOLDOWN_MS = 10000;
+const INITIAL_RETRY_DELAYS_MS = [800, 2000, 4000];
+const FAST_PRODUCTS_HEDGE_MS = 2500;
 const PRODUCTS_TIMEOUT_MS = 12000;
 const CATALOG_TIMEOUT_MS = 18000;
 
@@ -113,6 +116,8 @@ export function useCatalogManagement() {
   const serverCatalogVersionRef = useRef<number>(0);
   const serverCatalogUpdatedAtRef = useRef<number>(0);
   const serverPersistentRef = useRef<boolean>(false);
+  const lastFocusFetchAtRef = useRef<number>(0);
+  const lastMountFetchAtRef = useRef<number>(0);
   const serverStatusCheckedRef = useRef<boolean>(false);
   const serverDataSourceRef = useRef<string>('local-cache');
   const lastLocalMutationAtRef = useRef<number>(0);
@@ -124,6 +129,7 @@ export function useCatalogManagement() {
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef<boolean>(true);
   const firestoreUnsubRef = useRef<(() => void) | null>(null);
+  const attachFirestoreFallbackRef = useRef<(() => void) | null>(null);
 
   const clearScheduledRetry = useCallback(() => {
     if (retryTimerRef.current !== null) {
@@ -188,17 +194,12 @@ export function useCatalogManagement() {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), PRODUCTS_TIMEOUT_MS);
     try {
-      const res = await fetch(`/api/products?_t=${Date.now()}`, {
+      const res = await fetch('/api/products', {
         signal: ctrl.signal,
-        cache: 'no-store',
-        headers: {
-          'Cache-Control': 'no-cache, no-store',
-          Pragma: 'no-cache',
-        },
       });
       if (!res.ok || !mountedRef.current) return;
       const data = await res.json();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || data?.degraded === true) return;
       if (Date.now() - lastLocalMutationAtRef.current < 1500 && Boolean(getAdminAuthHeaders().Authorization)) {
         return;
       }
@@ -241,18 +242,18 @@ export function useCatalogManagement() {
     if (productsLenRef.current === 0 && !options?.isRetry) {
       setIsCatalogLoading(true);
       setCatalogLoadError(null);
-      void fetchProductsFastPath();
+      // Avoid firing /api/products simultaneously alongside /api/catalog (cuts initial Redis/API reads in half).
     }
 
     syncingRef.current = true;
     const reqSeq = ++fetchSeqRef.current;
 
-    const scheduleRetryIfNeeded = (errorMsg: string) => {
+    const scheduleRetryIfNeeded = (errorMsg: string, minDelayMs = 0) => {
       if (!mountedRef.current || reqSeq !== fetchSeqRef.current) return;
       if (productsLenRef.current === 0 || serverCatalogVersionRef.current === 0) {
         const attempt = retryAttemptRef.current;
         if (attempt < INITIAL_RETRY_DELAYS_MS.length) {
-          const delay = INITIAL_RETRY_DELAYS_MS[attempt];
+          const delay = Math.max(INITIAL_RETRY_DELAYS_MS[attempt], minDelayMs);
           retryAttemptRef.current = attempt + 1;
           clearScheduledRetry();
           retryTimerRef.current = setTimeout(() => {
@@ -309,34 +310,36 @@ export function useCatalogManagement() {
           });
           if (probeRes.ok && reqSeq === fetchSeqRef.current) {
             const statusData = await probeRes.json();
-            const probeVer = Number(statusData?.catalogVersion || 0);
-            const probePersistent = Boolean(statusData?.persistent);
-            const probeSource = String(statusData?.dataSource || statusData?.engine || 'server');
-            if (probePersistent) {
-              serverPersistentRef.current = true;
-              serverDataSourceRef.current = probeSource;
-            }
-            if (probeVer > 0 && probeVer < serverCatalogVersionRef.current) {
-              console.warn(
-                `[CATALOG_SYNC] ignored_regressive_status probeVersion=${probeVer} currentVersion=${serverCatalogVersionRef.current}`
-              );
-              return;
-            }
-            if (
-              probeVer > 0 &&
-              probeVer === serverCatalogVersionRef.current &&
-              productsLenRef.current > 0
-            ) {
-              setSyncDiagnostics((prev) => ({
-                ...prev,
-                serverVersion: probeVer,
-                lastSyncAt: new Date().toISOString(),
-                dataSource: probeSource,
-                persistent: probePersistent || prev.persistent,
-                online: true,
-                lastError: null,
-              }));
-              return;
+            if (statusData?.degraded !== true) {
+              const probeVer = Number(statusData?.catalogVersion || 0);
+              const probePersistent = Boolean(statusData?.persistent);
+              const probeSource = String(statusData?.dataSource || statusData?.engine || 'server');
+              if (probePersistent) {
+                serverPersistentRef.current = true;
+                serverDataSourceRef.current = probeSource;
+              }
+              if (probeVer > 0 && probeVer < serverCatalogVersionRef.current) {
+                console.warn(
+                  `[CATALOG_SYNC] ignored_regressive_status probeVersion=${probeVer} currentVersion=${serverCatalogVersionRef.current}`
+                );
+                return;
+              }
+              if (
+                probeVer > 0 &&
+                probeVer === serverCatalogVersionRef.current &&
+                productsLenRef.current > 0
+              ) {
+                setSyncDiagnostics((prev) => ({
+                  ...prev,
+                  serverVersion: probeVer,
+                  lastSyncAt: new Date().toISOString(),
+                  dataSource: probeSource,
+                  persistent: probePersistent || prev.persistent,
+                  online: true,
+                  lastError: null,
+                }));
+                return;
+              }
             }
           }
         } catch {
@@ -348,33 +351,74 @@ export function useCatalogManagement() {
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), CATALOG_TIMEOUT_MS);
-      const catalogUrl = forceFull || productsLenRef.current === 0
-        ? `/api/catalog?_t=${Date.now()}`
-        : '/api/catalog';
+      // Only hedge to lightweight /api/products if /api/catalog takes >2.5s on a slow connection
+      // (zero extra requests on normal loads).
+      const hedgeTimer =
+        productsLenRef.current === 0 && !options?.isRetry
+          ? setTimeout(() => {
+              if (mountedRef.current && productsLenRef.current === 0) {
+                void fetchProductsFastPath();
+              }
+            }, FAST_PRODUCTS_HEDGE_MS)
+          : null;
+      // Keep public /api/catalog URL stable (no ?_t= cache-buster) so Vercel CDN s-maxage=3 serves shared hits.
+      const catalogUrl = '/api/catalog';
       let res: Response;
       try {
-        res = await fetch(catalogUrl, {
+        const win = typeof window !== 'undefined'
+          ? (window as Window & { __PRELOADED_CATALOG_PROMISE__?: Promise<Response | null> })
+          : null;
+        const preloaded = reqSeq === 1 && win?.__PRELOADED_CATALOG_PROMISE__
+          ? win.__PRELOADED_CATALOG_PROMISE__
+          : null;
+        if (preloaded && win) {
+          delete win.__PRELOADED_CATALOG_PROMISE__;
+        }
+        const preloadedRes = preloaded ? await preloaded : null;
+        res = preloadedRes || await fetch(catalogUrl, {
           signal: controller.signal,
-          cache: 'no-store',
-          headers: noCacheHeaders,
         });
       } finally {
         clearTimeout(timer);
+        if (hedgeTimer !== null) {
+          clearTimeout(hedgeTimer);
+        }
       }
 
       if (reqSeq !== fetchSeqRef.current || !mountedRef.current) return; // Discard out-of-order response
       if (!res.ok) {
+        const isRateLimited = res.status === 429;
         setSyncDiagnostics((prev) => ({
           ...prev,
           online: typeof navigator !== 'undefined' ? navigator.onLine : true,
           lastError: `HTTP ${res.status}`,
         }));
-        scheduleRetryIfNeeded('Não foi possível carregar o catálogo agora. Tente novamente.');
+        if (productsLenRef.current === 0 && res.status !== 503 && !isRateLimited) {
+          void fetchProductsFastPath();
+        }
+        scheduleRetryIfNeeded(
+          isRateLimited
+            ? 'Muitos pedidos neste momento. A aguardar alguns segundos para recarregar o catálogo...'
+            : 'Não foi possível carregar o catálogo agora. Tente novamente.',
+          isRateLimited ? 4500 : 0
+        );
         return;
       }
 
       const data = await res.json();
       if (reqSeq !== fetchSeqRef.current || !mountedRef.current) return; // Discard out-of-order response
+
+      // Treat degraded responses (KV/Redis hiccup) as transient failures and retry instead of showing an empty catalog
+      if (data?.degraded === true) {
+        setSyncDiagnostics((prev) => ({
+          ...prev,
+          online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+          dataSource: String(data?.dataSource || 'fallback-unavailable'),
+          lastError: String(data?.error || 'Base de dados temporariamente indisponível.'),
+        }));
+        scheduleRetryIfNeeded('A base de dados está a recuperar. A tentar carregar os produtos...');
+        return;
+      }
 
       // If running on an ephemeral serverless container with no cloud DB configured
       // and the server only returned cold seed version 1, avoid wiping local admin edits.
@@ -440,9 +484,11 @@ export function useCatalogManagement() {
       isApplyingRemoteRef.current = true;
       try {
         const cleanProducts = sanitizeProductList(data.products);
+        const versionAllowed =
+          productsVersionRef.current === 0 || incomingVer >= productsVersionRef.current;
         const shouldApplyProducts =
-          (cleanProducts.length > 0 || (incomingPersistent && incomingVer > 1)) &&
-          (productsVersionRef.current === 0 || incomingVer >= productsVersionRef.current);
+          versionAllowed &&
+          (cleanProducts.length > 0 || (incomingPersistent && incomingVer > 1));
 
         if (shouldApplyProducts) {
           if (incomingVer > 0) {
@@ -455,6 +501,19 @@ export function useCatalogManagement() {
           setCatalogLoadError(null);
           saveProducts(cleanProducts);
           void saveCatalogEntityToLocalDb('products', cleanProducts).catch(() => {});
+        } else if (
+          productsLenRef.current === 0 &&
+          cleanProducts.length === 0 &&
+          !data?.degraded
+        ) {
+          // If server is non-persistent and empty, try Firestore immediately instead of waiting 3.5s
+          if (!incomingPersistent && attachFirestoreFallbackRef.current) {
+            attachFirestoreFallbackRef.current();
+          }
+          // Server responded cleanly with 0 products (avoid spinning forever for first-time visitors)
+          setHasLoadedCatalog(true);
+          setIsCatalogLoading(false);
+          setCatalogLoadError(null);
         }
         if (Array.isArray(data.banners)) {
           setBanners(data.banners);
@@ -521,6 +580,9 @@ export function useCatalogManagement() {
           lastError: msg,
         }));
       }
+      if (productsLenRef.current === 0) {
+        void fetchProductsFastPath();
+      }
       scheduleRetryIfNeeded('A ligação demorou demasiado ao carregar os produtos. Toque para tentar novamente.');
       // Keep local resilient cache when offline
     } finally {
@@ -550,15 +612,33 @@ export function useCatalogManagement() {
 
   useEffect(() => {
     mountedRef.current = true;
-    // Start fetching live catalog immediately without waiting for IndexedDB setup
-    void syncFromServer({ forceFull: true });
+    // Guard against React Strict Mode double-mount firing two identical /api/catalog requests
+    if (Date.now() - lastMountFetchAtRef.current > 2000) {
+      lastMountFetchAtRef.current = Date.now();
+      void syncFromServer({ forceFull: true });
+    }
     // Initialize local IndexedDB & sync engine in background
     void ensureLocalDbInitialized().catch(() => {});
     initSyncEngine();
 
+    let firestoreFallbackLoading = false;
     const attachFirestoreFallback = () => {
-      if (firestoreUnsubRef.current || serverPersistentRef.current || !mountedRef.current) return;
-      firestoreUnsubRef.current = subscribeToFirestoreCatalog(async (remote) => {
+      if (
+        firestoreUnsubRef.current ||
+        firestoreFallbackLoading ||
+        serverPersistentRef.current ||
+        !mountedRef.current
+      ) {
+        return;
+      }
+      firestoreFallbackLoading = true;
+      void loadFirebaseModule()
+        .then(({ subscribeToFirestoreCatalog }) => {
+          firestoreFallbackLoading = false;
+          if (!mountedRef.current || serverPersistentRef.current || firestoreUnsubRef.current) {
+            return;
+          }
+          firestoreUnsubRef.current = subscribeToFirestoreCatalog(async (remote) => {
         // Never allow Firestore to overwrite a persistent KV/Supabase catalog.
         if (!serverStatusCheckedRef.current || serverPersistentRef.current) {
           return;
@@ -635,8 +715,14 @@ export function useCatalogManagement() {
           setBankDetails(remote.bankDetails);
           updateStoredBankDetails(remote.bankDetails);
         }
-      });
+          });
+        })
+        .catch(() => {
+          firestoreFallbackLoading = false;
+        });
     };
+
+    attachFirestoreFallbackRef.current = attachFirestoreFallback;
 
     // Only attach Firestore listeners if the primary API hasn't confirmed a persistent backend
     const fallbackCheckTimer = window.setTimeout(() => {
@@ -659,9 +745,10 @@ export function useCatalogManagement() {
       }
     };
     const handleFocusOrVisible = () => {
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        void syncFromServer();
-      }
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (Date.now() - lastFocusFetchAtRef.current < FOCUS_REFETCH_COOLDOWN_MS) return;
+      lastFocusFetchAtRef.current = Date.now();
+      void syncFromServer();
     };
     const handleOnline = () => {
       retryAttemptRef.current = 0;
@@ -682,7 +769,7 @@ export function useCatalogManagement() {
     window.addEventListener('offline', handleOffline);
     document.addEventListener('visibilitychange', handleFocusOrVisible);
 
-    // Lightweight version check every 15s while tab is visible (full catalog downloaded only on version change)
+    // Lightweight version check every 45s while tab is visible (full catalog downloaded only on version change)
     const pollTimer = window.setInterval(() => {
       if (
         (typeof document === 'undefined' || document.visibilityState === 'visible') &&
@@ -722,21 +809,31 @@ export function useCatalogManagement() {
       void saveCatalogEntityToLocalDb(table, updated);
       void enqueueSyncOperation(syncOp);
       if (syncOp.action === 'DELETE') {
-        void deleteFirestoreCatalogItem(table, syncOp.entityId).catch(() => {});
+        void loadFirebaseModule()
+          .then((fb) => fb.deleteFirestoreCatalogItem(table, syncOp.entityId))
+          .catch(() => {});
       } else if (syncOp.action === 'UPSERT' && syncOp.payload && typeof syncOp.payload === 'object') {
-        void upsertFirestoreCatalogItem(
-          table,
-          syncOp.entityId,
-          syncOp.payload as Record<string, unknown>
-        ).catch(() => {});
+        void loadFirebaseModule()
+          .then((fb) =>
+            fb.upsertFirestoreCatalogItem(
+              table,
+              syncOp.entityId,
+              syncOp.payload as Record<string, unknown>
+            )
+          )
+          .catch(() => {});
       } else if (syncOp.action === 'UPDATE_PRICE') {
         const matched = (updated as Array<{ id?: string }>).find((item) => item?.id === syncOp.entityId);
         if (matched) {
-          void upsertFirestoreCatalogItem(
-            table,
-            syncOp.entityId,
-            matched as Record<string, unknown>
-          ).catch(() => {});
+          void loadFirebaseModule()
+            .then((fb) =>
+              fb.upsertFirestoreCatalogItem(
+                table,
+                syncOp.entityId,
+                matched as Record<string, unknown>
+              )
+            )
+            .catch(() => {});
         }
       }
     },
@@ -1062,7 +1159,7 @@ export function useCatalogManagement() {
       entityId: 'store-logo',
       payload: { logoUrl: logoDataUrl },
     });
-    void saveLogoToFirestore(logoDataUrl).catch(() => {});
+    void loadFirebaseModule().then((fb) => fb.saveLogoToFirestore(logoDataUrl)).catch(() => {});
   }, []);
 
   const handleResetLogo = useCallback(() => {
@@ -1075,7 +1172,7 @@ export function useCatalogManagement() {
       entityId: 'store-logo',
       payload: { logoUrl: null },
     });
-    void saveLogoToFirestore(null).catch(() => {});
+    void loadFirebaseModule().then((fb) => fb.saveLogoToFirestore(null)).catch(() => {});
   }, []);
 
   const handleUpdateBankDetails = useCallback((details: BankAccountDetails[]) => {
@@ -1093,7 +1190,7 @@ export function useCatalogManagement() {
       entityId: 'bank-details',
       payload: { bankDetails: details },
     });
-    void saveBankDetailsToFirestore(details).catch(() => {});
+    void loadFirebaseModule().then((fb) => fb.saveBankDetailsToFirestore(details)).catch(() => {});
   }, []);
 
   const handleResetBankDetails = useCallback(() => {
@@ -1108,7 +1205,7 @@ export function useCatalogManagement() {
       entityId: 'bank-details',
       payload: { bankDetails: defaults },
     });
-    void saveBankDetailsToFirestore(defaults).catch(() => {});
+    void loadFirebaseModule().then((fb) => fb.saveBankDetailsToFirestore(defaults)).catch(() => {});
   }, []);
 
   return {

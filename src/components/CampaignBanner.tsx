@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Megaphone, Play, Sparkles, Tag } from 'lucide-react';
 import { Campaign, CampaignSeason } from '../types';
 import { resolveVideoMedia } from '../lib/productsStore';
@@ -17,14 +17,16 @@ const SEASON_LABELS: Record<CampaignSeason, string> = {
 };
 
 export const CampaignBanner: React.FC<CampaignBannerProps> = ({ campaigns }) => {
-  const activeCampaigns = campaigns.filter((c) => c.isActive);
+  const activeCampaigns = useMemo(() => campaigns.filter((c) => c.isActive), [campaigns]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [showMedia, setShowMedia] = useState(false);
 
   useEffect(() => {
     if (activeCampaigns.length <= 1) return;
     const timer = setInterval(() => {
-      setActiveIndex((prev) => (prev + 1) % activeCampaigns.length);
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        setActiveIndex((prev) => (prev + 1) % activeCampaigns.length);
+      }
     }, 10000);
     return () => clearInterval(timer);
   }, [activeCampaigns.length]);
@@ -137,13 +139,9 @@ export const CampaignBanner: React.FC<CampaignBannerProps> = ({ campaigns }) => 
         </div>
       </div>
 
-      {/* Expandable Campaign Flyer Image / Video */}
-      {hasMedia && (showMedia || activeCampaigns.some((c) => c.isActive && c.mediaUrl)) && (
-        <div
-          className={`transition-all duration-300 overflow-hidden bg-black/20 ${
-            showMedia ? 'max-h-[420px] py-3 px-3 sm:px-6' : 'max-h-0 py-0 px-0'
-          }`}
-        >
+      {/* Expandable Campaign Flyer Image / Video (mounted only when opened to avoid wasted bandwidth) */}
+      {hasMedia && showMedia && (
+        <div className="overflow-hidden bg-black/20 py-3 px-3 sm:px-6 transition-all duration-300">
           <div className="max-w-4xl mx-auto rounded-2xl overflow-hidden bg-black/40 shadow-lg border border-white/15">
             {current.mediaType === 'image' && current.mediaUrl && (
               <a

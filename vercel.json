@@ -106,7 +106,7 @@
       ]
     },
     {
-      "source": "/api/(catalog|products|store-status|health|orders/track/.*)",
+      "source": "/api/(store-status|health|orders/track/.*)",
       "headers": [
         { "key": "Cache-Control", "value": "private, no-store, no-cache, must-revalidate" },
         { "key": "Pragma", "value": "no-cache" },
@@ -118,7 +118,7 @@
       "source": "/sitemap.xml",
       "headers": [
         { "key": "Content-Type", "value": "application/xml; charset=utf-8" },
-        { "key": "Cache-Control", "value": "public, max-age=0, s-maxage=30, must-revalidate" }
+        { "key": "Cache-Control", "value": "public, max-age=0, s-maxage=60, stale-while-revalidate=60" }
       ]
     },
     {

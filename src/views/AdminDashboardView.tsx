@@ -271,30 +271,32 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
   useEffect(() => {
     void loadServerOrders(false);
+    let lastFocusOrdersFetchAt = Date.now();
     const handleSyncOrders = () => {
       void loadServerOrders(false);
     };
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void loadServerOrders(false);
-      }
+    const handleFocusOrVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (Date.now() - lastFocusOrdersFetchAt < 5000) return;
+      lastFocusOrdersFetchAt = Date.now();
+      void loadServerOrders(false);
     };
     const pollTimer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && (typeof navigator === 'undefined' || navigator.onLine)) {
         void loadServerOrders(false);
       }
-    }, 8000);
+    }, 30000);
 
     window.addEventListener(EVENT_ORDERS_UPDATED, handleSyncOrders);
     window.addEventListener('storage', handleSyncOrders);
-    window.addEventListener('focus', handleSyncOrders);
-    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
     return () => {
       window.clearInterval(pollTimer);
       window.removeEventListener(EVENT_ORDERS_UPDATED, handleSyncOrders);
       window.removeEventListener('storage', handleSyncOrders);
-      window.removeEventListener('focus', handleSyncOrders);
-      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
     };
   }, [loadServerOrders]);
 
@@ -2280,12 +2282,35 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 Os antigos e-mails e links diretos foram totalmente removidos por segurança. Para abrir o ecrã de autenticação da administração, clique <strong>10 vezes consecutivas</strong> no logótipo oficial da loja.
               </p>
 
-              <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-white/85">
-                <span className="px-2.5 py-1 rounded-full bg-white/10 font-bold">✓ Sem e-mail</span>
-                <span className="px-2.5 py-1 rounded-full bg-white/10 font-bold">✓ 3 senhas validadas no servidor</span>
-                <span className="px-2.5 py-1 rounded-full bg-white/10 font-bold">✓ 4ª camada Google Authenticator abaixo</span>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-white/85">
+                  <span className="px-2.5 py-1 rounded-full bg-white/10 font-bold">✓ Sem e-mail</span>
+                  <span className="px-2.5 py-1 rounded-full bg-white/10 font-bold">✓ 3 senhas validadas no servidor</span>
+                  <span className="px-2.5 py-1 rounded-full bg-white/10 font-bold">✓ 4ª camada Google Authenticator abaixo</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    document
+                      .getElementById('google-authenticator-card')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-[#ECA172] hover:bg-[#e59260] text-[#2D1429] text-xs font-black flex items-center gap-1.5 shadow-sm transition active:scale-95 shrink-0"
+                >
+                  <Key className="w-3.5 h-3.5" />
+                  <span>Vincular Google Authenticator</span>
+                </button>
               </div>
             </div>
+
+            {/* Box: Google Authenticator (4ª Camada) & Gestão Completa de Gestores */}
+            <AdminUsersManager
+              showNotification={showNotification}
+              orders={orders}
+              products={products}
+              isMasterAdmin={resolvedIsMaster}
+              onLogout={onLogout}
+            />
 
             {/* Box: Logotipo e Identidade Visual da Loja */}
             <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4">
@@ -2495,15 +2520,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
             {/* Box: Autonomia Offline-First, Sincronização & Backups */}
             <OfflineSyncPanel showNotification={showNotification} />
-
-            {/* Box: Gestão Completa de Gestores e 4ª Camada */}
-            <AdminUsersManager
-              showNotification={showNotification}
-              orders={orders}
-              products={products}
-              isMasterAdmin={resolvedIsMaster}
-              onLogout={onLogout}
-            />
           </div>
         )}
       </div>

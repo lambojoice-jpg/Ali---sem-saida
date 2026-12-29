@@ -1,10 +1,26 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import {ErrorBoundary} from './components/ErrorBoundary.tsx';
 import './index.css';
 
 // Silencia erros benignos de WebSocket/HMR inerentes ao ambiente sandboxed do Vite no preview
 if (typeof window !== 'undefined') {
+  // Recover once automatically if a user with an open tab hits a stale JS chunk after a new deploy
+  window.addEventListener('vite:preloadError', (event) => {
+    try {
+      const key = 'semsaida_chunk_reload_at';
+      const last = Number(sessionStorage.getItem(key) || '0');
+      if (Date.now() - last > 15_000) {
+        event.preventDefault();
+        sessionStorage.setItem(key, String(Date.now()));
+        window.location.reload();
+      }
+    } catch {
+      // ignore sessionStorage errors
+    }
+  });
+
   const origError = console.error;
   console.error = (...args: any[]) => {
     const first = args[0];
@@ -103,6 +119,8 @@ setupServiceWorkerUpdates();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );

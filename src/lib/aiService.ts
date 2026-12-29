@@ -102,8 +102,9 @@ export async function askProductAI(
         }
       }
 
-      // Only retry on transient 429 / 5xx server errors
-      if (response.status !== 429 && response.status < 500) {
+      // Never immediately retry on 429 (Rate exceeded); fall back cleanly to local advice.
+      // Only retry transient 5xx server errors.
+      if (response.status === 429 || response.status < 500) {
         break;
       }
     } catch {

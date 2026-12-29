@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Heart, Plus, Check, Images, Play, Sparkles } from 'lucide-react';
 import { Product } from '../types';
 import { formatKwanza } from '../config/storeConfig';
@@ -14,7 +14,7 @@ interface ProductCardProps {
   isInCart?: boolean;
 }
 
-export const ProductCard: React.FC<ProductCardProps> = ({
+const ProductCardInner: React.FC<ProductCardProps> = ({
   product,
   onSelect,
   onAddToCart,
@@ -24,18 +24,21 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 }) => {
   const { triggerFlyToCart } = useFlyingCart();
   const cardRef = useRef<HTMLDivElement>(null);
+  const shineRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
 
-  const [tiltStyle, setTiltStyle] = useState<React.CSSProperties>({});
-  const [shineStyle, setShineStyle] = useState<React.CSSProperties>({ opacity: 0 });
   const [imageLoaded, setImageLoaded] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
 
   const isOutOfStock = product.stock <= 0 || product.status === 'ESGOTADO';
-  const allImages = [product.mainImage, ...(product.gallery || [])]
-    .filter((img): img is string => typeof img === 'string' && img.trim().length > 0)
-    .filter((img, index, self) => self.indexOf(img) === index);
+  const allImages = useMemo(
+    () =>
+      [product.mainImage, ...(product.gallery || [])]
+        .filter((img): img is string => typeof img === 'string' && img.trim().length > 0)
+        .filter((img, index, self) => self.indexOf(img) === index),
+    [product.mainImage, product.gallery]
+  );
   const primaryImage = allImages[0] || '/icon-192.png';
   const secondImage = allImages.length > 1 ? allImages[1] : null;
 
@@ -48,9 +51,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     }
   }, [primaryImage]);
 
-  // 3D Real Tilt baseado na posição do ponteiro
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (isOutOfStock) return;
+  // 3D Real Tilt via direct DOM refs (zero React re-renders per pixel moved)
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isOutOfStock || e.pointerType !== 'mouse') return;
     if (!isHovered) setIsHovered(true);
     const card = cardRef.current;
     if (!card) return;
@@ -61,43 +64,40 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     const mouseX = e.clientX;
     const mouseY = e.clientY;
 
-    // Rotação sutil cinematográfica (máximo ~7 graus para máxima sofisticação)
     const rotateX = -((mouseY - centerY) / 16);
     const rotateY = (mouseX - centerX) / 16;
 
-    setTiltStyle({
-      transform: `perspective(900px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) scale3d(1.025, 1.025, 1.025)`,
-      transition: 'transform 0.08s ease-out',
-    });
+    card.style.transform = `perspective(900px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) scale3d(1.025, 1.025, 1.025)`;
+    card.style.transition = 'transform 0.08s ease-out';
 
-    // Reflexo especular dinâmico (Shine Overlay)
-    const xPercent = ((mouseX - rect.left) / rect.width) * 100;
-    const yPercent = ((mouseY - rect.top) / rect.height) * 100;
-
-    setShineStyle({
-      background: `radial-gradient(circle at ${xPercent}% ${yPercent}%, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0) 70%)`,
-      opacity: 1,
-      transition: 'opacity 0.2s ease',
-    });
+    const shine = shineRef.current;
+    if (shine) {
+      const xPercent = ((mouseX - rect.left) / rect.width) * 100;
+      const yPercent = ((mouseY - rect.top) / rect.height) * 100;
+      shine.style.background = `radial-gradient(circle at ${xPercent}% ${yPercent}%, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0) 70%)`;
+      shine.style.opacity = '1';
+      shine.style.transition = 'opacity 0.2s ease';
+    }
   };
 
-  const handleMouseLeave = () => {
-    setTiltStyle({
-      transform: 'perspective(900px) rotateX(0deg) rotateY(0deg) scale3d(1, 1, 1)',
-      transition: 'transform 0.5s cubic-bezier(0.16, 1, 0.3, 1)',
-    });
-    setIsHovered(false);
-    setShineStyle({
-      opacity: 0,
-      transition: 'opacity 0.4s ease',
-    });
+  const handlePointerLeave = () => {
+    const card = cardRef.current;
+    if (card) {
+      card.style.transform = 'perspective(900px) rotateX(0deg) rotateY(0deg) scale3d(1, 1, 1)';
+      card.style.transition = 'transform 0.5s cubic-bezier(0.16, 1, 0.3, 1)';
+    }
+    if (isHovered) setIsHovered(false);
+    const shine = shineRef.current;
+    if (shine) {
+      shine.style.opacity = '0';
+      shine.style.transition = 'opacity 0.4s ease';
+    }
   };
 
   const handleAddClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (isOutOfStock) return;
 
-    // Disparar o produto voando para o carrinho
     triggerFlyToCart(product.mainImage, addButtonRef.current);
     onAddToCart(product);
   };
@@ -106,16 +106,15 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     <div
       ref={cardRef}
       id={`product-card-${product.id}`}
-      onMouseMove={handleMouseMove}
-      onMouseLeave={handleMouseLeave}
-      style={tiltStyle}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
       className="group relative bg-[#FFFFFF] rounded-2xl border border-gray-100/90 shadow-[0_2px_12px_rgba(0,0,0,0.03)] hover:shadow-[0_12px_30px_rgba(112,55,94,0.12)] flex flex-col overflow-hidden will-change-transform transform-gpu cursor-pointer"
       data-interactive="true"
     >
       {/* Camada de Reflexo Especular Dinâmico (Shine Overlay) */}
       <div
-        className="absolute inset-0 pointer-events-none z-20 transition-opacity duration-300 rounded-2xl"
-        style={shineStyle}
+        ref={shineRef}
+        className="absolute inset-0 pointer-events-none z-20 rounded-2xl opacity-0"
       />
 
       {/* Badges container */}
@@ -283,3 +282,5 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     </div>
   );
 };
+
+export const ProductCard = React.memo(ProductCardInner);

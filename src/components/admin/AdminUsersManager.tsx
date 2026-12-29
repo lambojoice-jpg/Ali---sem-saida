@@ -82,6 +82,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
   orders = [],
   products = [],
   isMasterAdmin = false,
+  onLogout,
 }) => {
   // TOTP State (Layer 4 - Master Admin)
   const [totpEnabled, setTotpEnabled] = useState(false);
@@ -180,18 +181,33 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
 
   if (!isMasterAdmin) {
     return (
-      <div className="bg-white rounded-3xl p-6 border border-amber-200 shadow-xs flex items-start gap-3">
-        <div className="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-          <Lock className="w-5 h-5" />
+      <div
+        id="google-authenticator-card"
+        className="bg-white rounded-3xl p-6 border border-amber-200 shadow-xs space-y-4"
+      >
+        <div className="flex items-start gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+            <Lock className="w-5 h-5" />
+          </div>
+          <div className="space-y-1.5">
+            <h3 className="text-base font-black text-gray-900">
+              Área Exclusiva do Master Admin — Google Authenticator (4ª Camada)
+            </h3>
+            <p className="text-xs text-gray-600 leading-relaxed">
+              Está autenticado como <strong>Gestor Júnior</strong>. Para <strong>vincular o Google Authenticator</strong> ou gerir gestores, auditoria e exportação em Excel, saia da sessão Júnior e inicie sessão com as <strong>3 senhas</strong> escolhendo a opção <strong>Master Admin (4ª Camada — Google Authenticator)</strong>.
+            </p>
+          </div>
         </div>
-        <div>
-          <h3 className="text-base font-black text-gray-900">
-            Área Exclusiva do Master Admin (4ª Camada)
-          </h3>
-          <p className="text-xs text-gray-600 mt-1 leading-relaxed">
-            Está autenticado como <strong>Gestor Júnior</strong>. A criação de gestores, alteração das 3 camadas de senha, auditoria de atividade, configuração do Google Authenticator e exportação total em Excel pertencem exclusivamente ao <strong>Master Admin</strong>.
-          </p>
-        </div>
+        {onLogout && (
+          <button
+            type="button"
+            onClick={onLogout}
+            className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-2 transition active:scale-95"
+          >
+            <QrCode className="w-4 h-4" />
+            <span>Sair e Entrar / Vincular Master Admin</span>
+          </button>
+        )}
       </div>
     );
   }
@@ -204,15 +220,16 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
         method: 'POST',
         headers: getAdminAuthHeaders(),
       });
-      const data = await res.json();
+      const data = await safeJson(res);
       if (!res.ok) {
         setTotpError(data.error || 'Não foi possível gerar o QR Code.');
         return;
       }
-      setQrDataUrl(data.qrDataUrl);
-      setSecretKey(data.secret);
+      setQrDataUrl(data.qrDataUrl || null);
+      setSecretKey(data.secret || null);
       setSetupToken(data.setupToken || null);
       setVerifyCode('');
+      setShowDisableForm(false);
     } catch {
       setTotpError('Erro de ligação ao servidor.');
     } finally {
@@ -236,7 +253,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
           ...(setupToken ? { setupToken } : {}),
         }),
       });
-      const data = await res.json();
+      const data = await safeJson(res);
       if (!res.ok || !data.success) {
         setTotpError(data.error || 'Código inválido.');
         return;
@@ -272,7 +289,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
         },
         body: JSON.stringify({ code: disableCode }),
       });
-      const data = await res.json();
+      const data = await safeJson(res);
       if (!res.ok || !data.success) {
         setTotpError(data.error || 'Código incorreto.');
         return;
@@ -529,6 +546,223 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
     }
   };
 
+  const renderTotpCard = () => (
+    <div
+      id="google-authenticator-card"
+      className="bg-white rounded-3xl p-6 border border-indigo-200 shadow-xs space-y-4 scroll-mt-24"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
+            <Smartphone className="w-5 h-5" />
+          </div>
+          <div>
+            <h4 className="text-base font-black text-gray-900">
+              4ª Camada: Google Authenticator (Master Admin)
+            </h4>
+            <p className="text-xs text-gray-500">
+              Vincule o telemóvel do Master Admin por QR Code. Opcional para Gestores Juniores.
+            </p>
+          </div>
+        </div>
+        <span
+          className={`px-3 py-1 rounded-full text-xs font-black shrink-0 ${
+            totpEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+          }`}
+        >
+          {totpEnabled ? 'Ativa' : 'Por Vincular'}
+        </span>
+      </div>
+
+      {totpError && (
+        <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-2 text-xs text-rose-800">
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+          <span>{totpError}</span>
+        </div>
+      )}
+
+      {totpLoading ? (
+        <div className="py-6 flex items-center justify-center gap-2 text-xs text-gray-500">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          <span>A verificar estado da 4ª camada...</span>
+        </div>
+      ) : qrDataUrl && secretKey ? (
+        <div className="space-y-4">
+          <div className="p-4 bg-[#FAF6F8] border border-[#E9D6EA] rounded-2xl flex flex-col sm:flex-row items-center gap-5">
+            <img
+              src={qrDataUrl}
+              alt="QR Code Google Authenticator"
+              className="w-44 h-44 rounded-2xl border border-gray-200 bg-white p-2 shadow-xs shrink-0"
+            />
+            <div className="space-y-2.5 text-xs text-gray-700">
+              <p className="font-bold text-gray-900 text-sm">
+                Passos para vincular no telemóvel:
+              </p>
+              <ol className="list-decimal pl-4 space-y-1">
+                <li>Abra a aplicação <strong>Google Authenticator</strong> no seu telemóvel.</li>
+                <li>Toque no ícone <strong>+</strong> e escolha <strong>Ler código QR</strong>.</li>
+                <li>Aponte a câmara para o código ao lado (ou insira a chave manual abaixo).</li>
+                <li>Introduza o código de 6 dígitos gerado para confirmar e ativar.</li>
+              </ol>
+
+              <div className="flex items-center gap-2 pt-1">
+                <code className="px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg font-mono text-[11px] font-bold text-[#70375E] select-all break-all">
+                  {secretKey}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(secretKey);
+                    showNotification('Chave manual copiada!', 'success');
+                  }}
+                  className="p-1.5 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 text-gray-600"
+                  title="Copiar chave"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <form onSubmit={handleConfirmSetup} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <input
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={12}
+              required
+              value={verifyCode}
+              onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder="Código de 6 dígitos"
+              className="sm:w-52 px-4 py-2.5 text-center font-mono text-lg font-black tracking-widest bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#70375E]"
+            />
+            <button
+              type="submit"
+              disabled={totpActionLoading || verifyCode.length !== 6}
+              className="px-5 py-2.5 bg-[#70375E] hover:bg-[#582749] text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {totpActionLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4" />
+              )}
+              <span>Confirmar e Ativar 4ª Camada</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setQrDataUrl(null);
+                setSecretKey(null);
+                setSetupToken(null);
+              }}
+              className="px-3 py-2 text-xs text-gray-500 hover:text-gray-800"
+            >
+              Cancelar
+            </button>
+          </form>
+        </div>
+      ) : totpEnabled ? (
+        <div className="space-y-4">
+          <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-xs text-emerald-900 space-y-1">
+            <div className="font-black flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              <span>Google Authenticator vinculado e ativo</span>
+            </div>
+            {enabledAt && (
+              <div className="text-emerald-700">
+                Ativado em: {new Date(enabledAt).toLocaleString('pt-AO')}
+              </div>
+            )}
+            <p className="text-emerald-800 pt-1">
+              Para entrar como Master Admin, é necessário validar as 3 senhas + código dinâmico de 6 dígitos.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={totpActionLoading}
+              onClick={handleStartSetup}
+              className="px-4 py-2.5 rounded-xl bg-[#70375E] hover:bg-[#582749] text-white text-xs font-bold flex items-center gap-2 transition active:scale-95 disabled:opacity-50"
+            >
+              {totpActionLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <QrCode className="w-4 h-4 text-[#ECA172]" />
+              )}
+              <span>Gerar Novo QR Code (Trocar telemóvel)</span>
+            </button>
+
+            {!showDisableForm && (
+              <button
+                type="button"
+                onClick={() => setShowDisableForm(true)}
+                className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-2 transition"
+              >
+                <Power className="w-4 h-4" />
+                <span>Desvincular Google Authenticator</span>
+              </button>
+            )}
+          </div>
+
+          {showDisableForm && (
+            <form onSubmit={handleDisableTotp} className="p-4 bg-gray-50 rounded-2xl border border-gray-200 space-y-3">
+              <label className="block text-xs font-bold text-gray-800">
+                Introduza o código atual de 6 dígitos para desativar a 4ª camada:
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={12}
+                  required
+                  value={disableCode}
+                  onChange={(e) => setDisableCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="000000"
+                  className="w-36 px-3 py-2 text-center font-mono font-bold bg-white border border-gray-300 rounded-xl"
+                />
+                <button
+                  type="submit"
+                  disabled={totpActionLoading || disableCode.length !== 6}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold disabled:opacity-50"
+                >
+                  {totpActionLoading ? 'A validar...' : 'Confirmar Desativação'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowDisableForm(false)}
+                  className="px-3 py-2 text-xs text-gray-600 hover:text-gray-900"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-xs text-gray-600 leading-relaxed">
+            De momento, a 4ª camada encontra-se <strong>por vincular</strong>. Clique abaixo para gerar o código QR exclusivo e vincular com o Google Authenticator.
+          </p>
+          <button
+            type="button"
+            disabled={totpActionLoading}
+            onClick={handleStartSetup}
+            className="px-5 py-3 rounded-xl bg-[#70375E] hover:bg-[#582749] text-white text-xs font-bold flex items-center gap-2 shadow-xs transition active:scale-95 disabled:opacity-50"
+          >
+            {totpActionLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <QrCode className="w-4 h-4 text-[#ECA172]" />
+            )}
+            <span>Configurar Google Authenticator (4ª Camada)</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   const onlineCount = managers.filter((m) => m.isOnline).length;
 
   return (
@@ -589,6 +823,9 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
           </button>
         </div>
       </div>
+
+      {/* 4ª Camada: Google Authenticator (Master Admin) — sempre visível no topo */}
+      {renderTotpCard()}
 
       {/* Central de Relatórios Excel (Exclusivo Master Admin) */}
       <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4">
@@ -1100,198 +1337,6 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
                 </span>
               </div>
             ))}
-          </div>
-        )}
-      </div>
-
-      {/* Layer 4 Google Authenticator Setup Card */}
-      <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
-              <Smartphone className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="text-base font-black text-gray-900">
-                4ª Camada: Google Authenticator (Master Admin)
-              </h4>
-              <p className="text-xs text-gray-500">
-                Esta camada protege o acesso Master Admin e é opcional para Gestores Juniores.
-              </p>
-            </div>
-          </div>
-          <span
-            className={`px-3 py-1 rounded-full text-xs font-black shrink-0 ${
-              totpEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-            }`}
-          >
-            {totpEnabled ? 'Ativa' : 'Por Vincular'}
-          </span>
-        </div>
-
-        {totpError && (
-          <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-2 text-xs text-rose-800">
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-            <span>{totpError}</span>
-          </div>
-        )}
-
-        {totpLoading ? (
-          <div className="py-6 flex items-center justify-center gap-2 text-xs text-gray-500">
-            <Loader2 className="w-4 h-4 animate-spin" />
-            <span>A verificar estado da 4ª camada...</span>
-          </div>
-        ) : totpEnabled ? (
-          <div className="space-y-4">
-            <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-xs text-emerald-900 space-y-1">
-              <div className="font-black flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <span>Google Authenticator vinculado e ativo</span>
-              </div>
-              {enabledAt && (
-                <div className="text-emerald-700">
-                  Ativado em: {new Date(enabledAt).toLocaleString('pt-AO')}
-                </div>
-              )}
-              <p className="text-emerald-800 pt-1">
-                Para entrar como Master Admin, é necessário validar as 3 senhas + código dinâmico de 6 dígitos.
-              </p>
-            </div>
-
-            {!showDisableForm ? (
-              <button
-                type="button"
-                onClick={() => setShowDisableForm(true)}
-                className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-2 transition"
-              >
-                <Power className="w-4 h-4" />
-                <span>Desvincular Google Authenticator</span>
-              </button>
-            ) : (
-              <form onSubmit={handleDisableTotp} className="p-4 bg-gray-50 rounded-2xl border border-gray-200 space-y-3">
-                <label className="block text-xs font-bold text-gray-800">
-                  Introduza o código atual de 6 dígitos para desativar a 4ª camada:
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    required
-                    value={disableCode}
-                    onChange={(e) => setDisableCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="000000"
-                    className="w-36 px-3 py-2 text-center font-mono font-bold bg-white border border-gray-300 rounded-xl"
-                  />
-                  <button
-                    type="submit"
-                    disabled={totpActionLoading || disableCode.length !== 6}
-                    className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold disabled:opacity-50"
-                  >
-                    {totpActionLoading ? 'A validar...' : 'Confirmar Desativação'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowDisableForm(false)}
-                    className="px-3 py-2 text-xs text-gray-600 hover:text-gray-900"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        ) : qrDataUrl && secretKey ? (
-          <div className="space-y-4">
-            <div className="p-4 bg-[#FAF6F8] border border-[#E9D6EA] rounded-2xl flex flex-col sm:flex-row items-center gap-5">
-              <img
-                src={qrDataUrl}
-                alt="QR Code Google Authenticator"
-                className="w-44 h-44 rounded-2xl border border-gray-200 bg-white p-2 shadow-xs shrink-0"
-              />
-              <div className="space-y-2.5 text-xs text-gray-700">
-                <p className="font-bold text-gray-900 text-sm">
-                  Passos para ativar no telemóvel:
-                </p>
-                <ol className="list-decimal pl-4 space-y-1">
-                  <li>Abra a aplicação <strong>Google Authenticator</strong> no seu telemóvel.</li>
-                  <li>Toque no ícone <strong>+</strong> e escolha <strong>Ler código QR</strong>.</li>
-                  <li>Aponte a câmara para o código ao lado (ou insira a chave manual abaixo).</li>
-                  <li>Introduza o código de 6 dígitos gerado para confirmar e ativar.</li>
-                </ol>
-
-                <div className="flex items-center gap-2 pt-1">
-                  <code className="px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg font-mono text-[11px] font-bold text-[#70375E] select-all break-all">
-                    {secretKey}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(secretKey);
-                      showNotification('Chave manual copiada!', 'success');
-                    }}
-                    className="p-1.5 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 text-gray-600"
-                    title="Copiar chave"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <form onSubmit={handleConfirmSetup} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                required
-                value={verifyCode}
-                onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="Código de 6 dígitos"
-                className="sm:w-52 px-4 py-2.5 text-center font-mono text-lg font-black tracking-widest bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#70375E]"
-              />
-              <button
-                type="submit"
-                disabled={totpActionLoading || verifyCode.length !== 6}
-                className="px-5 py-2.5 bg-[#70375E] hover:bg-[#582749] text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-50"
-              >
-                {totpActionLoading ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="w-4 h-4" />
-                )}
-                <span>Confirmar e Ativar 4ª Camada</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setQrDataUrl(null);
-                  setSecretKey(null);
-                }}
-                className="px-3 py-2 text-xs text-gray-500 hover:text-gray-800"
-              >
-                Cancelar
-              </button>
-            </form>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <p className="text-xs text-gray-600 leading-relaxed">
-              De momento, a 4ª camada encontra-se <strong>desativada</strong>. Clique abaixo para gerar o código QR exclusivo e vincular com o Google Authenticator.
-            </p>
-            <button
-              type="button"
-              disabled={totpActionLoading}
-              onClick={handleStartSetup}
-              className="px-5 py-3 rounded-xl bg-[#70375E] hover:bg-[#582749] text-white text-xs font-bold flex items-center gap-2 shadow-xs transition active:scale-95 disabled:opacity-50"
-            >
-              {totpActionLoading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <QrCode className="w-4 h-4 text-[#ECA172]" />
-              )}
-              <span>Configurar Google Authenticator (4ª Camada)</span>
-            </button>
           </div>
         )}
       </div>
