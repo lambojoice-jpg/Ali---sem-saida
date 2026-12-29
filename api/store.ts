@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import QRCode from 'qrcode';
+import { gzipSync, gunzipSync } from 'node:zlib';
 
 const FIREBASE_PROJECT_ID = 'uplifted-reducer-9pthm';
 const FIRESTORE_DATABASE_ID = 'ai-studio-semsadalojaonlin-8c509a8b-4546-45ea-9579-d6f5c7845e02';
@@ -679,6 +680,10 @@ function resolveRememberTtlMs(rememberDays?: unknown): { days: number; ttlMs: nu
 let cachedState: StoreState | null = null;
 let cachedStateIsFallback = false;
 let lastExternalLoadAt = 0;
+// Coalesce simultaneous public reads within one warm function instance.
+// Generation checks prevent an older read from replacing a state written meanwhile.
+let externalReadGeneration = 0;
+let externalReadInFlight: { generation: number; promise: Promise<ExternalLoadResult> } | null = null;
 const revokedTokens = new Set<string>();
 const orderIdempotencyMap = new Map<string, any>();
 
@@ -1387,7 +1392,13 @@ async function loadFromExternalBackendOnce(timeoutMs = 8000): Promise<ExternalLo
       }
       const json: any = await res.json();
       if (typeof json?.result === 'string' && json.result) {
-        return { ok: true, found: true, data: JSON.parse(json.result) as Partial<StoreState> };
+        const storedValue = json.result as string;
+        // Backward compatible: existing Redis records are plain JSON.
+        // New records use gzip+base64 to reduce Redis transfer bandwidth.
+        const jsonText = storedValue.startsWith('gzip:v1:')
+          ? gunzipSync(Buffer.from(storedValue.slice('gzip:v1:'.length), 'base64')).toString('utf8')
+          : storedValue;
+        return { ok: true, found: true, data: JSON.parse(jsonText) as Partial<StoreState> };
       }
       if (json?.result && typeof json.result === 'object') {
         return { ok: true, found: true, data: json.result as Partial<StoreState> };
@@ -1440,13 +1451,14 @@ async function saveToExternalBackend(state: StoreState): Promise<{ ok: boolean; 
   try {
     if (cfg.kind === 'kv') {
       const serialized = JSON.stringify(state);
+      const compressed = `gzip:v1:${gzipSync(Buffer.from(serialized, 'utf8')).toString('base64')}`;
       const res = await fetch(`${cfg.url}/set/${encodeURIComponent(KV_KEY)}`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${cfg.token}`,
           'Content-Type': 'application/json',
         },
-        body: serialized,
+        body: compressed,
         signal: controller.signal,
       });
       if (!res.ok) {
@@ -1549,14 +1561,39 @@ let lastLoadError: string | null = null;
 async function loadState(forceExternalRefresh = false): Promise<StoreState> {
   const cfg = getExternalBackendConfig();
   const now = Date.now();
-  const ttl = forceExternalRefresh ? 0 : 1500;
+  const ttl = forceExternalRefresh ? 0 : 2000;
 
   if (cfg.kind !== 'none') {
     if (cachedState && !cachedStateIsFallback && now - lastExternalLoadAt < ttl) {
       lastLoadError = null;
       return cachedState;
     }
-    const external = await loadFromExternalBackend();
+    let external: ExternalLoadResult;
+    if (!forceExternalRefresh) {
+      const generation = externalReadGeneration;
+      let pending = externalReadInFlight?.generation === generation
+        ? externalReadInFlight.promise
+        : null;
+      if (!pending) {
+        pending = loadFromExternalBackend();
+        externalReadInFlight = { generation, promise: pending };
+      }
+      try {
+        external = await pending;
+      } finally {
+        if (externalReadInFlight?.promise === pending) {
+          externalReadInFlight = null;
+        }
+      }
+      // A write began or completed while this read was in flight. Never let
+      // the older Redis snapshot overwrite the newer in-memory state.
+      if (generation !== externalReadGeneration) {
+        if (cachedState && !cachedStateIsFallback) return cachedState;
+        return loadState(true);
+      }
+    } else {
+      external = await loadFromExternalBackend();
+    }
     if (external.ok) {
       lastExternalLoadAt = now;
       lastLoadError = null;
@@ -1639,6 +1676,9 @@ async function persistState(state: StoreState, actionLabel = 'MUTATION'): Promis
     throw new Error('Base de dados temporariamente indisponível — operação bloqueada para proteger os dados guardados.');
   }
 
+  // Invalidate any public read that started before this mutation.
+  if (cfg.kind !== 'none') externalReadGeneration += 1;
+
   const prevVersion = state.version || 0;
   const prevUpdatedAt = state.updatedAt;
   const nextVersion = prevVersion + 1;
@@ -1652,6 +1692,7 @@ async function persistState(state: StoreState, actionLabel = 'MUTATION'): Promis
       // Roll back metadata and invalidate in-memory cache so dirty unpersisted state is never served
       state.version = prevVersion;
       state.updatedAt = prevUpdatedAt;
+      externalReadGeneration += 1;
       cachedState = null;
       cachedStateIsFallback = false;
       lastExternalLoadAt = 0;
@@ -1662,6 +1703,7 @@ async function persistState(state: StoreState, actionLabel = 'MUTATION'): Promis
     }
   }
 
+  if (cfg.kind !== 'none') externalReadGeneration += 1;
   cachedState = state;
   cachedStateIsFallback = false;
   lastExternalLoadAt = Date.now();
@@ -1791,8 +1833,6 @@ export default async function handler(req: any, res: any) {
   const isAdminRoute = reqPath.startsWith('/api/admin');
   const shouldForceFreshLoad =
     isAdminRoute ||
-    reqPath === '/api/catalog' ||
-    reqPath === '/api/products' ||
     reqPath === '/api/store-status' ||
     reqPath === '/api/health' ||
     reqPath === '/api/orders' ||
@@ -1806,6 +1846,15 @@ export default async function handler(req: any, res: any) {
     res.setHeader('Expires', '0');
     res.setHeader('CDN-Cache-Control', 'no-store');
     res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+  };
+
+  // Public catalog data is safe to cache briefly at the Vercel edge.
+  // A 3-second shared cache sharply reduces repeated full-state Redis reads
+  // while keeping admin changes visible to all visitors within a short window.
+  const setPublicCatalogCacheHeaders = () => {
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=3');
+    res.setHeader('CDN-Cache-Control', 'public, s-maxage=3');
+    res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=3');
   };
 
   if (isAdminRoute) {
@@ -1869,7 +1918,7 @@ export default async function handler(req: any, res: any) {
     if (method === 'GET' && reqPath === '/api/catalog') {
       const etag = `"cat-v${state.version}"`;
       res.setHeader('ETag', etag);
-      setNoStoreHeaders();
+      setPublicCatalogCacheHeaders();
       if (req.headers?.['if-none-match'] === etag) {
         res.status(304).end();
         return;
@@ -1893,7 +1942,7 @@ export default async function handler(req: any, res: any) {
     if (method === 'GET' && reqPath === '/api/products') {
       const etag = `"prod-v${state.version}"`;
       res.setHeader('ETag', etag);
-      setNoStoreHeaders();
+      setPublicCatalogCacheHeaders();
       if (req.headers?.['if-none-match'] === etag) {
         res.status(304).end();
         return;
