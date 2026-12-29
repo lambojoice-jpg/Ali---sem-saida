@@ -22,6 +22,7 @@ import {
   Crown,
   Eye,
   EyeOff,
+  Calendar,
 } from 'lucide-react';
 import { getAdminAuthHeaders, setAdminBearerToken } from '../../hooks/useAdminAuth';
 import { AdminAuditEvent, JuniorManagerRecord, Order, Product } from '../../types';
@@ -45,6 +46,16 @@ interface AdminUsersManagerProps {
   products?: Product[];
   isMasterAdmin?: boolean;
   onLogout?: () => void;
+}
+
+async function safeJson(res: Response): Promise<Record<string, any>> {
+  try {
+    const text = await res.text();
+    if (!text) return {};
+    return JSON.parse(text) as Record<string, any>;
+  } catch {
+    return {};
+  }
 }
 
 const ACTION_LABELS: Record<string, string> = {
@@ -98,6 +109,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
   const [newLayer1, setNewLayer1] = useState('');
   const [newLayer2, setNewLayer2] = useState('');
   const [newLayer3, setNewLayer3] = useState('');
+  const [newDurationDays, setNewDurationDays] = useState<number>(1825);
   const [showNewPasswords, setShowNewPasswords] = useState(false);
   const [creating, setCreating] = useState(false);
 
@@ -109,8 +121,9 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
   const [showRotPasswords, setShowRotPasswords] = useState(false);
   const [rotating, setRotating] = useState(false);
 
-  // Device Revocation State
+  // Device Revocation & Extension State
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [extendingId, setExtendingId] = useState<string | null>(null);
   const [pendingRevokeId, setPendingRevokeId] = useState<string | null>(null);
   const [revokingAll, setRevokingAll] = useState(false);
   const [pendingRevokeAll, setPendingRevokeAll] = useState(false);
@@ -145,9 +158,9 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
       const res = await fetch('/api/admin/managers', {
         headers: getAdminAuthHeaders(),
       });
-      const data = await res.json();
+      const data = await safeJson(res);
       if (!res.ok) {
-        setManagersError(data.error || 'Sem permissão para carregar gestores.');
+        setManagersError(data.error || `Sem permissão para carregar gestores (HTTP ${res.status}).`);
         return;
       }
       setManagers(Array.isArray(data.managers) ? data.managers : []);
@@ -280,6 +293,18 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
   const handleCreateManager = async (e: React.FormEvent) => {
     e.preventDefault();
     setManagersError(null);
+    const cleanName = newName.trim();
+    const l1 = newLayer1.trim();
+    const l2 = newLayer2.trim();
+    const l3 = newLayer3.trim();
+    if (!cleanName) {
+      setManagersError('Informe o nome do Gestor Júnior.');
+      return;
+    }
+    if (l1.length < 4 || l2.length < 4 || l3.length < 4) {
+      setManagersError('Cada uma das 3 camadas de senha deve ter pelo menos 4 caracteres (sem espaços extras).');
+      return;
+    }
     setCreating(true);
     try {
       const res = await fetch('/api/admin/managers', {
@@ -289,23 +314,25 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
           ...getAdminAuthHeaders(),
         },
         body: JSON.stringify({
-          name: newName.trim(),
-          layer1: newLayer1,
-          layer2: newLayer2,
-          layer3: newLayer3,
+          name: cleanName,
+          layer1: l1,
+          layer2: l2,
+          layer3: l3,
+          durationDays: newDurationDays,
         }),
       });
-      const data = await res.json();
+      const data = await safeJson(res);
       if (!res.ok) {
-        setManagersError(data.error || 'Não foi possível criar o Gestor Júnior.');
+        setManagersError(data.error || `Não foi possível criar o Gestor Júnior (HTTP ${res.status}).`);
         return;
       }
       setNewName('');
       setNewLayer1('');
       setNewLayer2('');
       setNewLayer3('');
+      setNewDurationDays(1825);
       setShowCreateForm(false);
-      showNotification(`Gestor Júnior "${data.manager?.name || ''}" criado com sucesso!`, 'success');
+      showNotification(`Gestor Júnior "${data.manager?.name || cleanName}" criado com sucesso!`, 'success');
       loadManagers();
     } catch {
       setManagersError('Erro de ligação ao servidor.');
@@ -343,6 +370,13 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
   const handleRotatePasswords = async (e: React.FormEvent, manager: JuniorManagerRecord) => {
     e.preventDefault();
     setManagersError(null);
+    const l1 = rotLayer1.trim();
+    const l2 = rotLayer2.trim();
+    const l3 = rotLayer3.trim();
+    if (l1.length < 4 || l2.length < 4 || l3.length < 4) {
+      setManagersError('As 3 novas senhas devem ter pelo menos 4 caracteres cada.');
+      return;
+    }
     setRotating(true);
     try {
       const res = await fetch(`/api/admin/managers/${manager.id}/passwords`, {
@@ -352,14 +386,14 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
           ...getAdminAuthHeaders(),
         },
         body: JSON.stringify({
-          layer1: rotLayer1,
-          layer2: rotLayer2,
-          layer3: rotLayer3,
+          layer1: l1,
+          layer2: l2,
+          layer3: l3,
         }),
       });
-      const data = await res.json();
+      const data = await safeJson(res);
       if (!res.ok) {
-        setManagersError(data.error || 'Erro ao atualizar as 3 senhas.');
+        setManagersError(data.error || `Erro ao atualizar as 3 senhas (HTTP ${res.status}).`);
         return;
       }
       setRotatingManagerId(null);
@@ -375,6 +409,32 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
       setManagersError('Erro de ligação ao servidor.');
     } finally {
       setRotating(false);
+    }
+  };
+
+  const handleExtendManagerAccess = async (manager: JuniorManagerRecord, days = 1825) => {
+    setManagersError(null);
+    setExtendingId(manager.id);
+    try {
+      const res = await fetch(`/api/admin/managers/${manager.id}/extend`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAdminAuthHeaders(),
+        },
+        body: JSON.stringify({ days }),
+      });
+      const data = await safeJson(res);
+      if (!res.ok) {
+        setManagersError(data.error || `Não foi possível estender o acesso (HTTP ${res.status}).`);
+        return;
+      }
+      showNotification(data.message || `Acesso de "${manager.name}" estendido até 5 anos!`, 'success');
+      loadManagers();
+    } catch {
+      setManagersError('Erro de ligação ao servidor.');
+    } finally {
+      setExtendingId(null);
     }
   };
 
@@ -651,6 +711,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
         {showCreateForm && (
           <form
             onSubmit={handleCreateManager}
+            autoComplete="off"
             className="p-4 bg-[#FAF6F8] border border-[#E9D6EA] rounded-2xl space-y-3"
           >
             <div className="flex items-center justify-between">
@@ -667,18 +728,38 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
               </button>
             </div>
 
-            <div>
-              <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                Nome do Gestor Júnior
-              </label>
-              <input
-                type="text"
-                required
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="Ex: Gestor Turno Tarde / Carlos Mendes"
-                className="w-full px-3.5 py-2 bg-white border border-gray-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#70375E]"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                  Nome do Gestor Júnior
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoComplete="off"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Ex: Gestor Turno Tarde / Carlos Mendes"
+                  className="w-full px-3.5 py-2 bg-white border border-gray-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#70375E]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                  Validade do Acesso
+                </label>
+                <select
+                  value={newDurationDays}
+                  onChange={(e) => setNewDurationDays(Number(e.target.value))}
+                  className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl text-xs font-bold text-[#70375E] focus:outline-none focus:ring-2 focus:ring-[#70375E]"
+                >
+                  <option value={90}>3 meses</option>
+                  <option value={180}>6 meses</option>
+                  <option value={365}>1 ano</option>
+                  <option value={730}>2 anos</option>
+                  <option value={1095}>3 anos</option>
+                  <option value={1825}>5 anos (máximo)</option>
+                </select>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -688,6 +769,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
                   type={showNewPasswords ? 'text' : 'password'}
                   required
                   minLength={4}
+                  autoComplete="new-password"
                   value={newLayer1}
                   onChange={(e) => setNewLayer1(e.target.value)}
                   placeholder="Senha camada 1"
@@ -700,6 +782,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
                   type={showNewPasswords ? 'text' : 'password'}
                   required
                   minLength={4}
+                  autoComplete="new-password"
                   value={newLayer2}
                   onChange={(e) => setNewLayer2(e.target.value)}
                   placeholder="Senha camada 2"
@@ -712,6 +795,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
                   type={showNewPasswords ? 'text' : 'password'}
                   required
                   minLength={4}
+                  autoComplete="new-password"
                   value={newLayer3}
                   onChange={(e) => setNewLayer3(e.target.value)}
                   placeholder="Senha camada 3"
@@ -790,10 +874,41 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
                           {m.createdAt ? new Date(m.createdAt).toLocaleDateString('pt-AO') : '—'}
                         </strong>
                       </span>
+                      <span>
+                        Validade:{' '}
+                        <strong
+                          className={
+                            m.expiresAt && Date.parse(m.expiresAt) < Date.now()
+                              ? 'text-rose-700'
+                              : 'text-emerald-700'
+                          }
+                        >
+                          {m.expiresAt
+                            ? `${new Date(m.expiresAt).toLocaleDateString('pt-AO')}${
+                                Date.parse(m.expiresAt) < Date.now() ? ' (Expirado)' : ''
+                              }`
+                            : 'Sem limite (até 5 anos)'}
+                        </strong>
+                      </span>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => handleExtendManagerAccess(m, 1825)}
+                      disabled={extendingId === m.id}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-1 transition disabled:opacity-50"
+                      title="Estender a validade deste gestor e dos códigos para 5 anos"
+                    >
+                      {extendingId === m.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Calendar className="w-3.5 h-3.5" />
+                      )}
+                      <span>Estender 5 Anos</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => {
@@ -863,6 +978,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
                 {rotatingManagerId === m.id && (
                   <form
                     onSubmit={(e) => handleRotatePasswords(e, m)}
+                    autoComplete="off"
                     className="pt-3 border-t border-gray-200 space-y-2.5"
                   >
                     <div className="flex items-center justify-between">
@@ -883,6 +999,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
                         type={showRotPasswords ? 'text' : 'password'}
                         required
                         minLength={4}
+                        autoComplete="new-password"
                         value={rotLayer1}
                         onChange={(e) => setRotLayer1(e.target.value)}
                         placeholder="Nova 1ª senha"
@@ -892,6 +1009,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
                         type={showRotPasswords ? 'text' : 'password'}
                         required
                         minLength={4}
+                        autoComplete="new-password"
                         value={rotLayer2}
                         onChange={(e) => setRotLayer2(e.target.value)}
                         placeholder="Nova 2ª senha"
@@ -901,6 +1019,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
                         type={showRotPasswords ? 'text' : 'password'}
                         required
                         minLength={4}
+                        autoComplete="new-password"
                         value={rotLayer3}
                         onChange={(e) => setRotLayer3(e.target.value)}
                         placeholder="Nova 3ª senha"

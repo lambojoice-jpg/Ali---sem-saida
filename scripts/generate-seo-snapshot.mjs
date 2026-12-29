@@ -37,7 +37,9 @@ async function main() {
   const seoMod = await loadTsExports('server/seo.ts');
 
   const categories = catalogMod.CATEGORIES || [];
-  const products = catalogMod.PRODUCTS_CATALOG || [];
+  // Never bake old static seed products into build snapshots or serverless functions.
+  // Only products uploaded/updated by admins in the live database should appear.
+  const products = [];
   const storeConfig = configMod.STORE_CONFIG || {};
   const deliveryZones = configMod.INITIAL_DELIVERY_ZONES || [];
 

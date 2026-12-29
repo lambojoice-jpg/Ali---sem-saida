@@ -163,7 +163,50 @@ function emitAdminSessionExpired() {
   }
 }
 
+async function getMergedLocalOrders(): Promise<Order[]> {
+  const byId = new Map<string, Order>();
+  for (const o of getLocalOrders()) {
+    if (o && typeof o.id === 'string') byId.set(o.id, o);
+  }
+  try {
+    const idbOrders = await localDb.orders.toArray();
+    for (const o of idbOrders) {
+      if (o && typeof o.id === 'string' && !byId.has(o.id)) {
+        byId.set(o.id, o);
+      }
+    }
+  } catch {
+    // ignore IndexedDB read errors
+  }
+  return Array.from(byId.values()).sort(
+    (a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || '')
+  );
+}
+
 export async function fetchAdminOrders(): Promise<Order[]> {
+  const localOrders = await getMergedLocalOrders();
+  let pendingUpsertIds = new Set<string>();
+  const pendingStatusMap = new Map<string, OrderStatus>();
+  try {
+    const pendingItems = await localDb.syncQueue
+      .where('status')
+      .anyOf(['PENDING', 'PROCESSING', 'ERROR'])
+      .toArray();
+    for (const item of pendingItems) {
+      if (item.entity !== 'order') continue;
+      if (item.action === 'UPSERT') pendingUpsertIds.add(item.entityId);
+      if (
+        item.action === 'UPDATE_STATUS' &&
+        item.payload &&
+        typeof (item.payload as { status?: unknown }).status === 'string'
+      ) {
+        pendingStatusMap.set(item.entityId, (item.payload as { status: OrderStatus }).status);
+      }
+    }
+  } catch {
+    // ignore queue read errors
+  }
+
   try {
     const res = await fetch('/api/admin/orders', {
       headers: getAdminAuthHeaders(),
@@ -171,26 +214,50 @@ export async function fetchAdminOrders(): Promise<Order[]> {
     });
     if (res.status === 401) {
       emitAdminSessionExpired();
-      return getLocalOrders();
+      return localOrders;
     }
     if (res.ok) {
       const data = await res.json();
       const serverOrders: Order[] = Array.isArray(data.orders) ? data.orders : [];
-      // Mirror server orders locally so admin can consult reports offline
+      const serverPersisted = data.persisted !== false;
+
+      // Never wipe existing local orders when server unexpectedly returns empty or degraded.
+      if (!serverPersisted || (serverOrders.length === 0 && localOrders.length > 0)) {
+        return localOrders;
+      }
+
+      const mergedMap = new Map<string, Order>();
+      for (const order of serverOrders) {
+        if (!order || typeof order.id !== 'string') continue;
+        const pendingStatus = pendingStatusMap.get(order.id);
+        mergedMap.set(order.id, pendingStatus ? { ...order, status: pendingStatus } : order);
+      }
+      // Preserve unsynced local orders waiting in the offline queue so they never vanish.
+      for (const localOrder of localOrders) {
+        if (!mergedMap.has(localOrder.id) && pendingUpsertIds.has(localOrder.id)) {
+          mergedMap.set(localOrder.id, localOrder);
+        }
+      }
+
+      const merged = Array.from(mergedMap.values()).sort(
+        (a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || '')
+      );
+
+      // Mirror merged orders locally so admin can consult reports offline
       try {
-        localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(serverOrders.slice(0, 200)));
-        if (serverOrders.length > 0) {
-          void localDb.orders.bulkPut(serverOrders);
+        localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(merged.slice(0, 200)));
+        if (merged.length > 0) {
+          void localDb.orders.bulkPut(merged);
         }
       } catch {
         // ignore cache errors
       }
-      return serverOrders;
+      return merged;
     }
   } catch {
     // offline fallback below
   }
-  return getLocalOrders();
+  return localOrders;
 }
 
 export async function approveOrderServer(
@@ -273,6 +340,13 @@ export async function deleteOrderServer(orderId: string): Promise<boolean> {
       emitAdminSessionExpired();
       return false;
     }
+    if (res.status === 403) {
+      // Junior managers cannot permanently delete customer order records.
+      return false;
+    }
+    if (res.status === 503) {
+      return false;
+    }
     if (res.ok) {
       deleteLocalOrder(orderId);
       notifyOrdersUpdated();
@@ -282,18 +356,11 @@ export async function deleteOrderServer(orderId: string): Promise<boolean> {
       deleteLocalOrder(orderId);
       return true;
     }
+    return false;
   } catch {
-    // fall through to queue when offline
+    // Offline fallback: do NOT drop locally until synced only when authorized by server
+    return false;
   }
-
-  deleteLocalOrder(orderId);
-  await enqueueSyncOperation({
-    entity: 'order',
-    action: 'DELETE',
-    entityId: orderId,
-    payload: { id: orderId },
-  });
-  return true;
 }
 
 // Local helpers kept safe so existing imports don't break

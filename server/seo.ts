@@ -1,5 +1,5 @@
 import type { CategoryInfo, Product } from '../src/types';
-import { CATEGORIES, PRODUCTS_CATALOG } from '../src/data/catalog';
+import { CATEGORIES } from '../src/data/catalog';
 import { STORE_CONFIG } from '../src/config/storeConfig';
 
 export const CANONICAL_ORIGIN = 'https://alisemsaida.com';
@@ -227,7 +227,7 @@ function buildWebsiteSchema(origin: string) {
 export function resolveSeoForPath(
   rawPathname: string,
   searchParams: URLSearchParams,
-  products: Product[] = PRODUCTS_CATALOG,
+  products: Product[] = [],
   categories: CategoryInfo[] = CATEGORIES,
   origin: string = CANONICAL_ORIGIN
 ): SeoRoutePayload {

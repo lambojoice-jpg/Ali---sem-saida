@@ -73,9 +73,9 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [rememberJuniorDevice, setRememberJuniorDevice] = useState(true);
-  const [rememberJuniorDays, setRememberJuniorDays] = useState<number>(365);
+  const [rememberJuniorDays, setRememberJuniorDays] = useState<number>(1825);
   const [rememberMasterDevice, setRememberMasterDevice] = useState(false);
-  const [rememberMasterDays, setRememberMasterDays] = useState<number>(180);
+  const [rememberMasterDays, setRememberMasterDays] = useState<number>(365);
   const bodyScrollRef = useRef<HTMLDivElement>(null);
 
   if (!isOpen) return null;
@@ -434,17 +434,25 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                     </span>
                   </label>
                   {rememberJuniorDevice && (
-                    <div className="flex items-center justify-between gap-2 pl-6">
-                      <span className="text-[10px] font-bold text-gray-600">Duração neste aparelho:</span>
-                      <select
-                        value={rememberJuniorDays}
-                        onChange={(e) => setRememberJuniorDays(Number(e.target.value))}
-                        className="px-2 py-1 text-[11px] font-bold bg-[#FAF6F8] border border-[#70375E]/20 rounded-lg text-[#70375E] focus:outline-none"
-                      >
-                        <option value={90}>3 meses</option>
-                        <option value={180}>6 meses</option>
-                        <option value={365}>1 ano (12 meses)</option>
-                      </select>
+                    <div className="space-y-1 pl-6">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold text-gray-600">Duração neste aparelho:</span>
+                        <select
+                          value={rememberJuniorDays}
+                          onChange={(e) => setRememberJuniorDays(Number(e.target.value))}
+                          className="px-2 py-1 text-[11px] font-bold bg-[#FAF6F8] border border-[#70375E]/20 rounded-lg text-[#70375E] focus:outline-none"
+                        >
+                          <option value={90}>3 meses</option>
+                          <option value={180}>6 meses</option>
+                          <option value={365}>1 ano</option>
+                          <option value={730}>2 anos</option>
+                          <option value={1095}>3 anos</option>
+                          <option value={1825}>5 anos (máximo)</option>
+                        </select>
+                      </div>
+                      <p className="text-[9px] text-gray-500 leading-tight">
+                        Renovação automática ao abrir o painel até completar o prazo escolhido (pode ser revogado pelo Master Admin a qualquer momento).
+                      </p>
                     </div>
                   )}
                 </div>
@@ -516,7 +524,10 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                           >
                             <option value={90}>3 meses</option>
                             <option value={180}>6 meses</option>
-                            <option value={365}>1 ano (12 meses)</option>
+                            <option value={365}>1 ano</option>
+                            <option value={730}>2 anos</option>
+                            <option value={1095}>3 anos</option>
+                            <option value={1825}>5 anos</option>
                           </select>
                         </div>
                       )}
@@ -588,7 +599,10 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                           >
                             <option value={90}>3 meses</option>
                             <option value={180}>6 meses</option>
-                            <option value={365}>1 ano (12 meses)</option>
+                            <option value={365}>1 ano</option>
+                            <option value={730}>2 anos</option>
+                            <option value={1095}>3 anos</option>
+                            <option value={1825}>5 anos</option>
                           </select>
                         </div>
                       )}

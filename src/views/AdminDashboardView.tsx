@@ -396,19 +396,29 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   };
 
   const handleDeleteOrder = async (orderId: string, orderNumber: string) => {
-    if (window.confirm(`Tem a certeza que deseja eliminar o registo do pedido ${orderNumber}?`)) {
+    if (!resolvedIsMaster) {
+      showNotification(
+        'Apenas o Master Admin pode eliminar pedidos permanentemente. Pode alterar o estado para "Cancelado".'
+      );
+      return;
+    }
+    if (window.confirm(`Tem a certeza que deseja eliminar permanentemente o registo do pedido ${orderNumber}?`)) {
       const ok = await deleteOrderServer(orderId);
       if (ok) {
         await loadServerOrders();
         showNotification(`Pedido ${orderNumber} removido.`);
+      } else {
+        showNotification('Não foi possível eliminar o pedido. Verifique a sua ligação ou permissões.');
       }
     }
   };
 
   const handleResetOrders = () => {
-    if (window.confirm('Deseja restaurar a lista com os pedidos modelo de Luanda para testes e relatórios?')) {
+    if (!resolvedIsMaster) return;
+    if (window.confirm('Deseja limpar apenas a cópia local dos pedidos e recarregar do servidor?')) {
       resetDemoOrders();
-      showNotification('Pedidos de demonstração de Luanda restaurados com sucesso!');
+      void loadServerOrders(true);
+      showNotification('Cache local atualizada a partir do servidor!');
     }
   };
 
@@ -1040,15 +1050,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   </>
                 )}
 
-                {/* Reset / Demo Orders */}
-                <button
-                  type="button"
-                  onClick={handleResetOrders}
-                  className="p-2 text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded-xl border border-gray-200 transition"
-                  title="Recarregar pedidos de demonstração de Luanda"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                </button>
+                {/* Recarregar cache local (exclusivo Master Admin) */}
+                {resolvedIsMaster && (
+                  <button
+                    type="button"
+                    onClick={handleResetOrders}
+                    className="p-2 text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded-xl border border-gray-200 transition"
+                    title="Limpar cópia local e recarregar pedidos do servidor"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1240,15 +1252,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                                   </a>
                                 )}
 
-                                {/* Eliminar Pedido */}
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteOrder(order.id, order.orderNumber)}
-                                  className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition"
-                                  title="Eliminar registo de pedido"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
+                                {/* Eliminar Pedido (exclusivo Master Admin para proteger registos de vendas) */}
+                                {resolvedIsMaster && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteOrder(order.id, order.orderNumber)}
+                                    className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition"
+                                    title="Eliminar registo de pedido (apenas Master Admin)"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -1262,7 +1276,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           <p className="text-xs text-gray-500 mt-1">
                             {orderSearch || orderStatusFilter !== 'all'
                               ? 'Tente ajustar os termos de pesquisa ou filtros.'
-                              : 'Ainda não existem pedidos registados. Clique no botão de restaurar para carregar dados de teste.'}
+                              : 'Ainda não existem pedidos registados na loja.'}
                           </p>
                         </td>
                       </tr>

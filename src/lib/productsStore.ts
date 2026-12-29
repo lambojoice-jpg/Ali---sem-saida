@@ -2,7 +2,6 @@
 // Sincronizado com o servidor seguro para atualização imediata em todo o domínio
 
 import { AdBanner, BankAccountDetails, Campaign, DeliveryZone, Product, PromoVideo } from '../types';
-import { PRODUCTS_CATALOG } from '../data/catalog';
 import { INITIAL_DELIVERY_ZONES, STORE_CONFIG } from '../config/storeConfig';
 
 const STORAGE_KEY_PRODUCTS = 'semsaida_catalog_products_v3';
@@ -208,8 +207,8 @@ export function updateProductPrice(
 }
 
 export function resetCatalogToDefault(): Product[] {
-  saveProducts(PRODUCTS_CATALOG);
-  return PRODUCTS_CATALOG;
+  saveProducts([]);
+  return [];
 }
 
 /* ========================================================

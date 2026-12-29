@@ -24,7 +24,6 @@ import {
   getTodayLuandaDate,
   isValidBusinessDate,
 } from '../src/utils/dailyClosing';
-import { PRODUCTS_CATALOG } from '../src/data/catalog';
 import { INITIAL_DELIVERY_ZONES, STORE_CONFIG } from '../src/config/storeConfig';
 import {
   DEFAULT_LAYER_HASHES,
@@ -174,6 +173,7 @@ export interface StoredJuniorManager {
   createdAt: string;
   updatedAt: string;
   lastLoginAt?: string | null;
+  expiresAt?: string | null;
 }
 
 export interface ServerStoreState {
@@ -234,7 +234,7 @@ function createInitialState(): ServerStoreState {
   return {
     version: 1,
     updatedAt: new Date().toISOString(),
-    products: JSON.parse(JSON.stringify(PRODUCTS_CATALOG)),
+    products: [],
     banners: JSON.parse(JSON.stringify(INITIAL_AD_BANNERS)),
     videos: JSON.parse(JSON.stringify(INITIAL_PROMO_VIDEOS)),
     campaigns: JSON.parse(JSON.stringify(INITIAL_CAMPAIGNS)),
@@ -283,7 +283,7 @@ export function getStoreState(): ServerStoreState {
       stateCache = {
         ...base,
         ...parsed,
-        products: Array.isArray(parsed.products) && parsed.products.length > 0 ? parsed.products : base.products,
+        products: Array.isArray(parsed.products) ? parsed.products : [],
         banners: Array.isArray(parsed.banners) ? parsed.banners : base.banners,
         videos: Array.isArray(parsed.videos) ? parsed.videos : base.videos,
         campaigns: Array.isArray(parsed.campaigns) ? parsed.campaigns : base.campaigns,
@@ -291,7 +291,9 @@ export function getStoreState(): ServerStoreState {
           Array.isArray(parsed.deliveryZones) && parsed.deliveryZones.length > 0
             ? parsed.deliveryZones
             : base.deliveryZones,
-        orders: Array.isArray(parsed.orders) ? parsed.orders : [],
+        orders: Array.isArray(parsed.orders)
+          ? parsed.orders.filter((o) => o && typeof o === 'object' && typeof o.id === 'string')
+          : [],
         totp: parsed.totp
           ? {
               enabled: Boolean(parsed.totp.enabled),
@@ -300,10 +302,32 @@ export function getStoreState(): ServerStoreState {
               enabledAt: parsed.totp.enabledAt || null,
             }
           : base.totp,
-        juniorManagers:
-          Array.isArray(parsed.juniorManagers) && parsed.juniorManagers.length > 0
-            ? parsed.juniorManagers
-            : base.juniorManagers,
+        juniorManagers: (() => {
+          if (!Array.isArray(parsed.juniorManagers)) return base.juniorManagers;
+          const valid = parsed.juniorManagers
+            .filter(
+              (m): m is StoredJuniorManager =>
+                Boolean(m) &&
+                typeof m === 'object' &&
+                typeof m.id === 'string' &&
+                m.id.trim().length > 0 &&
+                typeof m.layer1Hash === 'string' &&
+                m.layer1Hash.length > 0 &&
+                typeof m.layer2Hash === 'string' &&
+                m.layer2Hash.length > 0 &&
+                typeof m.layer3Hash === 'string' &&
+                m.layer3Hash.length > 0
+            )
+            .map((m) => ({
+              ...m,
+              active: m.active !== false,
+              tokenVersion:
+                typeof m.tokenVersion === 'number' && Number.isFinite(m.tokenVersion) && m.tokenVersion >= 1
+                  ? Math.floor(m.tokenVersion)
+                  : 1,
+            }));
+          return valid.length > 0 ? valid : base.juniorManagers;
+        })(),
         auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
         dailyClosings: Array.isArray(parsed.dailyClosings) ? parsed.dailyClosings : [],
       };
@@ -406,7 +430,7 @@ export function updateProductPriceById(
 
 export function resetProductsToFactory(): Product[] {
   const s = getStoreState();
-  s.products = JSON.parse(JSON.stringify(PRODUCTS_CATALOG));
+  s.products = [];
   persistState(s);
   notifyCatalogChange();
   return s.products;
@@ -845,6 +869,12 @@ export function getServerDatabaseStatus() {
    Junior Managers (3-Layer Passwords) & Audit Trail (Master Admin Only)
    ===================================================================== */
 
+export function isJuniorManagerExpired(manager: StoredJuniorManager | null | undefined): boolean {
+  if (!manager || !manager.expiresAt) return false;
+  const ts = Date.parse(manager.expiresAt);
+  return Number.isFinite(ts) && Date.now() > ts;
+}
+
 export function getPublicJuniorManagers(): JuniorManagerRecord[] {
   const s = getStoreState();
   const onlineIds = getOnlineManagerIds();
@@ -855,7 +885,9 @@ export function getPublicJuniorManagers(): JuniorManagerRecord[] {
     createdAt: m.createdAt,
     updatedAt: m.updatedAt,
     lastLoginAt: m.lastLoginAt || null,
+    expiresAt: m.expiresAt || null,
     isOnline: onlineIds.has(m.id),
+    tokenVersion: m.tokenVersion || 1,
   }));
 }
 
@@ -866,7 +898,7 @@ export function findMatchingJuniorManager(
 ): StoredJuniorManager | null {
   const s = getStoreState();
   for (const m of s.juniorManagers) {
-    if (!m.active) continue;
+    if (!m.active || isJuniorManagerExpired(m)) continue;
     const matched = verifyLayerHashSet(
       layer1,
       layer2,
@@ -887,22 +919,33 @@ export function createJuniorManager(
   name: string,
   layer1: string,
   layer2: string,
-  layer3: string
+  layer3: string,
+  durationDays?: number | null
 ): JuniorManagerRecord {
   const s = getStoreState();
-  const now = new Date().toISOString();
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const cleanL1 = layer1.trim().normalize('NFC');
+  const cleanL2 = layer2.trim().normalize('NFC');
+  const cleanL3 = layer3.trim().normalize('NFC');
+  const safeDays =
+    typeof durationDays === 'number' && Number.isFinite(durationDays) && durationDays > 0
+      ? Math.min(1825, Math.max(1, Math.round(durationDays)))
+      : 1825;
+  const expiresAt = new Date(nowMs + safeDays * 24 * 60 * 60 * 1000).toISOString();
   const record: StoredJuniorManager = {
     id: `mgr_${crypto.randomBytes(6).toString('hex')}`,
     name: name.trim().slice(0, 80),
     active: true,
-    layer1Hash: hashPassword(layer1),
-    layer2Hash: hashPassword(layer2),
-    layer3Hash: hashPassword(layer3),
+    layer1Hash: hashPassword(cleanL1),
+    layer2Hash: hashPassword(cleanL2),
+    layer3Hash: hashPassword(cleanL3),
     isDefault: false,
     tokenVersion: 1,
     createdAt: now,
     updatedAt: now,
     lastLoginAt: null,
+    expiresAt,
   };
   s.juniorManagers.push(record);
   persistState(s);
@@ -913,6 +956,7 @@ export function createJuniorManager(
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     lastLoginAt: null,
+    expiresAt: record.expiresAt,
     isOnline: false,
     tokenVersion: 1,
   };
@@ -929,7 +973,7 @@ export function getMasterTokenVersion(): number {
 
 export function updateJuniorManagerMeta(
   id: string,
-  updates: { name?: string; active?: boolean }
+  updates: { name?: string; active?: boolean; expiresAt?: string | null }
 ): StoredJuniorManager | null {
   const s = getStoreState();
   const idx = s.juniorManagers.findIndex((m) => m.id === id);
@@ -938,11 +982,39 @@ export function updateJuniorManagerMeta(
     s.juniorManagers[idx].name = updates.name.trim().slice(0, 80);
   }
   if (typeof updates.active === 'boolean') {
+    if (!updates.active && s.juniorManagers[idx].active !== false) {
+      const activeCount = s.juniorManagers.filter((m) => m.active !== false).length;
+      if (activeCount <= 1) {
+        return s.juniorManagers[idx];
+      }
+    }
     s.juniorManagers[idx].active = updates.active;
     if (!updates.active) {
       s.juniorManagers[idx].tokenVersion = (s.juniorManagers[idx].tokenVersion || 1) + 1;
     }
   }
+  if (updates.expiresAt !== undefined) {
+    s.juniorManagers[idx].expiresAt = updates.expiresAt;
+  }
+  s.juniorManagers[idx].updatedAt = new Date().toISOString();
+  persistState(s);
+  return s.juniorManagers[idx];
+}
+
+export function extendJuniorManagerAccess(
+  id: string,
+  days = 1825
+): StoredJuniorManager | null {
+  const s = getStoreState();
+  const idx = s.juniorManagers.findIndex((m) => m.id === id);
+  if (idx < 0) return null;
+  const safeDays = Math.min(1825, Math.max(30, Math.round(Number(days) || 1825)));
+  const maxAllowedMs = Date.now() + 1825 * 24 * 60 * 60 * 1000;
+  const currentExpMs = s.juniorManagers[idx].expiresAt ? Date.parse(s.juniorManagers[idx].expiresAt!) : 0;
+  const baseMs = Number.isFinite(currentExpMs) && currentExpMs > Date.now() ? currentExpMs : Date.now();
+  const targetMs = Math.min(maxAllowedMs, Math.max(Date.now() + safeDays * 24 * 60 * 60 * 1000, baseMs));
+  s.juniorManagers[idx].expiresAt = new Date(targetMs).toISOString();
+  s.juniorManagers[idx].active = true;
   s.juniorManagers[idx].updatedAt = new Date().toISOString();
   persistState(s);
   return s.juniorManagers[idx];
@@ -957,9 +1029,9 @@ export function updateJuniorManagerPasswords(
   const s = getStoreState();
   const idx = s.juniorManagers.findIndex((m) => m.id === id);
   if (idx < 0) return null;
-  s.juniorManagers[idx].layer1Hash = hashPassword(layer1);
-  s.juniorManagers[idx].layer2Hash = hashPassword(layer2);
-  s.juniorManagers[idx].layer3Hash = hashPassword(layer3);
+  s.juniorManagers[idx].layer1Hash = hashPassword(layer1.trim().normalize('NFC'));
+  s.juniorManagers[idx].layer2Hash = hashPassword(layer2.trim().normalize('NFC'));
+  s.juniorManagers[idx].layer3Hash = hashPassword(layer3.trim().normalize('NFC'));
   // Once passwords are rotated manually by Master Admin, disable env fallback override
   s.juniorManagers[idx].isDefault = false;
   s.juniorManagers[idx].tokenVersion = (s.juniorManagers[idx].tokenVersion || 1) + 1;

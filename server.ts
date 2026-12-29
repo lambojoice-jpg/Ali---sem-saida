@@ -52,6 +52,7 @@ import {
   deleteJuniorManager,
   deleteOrder,
   disableTotp,
+  extendJuniorManagerAccess,
   findJuniorManagerById,
   findMatchingJuniorManager,
   getAllOrders,
@@ -64,6 +65,7 @@ import {
   getServerDatabaseStatus,
   getStoreState,
   getTotpState,
+  isJuniorManagerExpired,
   listDailyClosingsWithReconciliation,
   onCatalogChange,
   recordDailyClosingTamperAttempt,
@@ -111,7 +113,7 @@ function isLiveSessionValid(session: AdminSession | null): boolean {
   if (!session) return false;
   if (session.role === 'GESTOR_JUNIOR') {
     const mgr = findJuniorManagerById(session.managerId);
-    if (!mgr || !mgr.active) return false;
+    if (!mgr || !mgr.active || isJuniorManagerExpired(mgr)) return false;
     return (mgr.tokenVersion || 1) === (session.tokenVersion || 1);
   }
   const masterVer = getMasterTokenVersion();
@@ -439,7 +441,7 @@ app.post('/api/admin/auth/login', authRateLimiter, (req, res) => {
 });
 
 app.post('/api/admin/auth/enter-junior', authRateLimiter, (req, res) => {
-  const { challengeToken, rememberDevice = false, rememberDays = 365 } = req.body || {};
+  const { challengeToken, rememberDevice = false, rememberDays = 1825 } = req.body || {};
   const challenge = getTotpChallenge(challengeToken);
   if (!challenge) {
     res.status(401).json({
@@ -449,14 +451,22 @@ app.post('/api/admin/auth/enter-junior', authRateLimiter, (req, res) => {
     return;
   }
 
+  const mgr = findJuniorManagerById(challenge.managerId);
+  if (!mgr || !mgr.active || isJuniorManagerExpired(mgr)) {
+    res.status(403).json({
+      success: false,
+      error: 'A conta deste Gestor Júnior foi desativada ou expirou. Contacte o Master Admin.',
+    });
+    return;
+  }
+
   deleteTotpChallenge(challengeToken);
   recordManagerLogin(challenge.managerId);
-  const mgr = findJuniorManagerById(challenge.managerId);
-  const tokenVersion = mgr?.tokenVersion || 1;
+  const tokenVersion = mgr.tokenVersion || 1;
   const session = createAdminSession({
     role: 'GESTOR_JUNIOR',
     managerId: challenge.managerId,
-    name: challenge.managerName,
+    name: mgr.name,
     totpVerified: false,
     tokenVersion,
   });
@@ -466,7 +476,7 @@ app.post('/api/admin/auth/enter-junior', authRateLimiter, (req, res) => {
     const deviceSession = createAdminSession({
       role: 'GESTOR_JUNIOR',
       managerId: challenge.managerId,
-      name: challenge.managerName,
+      name: mgr.name,
       totpVerified: false,
       tokenVersion,
       rememberedDevice: true,
@@ -732,6 +742,14 @@ app.get('/api/admin/auth/session', (req, res) => {
     return;
   }
 
+  // Sliding renewal keeps a valid 5-year remembered token alive past browsers' 400-day cookie cap.
+  if (deviceCookie && deviceSession!.rememberedDevice) {
+    const remainingMs = deviceSession!.expiresAt - Date.now();
+    if (remainingMs > 60_000) {
+      setDeviceRememberCookie(req, res, deviceCookie, remainingMs);
+    }
+  }
+
   const freshBearer = createAdminSession({
     role: deviceSession!.role,
     managerId: deviceSession!.managerId,
@@ -792,16 +810,25 @@ app.get('/api/admin/managers', requireMasterAdmin, (req, res) => {
 });
 
 app.post('/api/admin/managers', requireMasterAdmin, (req, res) => {
-  const { name, layer1, layer2, layer3 } = req.body || {};
+  const { name, layer1, layer2, layer3, durationDays } = req.body || {};
   if (!name || typeof name !== 'string' || !name.trim()) {
     res.status(400).json({ error: 'Informe o nome do Gestor Júnior.' });
     return;
   }
-  if (!layer1 || !layer2 || !layer3 || String(layer1).length < 4 || String(layer2).length < 4 || String(layer3).length < 4) {
+  const cleanL1 = typeof layer1 === 'string' ? layer1.trim() : '';
+  const cleanL2 = typeof layer2 === 'string' ? layer2.trim() : '';
+  const cleanL3 = typeof layer3 === 'string' ? layer3.trim() : '';
+  if (cleanL1.length < 4 || cleanL2.length < 4 || cleanL3.length < 4) {
     res.status(400).json({ error: 'Defina as 3 camadas de senha (mínimo 4 caracteres cada).' });
     return;
   }
-  const created = createJuniorManager(name, String(layer1), String(layer2), String(layer3));
+  const created = createJuniorManager(
+    name,
+    cleanL1,
+    cleanL2,
+    cleanL3,
+    typeof durationDays === 'number' || typeof durationDays === 'string' ? Number(durationDays) : 1825
+  );
   const session = (req as Request & { adminSession?: AdminSession }).adminSession;
   addAuditLog({
     managerId: session?.managerId || 'master-admin',
@@ -815,6 +842,21 @@ app.post('/api/admin/managers', requireMasterAdmin, (req, res) => {
 
 app.patch('/api/admin/managers/:id', requireMasterAdmin, (req, res) => {
   const { name, active } = req.body || {};
+  if (active === false) {
+    const existing = getPublicJuniorManagers();
+    const target = existing.find((m) => m.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'Gestor não encontrado.' });
+      return;
+    }
+    const activeCount = existing.filter((m) => m.active !== false).length;
+    if (target.active !== false && activeCount <= 1) {
+      res.status(400).json({
+        error: 'Não é possível desativar o único gestor ativo. Crie ou ative outro gestor primeiro.',
+      });
+      return;
+    }
+  }
   const updated = updateJuniorManagerMeta(req.params.id, { name, active });
   if (!updated) {
     res.status(404).json({ error: 'Gestor não encontrado.' });
@@ -836,11 +878,14 @@ app.patch('/api/admin/managers/:id', requireMasterAdmin, (req, res) => {
 
 app.patch('/api/admin/managers/:id/passwords', requireMasterAdmin, (req, res) => {
   const { layer1, layer2, layer3 } = req.body || {};
-  if (!layer1 || !layer2 || !layer3 || String(layer1).length < 4 || String(layer2).length < 4 || String(layer3).length < 4) {
+  const cleanL1 = typeof layer1 === 'string' ? layer1.trim() : '';
+  const cleanL2 = typeof layer2 === 'string' ? layer2.trim() : '';
+  const cleanL3 = typeof layer3 === 'string' ? layer3.trim() : '';
+  if (cleanL1.length < 4 || cleanL2.length < 4 || cleanL3.length < 4) {
     res.status(400).json({ error: 'As 3 novas senhas são obrigatórias (mínimo 4 caracteres cada).' });
     return;
   }
-  const updated = updateJuniorManagerPasswords(req.params.id, String(layer1), String(layer2), String(layer3));
+  const updated = updateJuniorManagerPasswords(req.params.id, cleanL1, cleanL2, cleanL3);
   if (!updated) {
     res.status(404).json({ error: 'Gestor não encontrado.' });
     return;
@@ -855,6 +900,29 @@ app.patch('/api/admin/managers/:id/passwords', requireMasterAdmin, (req, res) =>
     details: `Alterou as 3 camadas de senha de ${updated.name}`,
   });
   res.json({ success: true, managers: getPublicJuniorManagers(), message: `Senhas de "${updated.name}" atualizadas com sucesso!` });
+});
+
+app.post('/api/admin/managers/:id/extend', requireMasterAdmin, (req, res) => {
+  const { days = 1825 } = req.body || {};
+  const safeDays = Math.min(1825, Math.max(30, Math.round(Number(days) || 1825)));
+  const updated = extendJuniorManagerAccess(req.params.id, safeDays);
+  if (!updated) {
+    res.status(404).json({ error: 'Gestor não encontrado.' });
+    return;
+  }
+  const session = (req as Request & { adminSession?: AdminSession }).adminSession;
+  addAuditLog({
+    managerId: session?.managerId || 'master-admin',
+    managerName: session?.name || 'Master Admin',
+    role: 'MASTER_ADMIN',
+    action: 'UPDATE_MANAGER',
+    details: `Estendeu acesso de ${updated.name} até ${updated.expiresAt ? new Date(updated.expiresAt).toLocaleDateString('pt-AO') : '5 anos'}`,
+  });
+  res.json({
+    success: true,
+    managers: getPublicJuniorManagers(),
+    message: `Acesso de "${updated.name}" estendido até ${updated.expiresAt ? new Date(updated.expiresAt).toLocaleDateString('pt-AO') : '5 anos'}!`,
+  });
 });
 
 app.delete('/api/admin/managers/:id', requireMasterAdmin, (req, res) => {
@@ -1231,12 +1299,25 @@ app.patch('/api/admin/orders/:id/status', requireAdminAuth, (req, res) => {
   res.json({ success: true, order: updated });
 });
 
-app.delete('/api/admin/orders/:id', requireAdminAuth, (req, res) => {
-  const ok = deleteOrder(req.params.id);
+app.delete('/api/admin/orders/:id', requireMasterAdmin, (req, res) => {
+  const existing = getAllOrders().find((o) => o.id === req.params.id || o.orderNumber === req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Encomenda não encontrada.' });
+    return;
+  }
+  const ok = deleteOrder(existing.id);
   if (!ok) {
     res.status(404).json({ error: 'Encomenda não encontrada.' });
     return;
   }
+  const session = (req as Request & { adminSession?: AdminSession }).adminSession;
+  addAuditLog({
+    managerId: session?.managerId || 'master-admin',
+    managerName: session?.name || 'Master Admin',
+    role: 'MASTER_ADMIN',
+    action: 'ORDER_DELETE',
+    details: `Eliminou permanentemente a encomenda ${existing.orderNumber || existing.id}`,
+  });
   res.json({ success: true });
 });
 

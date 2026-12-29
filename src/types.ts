@@ -209,6 +209,7 @@ export interface JuniorManagerRecord {
   createdAt: string;
   updatedAt: string;
   lastLoginAt?: string | null;
+  expiresAt?: string | null;
   isOnline?: boolean;
   tokenVersion?: number;
 }

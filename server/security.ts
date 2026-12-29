@@ -55,13 +55,27 @@ export function verifyLayerHashSet(
 ): boolean {
   const checkLayer = (input: string, envVarName: string, storedHash: string): boolean => {
     if (typeof input !== 'string' || input.length === 0) return false;
+    const normalizedInput = input.trim().normalize('NFC');
+    if (normalizedInput.length === 0) return false;
+
     if (allowEnvOverride) {
       const envVal = process.env[envVarName];
       if (envVal && envVal.length > 0) {
-        return timingSafeStringEqual(input, envVal);
+        const normalizedEnv = envVal.trim().normalize('NFC');
+        return (
+          timingSafeStringEqual(input, envVal) ||
+          (normalizedInput !== input || normalizedEnv !== envVal
+            ? timingSafeStringEqual(normalizedInput, normalizedEnv)
+            : false)
+        );
       }
     }
-    return verifyScryptHash(input, storedHash);
+
+    if (verifyScryptHash(input, storedHash)) return true;
+    if (normalizedInput !== input) {
+      return verifyScryptHash(normalizedInput, storedHash);
+    }
+    return false;
   };
 
   const ok1 = checkLayer(layer1, 'ADMIN_LAYER1_PASSWORD', hashes.layer1Hash);
@@ -195,14 +209,19 @@ export interface AuthChallenge {
 }
 
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours (in-memory Bearer)
-export const DEVICE_REMEMBER_TTL_MS = 365 * 24 * 60 * 60 * 1000; // Up to 1 year (HttpOnly trusted device cookie)
+export const MAX_REMEMBER_DAYS = 1825; // Up to 5 years
+export const BROWSER_COOKIE_MAX_AGE_SEC = 400 * 24 * 60 * 60; // RFC/Chromium 400-day cookie cap (renewed automatically on session restore)
+export const DEVICE_REMEMBER_TTL_MS = MAX_REMEMBER_DAYS * 24 * 60 * 60 * 1000; // Up to 5 years (signed token lifetime)
 export const DEVICE_COOKIE_NAME = 'semsaida_admin_device';
 const CHALLENGE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const TOTP_SETUP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 export function resolveRememberTtlMs(rememberDays?: unknown): { days: number; ttlMs: number } {
   const num = Number(rememberDays);
-  const days = Number.isFinite(num) && num > 0 ? Math.min(365, Math.max(30, Math.round(num))) : 365;
+  const days =
+    Number.isFinite(num) && num > 0
+      ? Math.min(MAX_REMEMBER_DAYS, Math.max(30, Math.round(num)))
+      : MAX_REMEMBER_DAYS;
   return { days, ttlMs: days * 24 * 60 * 60 * 1000 };
 }
 
@@ -446,7 +465,7 @@ export function setDeviceRememberCookie(
   token: string,
   ttlMs = DEVICE_REMEMBER_TTL_MS
 ): void {
-  const maxAgeSec = Math.floor(ttlMs / 1000);
+  const maxAgeSec = Math.max(60, Math.min(BROWSER_COOKIE_MAX_AGE_SEC, Math.floor(ttlMs / 1000)));
   const encoded = encodeURIComponent(token);
   const attrs = isHttpsReq(req)
     ? `Path=/; Max-Age=${maxAgeSec}; HttpOnly; Secure; SameSite=None; Partitioned`

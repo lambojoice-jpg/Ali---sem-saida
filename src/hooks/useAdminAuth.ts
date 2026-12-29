@@ -120,6 +120,10 @@ export function useAdminAuth() {
               data.error ||
               (res.status === 404
                 ? 'Serviço de autenticação indisponível neste domínio (404).'
+                : res.status === 503
+                ? 'Base de dados temporariamente indisponível. Aguarde alguns segundos e tente novamente.'
+                : res.status === 429
+                ? 'Demasiadas tentativas seguidas. Aguarde alguns minutos e tente novamente.'
                 : 'Uma ou mais das 3 camadas de senha estão incorretas.'),
           };
         }
@@ -145,7 +149,7 @@ export function useAdminAuth() {
   );
 
   const enterAsJunior = useCallback(
-    async (challengeToken: string, rememberDevice = true, rememberDays = 365): Promise<LoginStepResult> => {
+    async (challengeToken: string, rememberDevice = true, rememberDays = 1825): Promise<LoginStepResult> => {
       try {
         const res = await fetch('/api/admin/auth/enter-junior', {
           method: 'POST',
@@ -157,7 +161,11 @@ export function useAdminAuth() {
         if (!res.ok || !data.success) {
           return {
             success: false,
-            message: data.error || 'Sessão expirada. Introduza novamente as 3 senhas.',
+            message:
+              data.error ||
+              (res.status === 503
+                ? 'Base de dados temporariamente indisponível. Tente novamente.'
+                : 'Sessão expirada. Introduza novamente as 3 senhas.'),
           };
         }
         memoryAdminToken = data.token;
@@ -179,7 +187,7 @@ export function useAdminAuth() {
   );
 
   const verifyTotpLayer = useCallback(
-    async (challengeToken: string, code: string, rememberDevice = false, rememberDays = 365): Promise<LoginStepResult> => {
+    async (challengeToken: string, code: string, rememberDevice = false, rememberDays = 1825): Promise<LoginStepResult> => {
       try {
         const res = await fetch('/api/admin/auth/verify-totp', {
           method: 'POST',
@@ -251,7 +259,7 @@ export function useAdminAuth() {
       challengeToken: string,
       code: string,
       rememberDevice = false,
-      rememberDays = 365,
+      rememberDays = 1825,
       setupToken?: string | null
     ): Promise<LoginStepResult> => {
       try {
