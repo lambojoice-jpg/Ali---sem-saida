@@ -680,6 +680,10 @@ function resolveRememberTtlMs(rememberDays?: unknown): { days: number; ttlMs: nu
 let cachedState: StoreState | null = null;
 let cachedStateIsFallback = false;
 let lastExternalLoadAt = 0;
+// Coalesce simultaneous public reads within one warm function instance.
+// Generation checks prevent an older read from replacing a state written meanwhile.
+let externalReadGeneration = 0;
+let externalReadInFlight: { generation: number; promise: Promise<ExternalLoadResult> } | null = null;
 const revokedTokens = new Set<string>();
 const orderIdempotencyMap = new Map<string, any>();
 
@@ -1564,7 +1568,32 @@ async function loadState(forceExternalRefresh = false): Promise<StoreState> {
       lastLoadError = null;
       return cachedState;
     }
-    const external = await loadFromExternalBackend();
+    let external: ExternalLoadResult;
+    if (!forceExternalRefresh) {
+      const generation = externalReadGeneration;
+      let pending = externalReadInFlight?.generation === generation
+        ? externalReadInFlight.promise
+        : null;
+      if (!pending) {
+        pending = loadFromExternalBackend();
+        externalReadInFlight = { generation, promise: pending };
+      }
+      try {
+        external = await pending;
+      } finally {
+        if (externalReadInFlight?.promise === pending) {
+          externalReadInFlight = null;
+        }
+      }
+      // A write began or completed while this read was in flight. Never let
+      // the older Redis snapshot overwrite the newer in-memory state.
+      if (generation !== externalReadGeneration) {
+        if (cachedState && !cachedStateIsFallback) return cachedState;
+        return loadState(true);
+      }
+    } else {
+      external = await loadFromExternalBackend();
+    }
     if (external.ok) {
       lastExternalLoadAt = now;
       lastLoadError = null;
@@ -1647,6 +1676,9 @@ async function persistState(state: StoreState, actionLabel = 'MUTATION'): Promis
     throw new Error('Base de dados temporariamente indisponível — operação bloqueada para proteger os dados guardados.');
   }
 
+  // Invalidate any public read that started before this mutation.
+  if (cfg.kind !== 'none') externalReadGeneration += 1;
+
   const prevVersion = state.version || 0;
   const prevUpdatedAt = state.updatedAt;
   const nextVersion = prevVersion + 1;
@@ -1660,6 +1692,7 @@ async function persistState(state: StoreState, actionLabel = 'MUTATION'): Promis
       // Roll back metadata and invalidate in-memory cache so dirty unpersisted state is never served
       state.version = prevVersion;
       state.updatedAt = prevUpdatedAt;
+      externalReadGeneration += 1;
       cachedState = null;
       cachedStateIsFallback = false;
       lastExternalLoadAt = 0;
@@ -1670,6 +1703,7 @@ async function persistState(state: StoreState, actionLabel = 'MUTATION'): Promis
     }
   }
 
+  if (cfg.kind !== 'none') externalReadGeneration += 1;
   cachedState = state;
   cachedStateIsFallback = false;
   lastExternalLoadAt = Date.now();
