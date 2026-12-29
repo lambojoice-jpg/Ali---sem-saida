@@ -106,7 +106,7 @@
       ]
     },
     {
-      "source": "/api/(catalog|products|store-status|health|orders/track/.*)",
+      "source": "/api/(store-status|health|orders/track/.*)",
       "headers": [
         { "key": "Cache-Control", "value": "private, no-store, no-cache, must-revalidate" },
         { "key": "Pragma", "value": "no-cache" },
