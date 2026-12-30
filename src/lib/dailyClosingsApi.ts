@@ -221,3 +221,60 @@ export async function confirmDailyClosingServer(params: {
     };
   }
 }
+
+export async function deleteOrdersForDayServer(businessDate: string): Promise<{
+  ok: boolean;
+  deletedCount?: number;
+  remainingOrders?: number;
+  message?: string;
+  error?: string;
+  status?: number;
+}> {
+  const headers = getAdminAuthHeaders();
+  if (!headers.Authorization) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Sessão administrativa expirada. Autentique-se novamente para eliminar os pedidos.',
+    };
+  }
+
+  try {
+    const res = await fetch('/api/admin/daily-closings/delete-orders', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...headers,
+      },
+      body: JSON.stringify({
+        businessDate,
+        confirmDelete: true,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('semsaida:admin_session_expired'));
+    }
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error: data?.error || `Não foi possível eliminar os pedidos do dia (HTTP ${res.status}).`,
+      };
+    }
+
+    return {
+      ok: true,
+      deletedCount: Number(data?.deletedCount ?? 0),
+      remainingOrders: Number(data?.remainingOrders ?? 0),
+      message: data?.message,
+      status: res.status,
+    };
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      error: 'Sem ligação ao servidor. A eliminação requer ligação ativa ao servidor.',
+    };
+  }
+}

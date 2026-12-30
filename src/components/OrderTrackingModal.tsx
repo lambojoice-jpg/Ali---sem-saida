@@ -230,7 +230,7 @@ export const OrderTrackingModal: React.FC<OrderTrackingModalProps> = ({
         className="bg-white w-full max-w-2xl rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[94vh] flex flex-col animate-in slide-in-from-bottom duration-300"
       >
         {/* Top Header */}
-        <div className="bg-[#70375E] text-white px-5 py-4 flex items-center justify-between shrink-0 shadow-md">
+        <div className="bg-gradient-to-r from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] text-white px-5 py-4 flex items-center justify-between shrink-0 shadow-md">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center text-white border border-white/20">
               <Navigation className="w-5 h-5 text-[#ECA172] animate-pulse" />

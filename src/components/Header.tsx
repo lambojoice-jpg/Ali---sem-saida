@@ -60,7 +60,7 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header id="app-main-header" className="sticky top-0 z-40 bg-white/85 backdrop-blur-xl border-b border-gray-100/80 shadow-[0_4px_25px_rgba(112,55,94,0.04)] transition-all">
       {/* Top micro bar with official delivery banner and official social networks */}
-      <div className="bg-gradient-to-r from-[#70375E] via-[#5D2B4E] to-[#70375E] text-white px-3 py-1.5 text-[11px] font-medium flex items-center justify-between gap-2 border-b border-white/10">
+      <div className="bg-gradient-to-r from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] text-white px-3 py-1.5 text-[11px] font-medium flex items-center justify-between gap-2 border-b border-white/15">
         <div className="flex items-center gap-1.5 truncate">
           <Sparkles className="w-3.5 h-3.5 text-[#ECA172] shrink-0 animate-pulse" />
           <span className="truncate tracking-tight">Entregas rápidas em Luanda • Morro Bento &amp; São Paulo</span>

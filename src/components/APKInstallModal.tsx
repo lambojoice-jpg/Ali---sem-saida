@@ -42,7 +42,7 @@ export const APKInstallModal: React.FC<APKInstallModalProps> = ({ isOpen, onClos
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header com Identidade Visual Oficial Ali Sem Saída */}
-        <div className="bg-gradient-to-r from-[#70375E] via-[#5D2B4E] to-[#70375E] text-white p-5 sm:p-6 relative overflow-hidden shrink-0">
+        <div className="bg-gradient-to-r from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] text-white p-5 sm:p-6 relative overflow-hidden shrink-0">
           <button
             type="button"
             onClick={onClose}
@@ -75,7 +75,7 @@ export const APKInstallModal: React.FC<APKInstallModalProps> = ({ isOpen, onClos
               onClick={() => setActiveTab('direct')}
               className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${
                 activeTab === 'direct'
-                  ? 'bg-white text-[#70375E] shadow-sm'
+                  ? 'bg-white text-[#9E0B55] shadow-sm'
                   : 'bg-white/10 text-white/85 hover:bg-white/15'
               }`}
             >

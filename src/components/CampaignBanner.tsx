@@ -20,6 +20,7 @@ export const CampaignBanner: React.FC<CampaignBannerProps> = ({ campaigns }) => 
   const activeCampaigns = useMemo(() => campaigns.filter((c) => c.isActive), [campaigns]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [showMedia, setShowMedia] = useState(false);
+  const [failedMediaUrl, setFailedMediaUrl] = useState<string | null>(null);
 
   useEffect(() => {
     if (activeCampaigns.length <= 1) return;
@@ -40,7 +41,8 @@ export const CampaignBanner: React.FC<CampaignBannerProps> = ({ campaigns }) => 
   if (activeCampaigns.length === 0) return null;
 
   const current = activeCampaigns[activeIndex] || activeCampaigns[0];
-  const bgColor = current.bgColor || '#70375E';
+  const rawBg = (current.bgColor || '').trim();
+  const bgColor = !rawBg || /^#(70375E|5D2B4E|5F2B4E|451B38)$/i.test(rawBg) ? '#9E0B55' : rawBg;
   const textColor = current.textColor || '#FFFFFF';
   const hasMedia = current.mediaType !== 'none' && Boolean(current.mediaUrl?.trim());
   const campaignMedia =
@@ -148,21 +150,28 @@ export const CampaignBanner: React.FC<CampaignBannerProps> = ({ campaigns }) => 
                 href={current.linkUrl || undefined}
                 target={current.linkUrl ? '_blank' : undefined}
                 rel={current.linkUrl ? 'noopener noreferrer' : undefined}
-                className="block relative"
+                className="block relative bg-black/60"
               >
-                <img
-                  src={current.mediaUrl}
-                  alt={current.title}
-                  className="w-full max-h-[340px] object-cover"
-                />
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent p-3 sm:p-4 text-white">
-                  <p className="text-xs sm:text-sm font-black">{current.title}</p>
+                {failedMediaUrl === current.mediaUrl ? (
+                  <div className="py-10 px-4 text-center text-white/90 text-xs font-semibold">
+                    Não foi possível carregar a imagem desta campanha agora.
+                  </div>
+                ) : (
+                  <img
+                    src={current.mediaUrl}
+                    alt={current.title}
+                    onError={() => setFailedMediaUrl(current.mediaUrl || null)}
+                    className="w-full max-h-[420px] object-contain mx-auto bg-black/60"
+                  />
+                )}
+                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent p-3 sm:p-4 text-white pointer-events-none">
+                  <p className="text-xs sm:text-sm font-black drop-shadow-sm">{current.title}</p>
                 </div>
               </a>
             )}
 
             {current.mediaType === 'video' && campaignMedia && (
-              <div className="aspect-video w-full max-h-[340px] bg-black">
+              <div className="aspect-video w-full max-h-[380px] bg-black">
                 {campaignMedia.mode === 'iframe' ? (
                   <iframe
                     src={campaignMedia.src}
@@ -184,7 +193,7 @@ export const CampaignBanner: React.FC<CampaignBannerProps> = ({ campaigns }) => 
                       href={campaignMedia.originalUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-4 py-2 rounded-xl bg-white text-[#70375E] font-bold text-xs inline-flex items-center gap-2"
+                      className="px-4 py-2 rounded-xl bg-white text-[#9E0B55] font-bold text-xs inline-flex items-center gap-2"
                     >
                       <Play className="w-4 h-4" />
                       <span>{campaignMedia.actionLabel}</span>

@@ -57,7 +57,7 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
         className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col animate-in slide-in-from-bottom duration-300"
       >
         {/* Header */}
-        <div className="bg-[#70375E] text-white px-5 py-4 flex items-center justify-between shrink-0 shadow-md">
+        <div className="bg-gradient-to-r from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] text-white px-5 py-4 flex items-center justify-between shrink-0 shadow-md">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center text-white border border-white/20">
               <ShoppingBag className="w-5 h-5 text-[#ECA172]" />

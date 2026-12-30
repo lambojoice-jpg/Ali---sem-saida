@@ -137,12 +137,30 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     setLayer3('');
     setChallengeToken(result.challengeToken);
     setMatchedManagerName(result.managerName || 'Gestor Júnior');
-    setTotpEnabled(Boolean(result.totpEnabled));
+    const isTotpAlreadyBound = Boolean(result.totpEnabled);
+    setTotpEnabled(isTotpAlreadyBound);
     setRoleView('master');
     setSuccessMsg(result.message);
     requestAnimationFrame(() => {
       bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     });
+
+    // If Google Authenticator is not yet permanently bound, display the QR Code right away
+    if (!isTotpAlreadyBound) {
+      setIsLoading(true);
+      const setupRes = await startInitialMasterTotpFn(result.challengeToken);
+      setIsLoading(false);
+      if (setupRes.success && setupRes.qrDataUrl) {
+        setSetupQr(setupRes.qrDataUrl);
+        setSetupSecret(setupRes.secret || null);
+        setSetupToken(setupRes.setupToken || null);
+        setSetupCode('');
+      } else if (setupRes.totpAlreadyEnabled) {
+        setTotpEnabled(true);
+      } else if (setupRes.error) {
+        showError(setupRes.error);
+      }
+    }
   };
 
   const handleEnterJunior = async () => {
@@ -253,7 +271,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="bg-gradient-to-r from-[#70375E] via-[#5F2B4E] to-[#451B38] text-white p-5 sm:p-6 relative shrink-0">
+        <div className="bg-gradient-to-r from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] text-white p-5 sm:p-6 relative shrink-0">
           <button
             type="button"
             onClick={resetAndClose}
@@ -551,7 +569,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                   <form onSubmit={handleMasterTotpSubmit} className="space-y-2.5">
                     <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
                       <Smartphone className="w-3.5 h-3.5" />
-                      <span>Código de 6 dígitos do Google Authenticator:</span>
+                      <span>Google Authenticator vinculado • Digite o código de 6 dígitos:</span>
                     </div>
                     <input
                       type="text"
@@ -626,7 +644,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                         </div>
                       )}
                       <p className="text-[11px] text-gray-600 text-center">
-                        Leia este QR Code no <strong>Google Authenticator</strong> e introduza o código de 6 dígitos abaixo.
+                        Leia este QR Code no <strong>Google Authenticator</strong> e introduza o código de 6 dígitos abaixo. Esta vinculação é <strong>permanente</strong> — nas próximas vezes (inclusive noutro navegador) só precisará do código de 6 dígitos.
                       </p>
                     </div>
                     <input

@@ -21,6 +21,7 @@ import {
   buildDailyClosingSnapshotPayload,
   computeDailyClosingPreview,
   computeDailyClosingReconciliation,
+  filterOrdersByBusinessDate,
   getTodayLuandaDate,
   isValidBusinessDate,
 } from '../src/utils/dailyClosing';
@@ -1251,6 +1252,52 @@ export function confirmDailyClosing(opts: {
 
   const preview = computeDailyClosingPreview(s.orders, businessDate, record, s.dailyClosings);
   return { ok: true, closing: record, preview };
+}
+
+export function deleteOrdersForBusinessDate(opts: {
+  businessDate: string;
+  actor: { managerId: string; name: string; role: AdminRole };
+}):
+  | { ok: true; deletedCount: number; remainingOrders: number; businessDate: string }
+  | { ok: false; status: number; error: string } {
+  const { businessDate, actor } = opts;
+  if (!isValidBusinessDate(businessDate)) {
+    return { ok: false, status: 400, error: 'Data inválida. Utilize o formato AAAA-MM-DD.' };
+  }
+  const today = getTodayLuandaDate();
+  if (businessDate > today) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Não é possível eliminar pedidos de uma data futura (${businessDate}).`,
+    };
+  }
+
+  const s = getStoreState();
+  const toDelete = filterOrdersByBusinessDate(s.orders, businessDate);
+  const toDeleteIds = new Set(toDelete.map((o) => o.id));
+  const prevCount = s.orders.length;
+
+  if (toDeleteIds.size > 0) {
+    s.orders = s.orders.filter((o) => !toDeleteIds.has(o.id));
+    persistState(s);
+  }
+
+  const deletedCount = prevCount - s.orders.length;
+  addAuditLog({
+    managerId: actor.managerId,
+    managerName: actor.name,
+    role: actor.role,
+    action: 'DAILY_ORDERS_DELETED',
+    details: `Eliminou ${deletedCount} pedido(s) e respetivos dados do dia ${businessDate} no Fecho do Dia`,
+  });
+
+  return {
+    ok: true,
+    deletedCount,
+    remainingOrders: s.orders.length,
+    businessDate,
+  };
 }
 
 export function recordDailyClosingTamperAttempt(opts: {

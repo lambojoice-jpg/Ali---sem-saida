@@ -46,7 +46,7 @@ export const BannerFormModal: React.FC<BannerFormModalProps> = ({
     bannerToEdit?.categoryTarget || 'eletrodomesticos'
   );
   const [bgGradient, setBgGradient] = useState(
-    bannerToEdit?.bgGradient || 'from-[#70375E] via-[#5D2C4E] to-[#451B38]'
+    bannerToEdit?.bgGradient || 'from-[#8F0A4F] via-[#C20E6D] to-[#6E063C]'
   );
   const [isActive, setIsActive] = useState(bannerToEdit?.isActive ?? true);
 
@@ -58,13 +58,14 @@ export const BannerFormModal: React.FC<BannerFormModalProps> = ({
     height: number;
   } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [previewFailedUrl, setPreviewFailedUrl] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
 
   const gradientOptions = [
-    { label: 'Vinho Sem Saída (Identidade)', value: 'from-[#70375E] via-[#5D2C4E] to-[#451B38]' },
+    { label: 'Rosa Oficial Ali Sem Saída', value: 'from-[#8F0A4F] via-[#C20E6D] to-[#6E063C]' },
     { label: 'Azul Executivo / Escolar', value: 'from-[#1E3A8A] via-[#1E40AF] to-[#3B82F6]' },
     { label: 'Verde Esmeralda / Casa', value: 'from-[#065F46] via-[#047857] to-[#10B981]' },
     { label: 'Laranja / Pêssego Destaque', value: 'from-[#C2410C] via-[#EA580C] to-[#F97316]' },
@@ -144,7 +145,7 @@ export const BannerFormModal: React.FC<BannerFormModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="bg-gradient-to-r from-[#70375E] via-[#5D2C4E] to-[#451B38] text-white p-4 sm:p-5 flex items-center justify-between shrink-0">
+        <div className="bg-gradient-to-r from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] text-white p-4 sm:p-5 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-white/15 flex items-center justify-center shadow-inner">
               <Megaphone className="w-5 h-5 text-[#ECA172]" />
@@ -270,45 +271,62 @@ export const BannerFormModal: React.FC<BannerFormModalProps> = ({
               <span>Pré-visualização do Banner na Loja:</span>
             </span>
 
-            <div
-              className={`rounded-2xl overflow-hidden shadow-md relative min-h-[140px] flex flex-col justify-between p-4 text-white bg-gradient-to-r ${bgGradient}`}
-            >
-              {imageUrl && (
+            {(() => {
+              const previewImageUrl = imageUrl.trim();
+              const hasPreviewImage = Boolean(previewImageUrl && previewFailedUrl !== previewImageUrl);
+              const previewGradient =
+                !bgGradient || /#(70375E|5D2C4E|5A2548|451B38|401633)/i.test(bgGradient)
+                  ? 'from-[#8F0A4F] via-[#C20E6D] to-[#6E063C]'
+                  : bgGradient;
+
+              return (
                 <div
-                  className="absolute inset-0 bg-cover bg-center opacity-30 mix-blend-overlay pointer-events-none"
-                  style={{ backgroundImage: `url(${imageUrl})` }}
-                />
-              )}
+                  className={`rounded-2xl overflow-hidden shadow-md relative min-h-[180px] flex flex-col justify-between p-4 sm:p-5 text-white bg-gradient-to-r ${previewGradient}`}
+                >
+                  {hasPreviewImage && (
+                    <>
+                      <img
+                        src={previewImageUrl}
+                        alt={title || 'Pré-visualização do banner'}
+                        onError={() => setPreviewFailedUrl(previewImageUrl)}
+                        className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/35 to-black/15 pointer-events-none" />
+                      <div className="absolute inset-0 bg-gradient-to-r from-black/55 via-black/20 to-transparent pointer-events-none" />
+                    </>
+                  )}
 
-              <div className="relative z-10 flex items-start justify-between gap-2">
-                <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 backdrop-blur-xs px-2.5 py-0.5 rounded-full">
-                  {badgeText || 'PROMOÇÃO'}
-                </span>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500 text-white">
-                  {isActive ? 'Activo' : 'Rascunho'}
-                </span>
-              </div>
+                  <div className="relative z-10 flex items-start justify-between gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 backdrop-blur-xs px-2.5 py-0.5 rounded-full border border-white/20">
+                      {badgeText || 'PROMOÇÃO'}
+                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500 text-white">
+                      {isActive ? 'Activo' : 'Rascunho'}
+                    </span>
+                  </div>
 
-              <div className="relative z-10 my-2">
-                <h4 className="text-base sm:text-lg font-black text-white leading-tight">
-                  {title || 'Título do seu anúncio aqui'}
-                </h4>
-                <p className="text-xs text-white/90 line-clamp-2 mt-0.5">
-                  {subtitle || 'Subtítulo com frase de impacto e detalhes das entregas em Luanda'}
-                </p>
-              </div>
+                  <div className="relative z-10 my-2">
+                    <h4 className="text-base sm:text-lg font-black text-white leading-tight drop-shadow-md">
+                      {title || 'Título do seu anúncio aqui'}
+                    </h4>
+                    <p className="text-xs text-white/95 line-clamp-2 mt-0.5 drop-shadow-sm">
+                      {subtitle || 'Subtítulo com frase de impacto e detalhes das entregas em Luanda'}
+                    </p>
+                  </div>
 
-              <div className="relative z-10 flex items-center justify-between text-xs pt-2 border-t border-white/20">
-                <span className="font-black bg-white text-[#70375E] px-3 py-1 rounded-lg shadow-xs">
-                  {buttonText || 'Ver Ofertas'}
-                </span>
-                {categoryTarget && (
-                  <span className="text-[11px] text-white/80 capitalize">
-                    Destino: {categoryTarget}
-                  </span>
-                )}
-              </div>
-            </div>
+                  <div className="relative z-10 flex items-center justify-between text-xs pt-2 border-t border-white/20">
+                    <span className="font-black bg-white text-[#9E0B55] px-3 py-1 rounded-lg shadow-xs">
+                      {buttonText || 'Ver Ofertas'}
+                    </span>
+                    {categoryTarget && (
+                      <span className="text-[11px] text-white/90 capitalize drop-shadow-sm">
+                        Destino: {categoryTarget}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* 2. TEXTOS DA PUBLICIDADE */}

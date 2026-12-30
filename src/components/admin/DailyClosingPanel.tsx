@@ -13,12 +13,14 @@ import {
   Printer,
   RefreshCw,
   ShieldCheck,
+  Trash2,
   TrendingUp,
 } from 'lucide-react';
 import { formatKwanza } from '../../config/storeConfig';
 import {
   confirmDailyClosingServer,
   DailyClosingWithReconciliation,
+  deleteOrdersForDayServer,
   fetchDailyClosingPreview,
   fetchDailyClosingsHistory,
 } from '../../lib/dailyClosingsApi';
@@ -78,6 +80,9 @@ export const DailyClosingPanel: React.FC<DailyClosingPanelProps> = ({
 
   const [notes, setNotes] = useState<string>('');
   const [pendingConfirmStep, setPendingConfirmStep] = useState<boolean>(false);
+  const [deleteOrdersOnClose, setDeleteOrdersOnClose] = useState<boolean>(false);
+  const [pendingDeleteOrdersStep, setPendingDeleteOrdersStep] = useState<boolean>(false);
+  const [deletingOrders, setDeletingOrders] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -115,6 +120,8 @@ export const DailyClosingPanel: React.FC<DailyClosingPanelProps> = ({
 
   useEffect(() => {
     setPendingConfirmStep(false);
+    setDeleteOrdersOnClose(false);
+    setPendingDeleteOrdersStep(false);
     setActionError(null);
     void loadPreview(selectedDate);
   }, [selectedDate, loadPreview]);
@@ -173,7 +180,33 @@ export const DailyClosingPanel: React.FC<DailyClosingPanelProps> = ({
         return;
       }
       setPendingConfirmStep(false);
+      const shouldAlsoDeleteOrders = deleteOrdersOnClose;
+      setDeleteOrdersOnClose(false);
       setNotes('');
+
+      if (shouldAlsoDeleteOrders) {
+        const delRes = await deleteOrdersForDayServer(selectedDate);
+        if (delRes.ok) {
+          removeOrdersFromLocalCache(selectedDate);
+          if (onRefreshOrders) {
+            await onRefreshOrders();
+          }
+          await loadPreview(selectedDate);
+          await loadHistory({
+            from: filterFrom || undefined,
+            to: filterTo || undefined,
+          });
+          showNotification(
+            `Fecho do dia ${selectedDate} selado e ${delRes.deletedCount || 0} pedido(s)/dados desse dia eliminados!`,
+            'success'
+          );
+          return;
+        }
+        setActionError(
+          `Fecho selado, mas não foi possível eliminar os pedidos: ${delRes.error || 'erro desconhecido'}.`
+        );
+      }
+
       if (result.preview) {
         setPreview(result.preview);
       } else {
@@ -189,6 +222,58 @@ export const DailyClosingPanel: React.FC<DailyClosingPanelProps> = ({
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const removeOrdersFromLocalCache = (businessDate: string) => {
+    if (typeof window === 'undefined') return;
+    try {
+      const storageKey = 'semsaida_orders_client_v2';
+      const raw = window.localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const toRemoveIds = new Set(
+            filterOrdersByBusinessDate(parsed as Order[], businessDate).map((o) => o.id)
+          );
+          const filtered = parsed.filter((o: Order) => !toRemoveIds.has(o.id));
+          window.localStorage.setItem(storageKey, JSON.stringify(filtered));
+        }
+      }
+      window.dispatchEvent(new CustomEvent('semsaida:orders_updated'));
+    } catch {
+      // ignore local cache errors
+    }
+  };
+
+  const handleDeleteDayOrders = async () => {
+    if (deletingOrders || isFutureDate) return;
+    setDeletingOrders(true);
+    setActionError(null);
+    try {
+      const res = await deleteOrdersForDayServer(selectedDate);
+      if (!res.ok) {
+        setActionError(res.error || 'Não foi possível eliminar os pedidos e dados deste dia.');
+        return;
+      }
+      setPendingDeleteOrdersStep(false);
+      removeOrdersFromLocalCache(selectedDate);
+      if (onRefreshOrders) {
+        await onRefreshOrders();
+      }
+      await Promise.all([
+        loadPreview(selectedDate),
+        loadHistory({
+          from: filterFrom || undefined,
+          to: filterTo || undefined,
+        }),
+      ]);
+      showNotification(
+        res.message || `Pedidos e dados de ${selectedDate} eliminados com sucesso.`,
+        'success'
+      );
+    } finally {
+      setDeletingOrders(false);
     }
   };
 
@@ -697,14 +782,33 @@ export const DailyClosingPanel: React.FC<DailyClosingPanelProps> = ({
                   <strong className="text-amber-700">
                     {formatKwanza(stats.totalPendingPayment)}
                   </strong>
-                  . Após confirmação, o registo não poderá ser alterado ou apagado.
+                  . Após confirmação, o registo do fecho não poderá ser alterado ou apagado.
                 </p>
               </div>
+              {ordersForSelectedDate.length > 0 && (
+                <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-rose-50 border border-rose-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={deleteOrdersOnClose}
+                    onChange={(e) => setDeleteOrdersOnClose(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-rose-700 rounded shrink-0 cursor-pointer"
+                  />
+                  <span className="text-[11px] leading-snug text-rose-900">
+                    <strong className="block">
+                      Eliminar também os {ordersForSelectedDate.length} pedido(s) e dados de clientes de {selectedDate}
+                    </strong>
+                    O resumo contabilístico do fecho fica guardado no histórico, mas os pedidos individuais e dados pessoais desse dia são apagados permanentemente.
+                  </span>
+                </label>
+              )}
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   disabled={submitting}
-                  onClick={() => setPendingConfirmStep(false)}
+                  onClick={() => {
+                    setPendingConfirmStep(false);
+                    setDeleteOrdersOnClose(false);
+                  }}
                   className="px-4 py-2 rounded-xl bg-white border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50"
                 >
                   Cancelar
@@ -713,10 +817,26 @@ export const DailyClosingPanel: React.FC<DailyClosingPanelProps> = ({
                   type="button"
                   disabled={!canConfirmClosing}
                   onClick={handleConfirmClosing}
-                  className="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black flex items-center gap-1.5 disabled:opacity-50"
+                  className={`px-5 py-2 rounded-xl text-white text-xs font-black flex items-center gap-1.5 disabled:opacity-50 ${
+                    deleteOrdersOnClose
+                      ? 'bg-rose-700 hover:bg-rose-800'
+                      : 'bg-emerald-700 hover:bg-emerald-800'
+                  }`}
                 >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>{submitting ? 'A selar fecho...' : 'Selar e Guardar Permanentemente'}</span>
+                  {deleteOrdersOnClose ? (
+                    <Trash2 className="w-4 h-4" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4" />
+                  )}
+                  <span>
+                    {submitting
+                      ? deleteOrdersOnClose
+                        ? 'A selar fecho e eliminar pedidos...'
+                        : 'A selar fecho...'
+                      : deleteOrdersOnClose
+                      ? 'Selar Fecho e Eliminar Pedidos do Dia'
+                      : 'Selar e Guardar Permanentemente'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -726,14 +846,74 @@ export const DailyClosingPanel: React.FC<DailyClosingPanelProps> = ({
 
       {/* Listagem Consolidada dos Pedidos da Data Selecionada */}
       <div className="bg-white rounded-3xl p-5 border border-gray-200 shadow-xs space-y-3">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h3 className="text-sm font-black text-gray-900">
-            Pedidos Consolidados de {selectedDate} ({ordersForSelectedDate.length})
-          </h3>
-          <span className="text-[11px] text-gray-500">
-            Ordens criadas nesta data operacional (África/Luanda)
-          </span>
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div>
+            <h3 className="text-sm font-black text-gray-900">
+              Pedidos Consolidados de {selectedDate} ({ordersForSelectedDate.length})
+            </h3>
+            <span className="text-[11px] text-gray-500">
+              Ordens criadas nesta data operacional (África/Luanda)
+            </span>
+          </div>
+          {ordersForSelectedDate.length > 0 && !isFutureDate && !pendingDeleteOrdersStep && (
+            <button
+              type="button"
+              onClick={() => {
+                setActionError(null);
+                setPendingDeleteOrdersStep(true);
+              }}
+              className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-1.5 transition"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Eliminar Pedidos e Dados do Dia</span>
+            </button>
+          )}
         </div>
+
+        {pendingDeleteOrdersStep && ordersForSelectedDate.length > 0 && (
+          <div className="p-4 rounded-2xl bg-rose-50 border border-rose-300 space-y-3">
+            <div className="flex items-start gap-2.5 text-xs text-rose-900">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-black">
+                  Confirma a eliminação permanente dos pedidos de {selectedDate}?
+                </p>
+                <p>
+                  Serão removidos <strong>{ordersForSelectedDate.length} pedido(s)</strong> e respetivos dados de clientes desta data no servidor e neste painel. Esta ação fica registada na auditoria e não pode ser desfeita.
+                  {preview.isClosed ? ' O resumo financeiro selado do fecho permanece guardado no histórico.' : ''}
+                </p>
+              </div>
+            </div>
+            {actionError && (
+              <div className="text-xs font-bold text-rose-800 bg-white/80 px-3 py-2 rounded-xl border border-rose-200">
+                {actionError}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingOrders}
+                onClick={() => setPendingDeleteOrdersStep(false)}
+                className="px-4 py-2 rounded-xl bg-white border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingOrders}
+                onClick={handleDeleteDayOrders}
+                className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-black flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>
+                  {deletingOrders
+                    ? 'A eliminar pedidos...'
+                    : `Confirmar Eliminação (${ordersForSelectedDate.length})`}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {ordersForSelectedDate.length === 0 ? (
           <p className="text-xs text-gray-500 py-6 text-center">

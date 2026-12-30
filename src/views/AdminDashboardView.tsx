@@ -528,7 +528,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   return (
     <div id="admin-dashboard-root" className="min-h-screen bg-[#F8F6F7] pb-28">
       {/* Top Banner do Administrador */}
-      <div className="bg-gradient-to-r from-[#70375E] via-[#5A2548] to-[#401633] text-white py-6 px-4 sm:px-8 border-b border-[#E27B88]/20 shadow-md">
+      <div className="bg-gradient-to-r from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] text-white py-6 px-4 sm:px-8 border-b border-[#FF5FA8]/25 shadow-md">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <div
@@ -664,7 +664,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
         {/* Live New Order Notification Banner */}
         {newOrderAlert && (
-          <div className="p-4 bg-gradient-to-r from-[#70375E] to-[#984274] text-white rounded-2xl shadow-xl border border-[#ECA172]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fade-in">
+          <div className="p-4 bg-gradient-to-r from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] text-white rounded-2xl shadow-xl border border-[#FF5FA8]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fade-in">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-[#ECA172] text-[#2D1429] flex items-center justify-center shrink-0">
                 <BellRing className="w-5 h-5 animate-bounce" />
@@ -1894,18 +1894,32 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 >
                   {/* Banner Preview Card */}
                   <div
-                    className={`p-5 text-white bg-gradient-to-r ${b.bgGradient || 'from-[#70375E] to-[#451B38]'} relative min-h-[160px] flex flex-col justify-between overflow-hidden`}
+                    className={`p-5 text-white bg-gradient-to-r ${
+                      !b.bgGradient || /#(70375E|5D2C4E|5A2548|451B38|401633)/i.test(b.bgGradient)
+                        ? 'from-[#8F0A4F] via-[#C20E6D] to-[#6E063C]'
+                        : b.bgGradient
+                    } relative min-h-[180px] flex flex-col justify-between overflow-hidden`}
                   >
                     {/* Background Graphic if Uploaded */}
-                    {b.imageUrl && (
-                      <div
-                        className="absolute inset-0 bg-cover bg-center opacity-30 mix-blend-overlay pointer-events-none"
-                        style={{ backgroundImage: `url(${b.imageUrl})` }}
-                      />
+                    {b.imageUrl?.trim() && (
+                      <>
+                        <img
+                          src={b.imageUrl.trim()}
+                          alt={b.title}
+                          loading="lazy"
+                          decoding="async"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                          className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/35 to-black/15 pointer-events-none" />
+                        <div className="absolute inset-0 bg-gradient-to-r from-black/55 via-black/20 to-transparent pointer-events-none" />
+                      </>
                     )}
 
                     <div className="relative z-10 flex items-start justify-between gap-2">
-                      <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 backdrop-blur-xs px-2.5 py-0.5 rounded-full">
+                      <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 backdrop-blur-xs px-2.5 py-0.5 rounded-full border border-white/20">
                         {b.badgeText || 'OFERTA'}
                       </span>
                       <span
@@ -1918,16 +1932,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     </div>
 
                     <div className="relative z-10 my-2">
-                      <h4 className="text-base font-black text-white leading-tight">{b.title}</h4>
-                      <p className="text-xs text-white/85 line-clamp-2 mt-0.5">{b.subtitle}</p>
+                      <h4 className="text-base font-black text-white leading-tight drop-shadow-md">
+                        {b.title}
+                      </h4>
+                      <p className="text-xs text-white/95 line-clamp-2 mt-0.5 drop-shadow-sm">
+                        {b.subtitle}
+                      </p>
                     </div>
 
                     <div className="relative z-10 flex items-center justify-between text-xs pt-2 border-t border-white/20">
-                      <span className="font-bold bg-white text-[#70375E] px-3 py-1 rounded-lg shadow-2xs">
+                      <span className="font-bold bg-white text-[#9E0B55] px-3 py-1 rounded-lg shadow-2xs">
                         {b.buttonText || 'Ver Mais'}
                       </span>
                       {b.categoryTarget && (
-                        <span className="text-[11px] text-white/80 capitalize">
+                        <span className="text-[11px] text-white/90 capitalize drop-shadow-sm">
                           Destino: {b.categoryTarget}
                         </span>
                       )}
@@ -2261,7 +2279,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         {activeTab === 'settings' && (
           <div className="space-y-5 max-w-3xl">
             {/* Box: Acesso Secreto por 10 Cliques na Logo */}
-            <div className="bg-gradient-to-br from-[#70375E] to-[#401633] text-white rounded-3xl p-6 shadow-md space-y-4">
+            <div className="bg-gradient-to-br from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] text-white rounded-3xl p-6 shadow-md space-y-4">
               <div className="flex items-start justify-between gap-4">
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0">

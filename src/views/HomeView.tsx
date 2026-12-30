@@ -74,6 +74,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 }) => {
   const [selectedVideoToPlay, setSelectedVideoToPlay] = useState<PromoVideo | null>(null);
   const [videoFilter, setVideoFilter] = useState<'all' | 'feedback' | 'ali' | 'loja'>('all');
+  const [brokenBannerIds, setBrokenBannerIds] = useState<Record<string, boolean>>({});
 
   const activeBanners = banners.filter((b) => b.isActive);
   const activeVideos = videos.filter((v) => v.isActive);
@@ -143,28 +144,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <span className="text-[10px] font-semibold text-gray-600">Luanda • Angola</span>
       </div>
 
-      {/* Main Hero Promotion Banner - Cinematográfico */}
-      <div className="relative rounded-3xl overflow-hidden bg-gradient-to-br from-[#421b36] via-[#632a51] to-[#3a142e] text-white p-6 sm:p-10 shadow-[0_20px_50px_rgba(112,55,94,0.25)] border border-[#E27B88]/30 group">
+      {/* Main Hero Promotion Banner - Cinematográfico (Rosa Escuro Oficial da Logo) */}
+      <div className="relative rounded-3xl overflow-hidden bg-gradient-to-br from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] text-white p-6 sm:p-10 shadow-[0_20px_50px_rgba(194,14,109,0.35)] border border-[#FF5FA8]/35 group">
         {/* Cinematic specular light sweep */}
-        <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent -translate-x-full animate-shine-sweep pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/12 to-transparent -translate-x-full animate-shine-sweep pointer-events-none" />
 
-        {/* Background decorative luxury auras */}
-        <div className="absolute -right-12 -bottom-12 w-64 h-64 rounded-full bg-[#E27B88]/25 blur-3xl pointer-events-none animate-pulse" />
-        <div className="absolute right-24 -top-12 w-48 h-48 rounded-full bg-[#ECA172]/20 blur-2xl pointer-events-none" />
-        <div className="absolute left-1/4 -bottom-10 w-40 h-40 rounded-full bg-purple-500/15 blur-2xl pointer-events-none" />
+        {/* Background decorative luxury auras matching official logo pink */}
+        <div className="absolute -right-12 -bottom-12 w-64 h-64 rounded-full bg-[#FF3C98]/30 blur-3xl pointer-events-none animate-pulse" />
+        <div className="absolute right-24 -top-12 w-48 h-48 rounded-full bg-[#E4007F]/35 blur-2xl pointer-events-none" />
+        <div className="absolute left-1/4 -bottom-10 w-40 h-40 rounded-full bg-[#FF6FB3]/20 blur-2xl pointer-events-none" />
 
         <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-8">
           <div className="max-w-xl space-y-4">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-[#ECA172] text-[11px] font-black tracking-wider uppercase shadow-sm">
-              <Sparkles className="w-3.5 h-3.5 text-[#ECA172] animate-spin" />
+            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-[#FFE0EE] text-[11px] font-black tracking-wider uppercase shadow-sm">
+              <Sparkles className="w-3.5 h-3.5 text-[#FFD1E6] animate-spin" />
               <span>Abre, Abre, Abre! • Edição Oficial Luanda</span>
             </div>
 
             <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-[1.1] text-white drop-shadow-sm">
-              <span className="sr-only">Ali Sem Saída — </span>A Loja Mais Completa de Luanda <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#ECA172] to-[#E27B88]">na Palma da Sua Mão</span>
+              <span className="sr-only">Ali Sem Saída — </span>A Loja Mais Completa de Luanda <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#FFE3F0] to-[#FFB3D6]">na Palma da Sua Mão</span>
             </h1>
 
-            <p className="text-xs sm:text-sm text-white/90 leading-relaxed font-normal">
+            <p className="text-xs sm:text-sm text-white/95 leading-relaxed font-normal">
               Eletrodomésticos, utensílios de cozinha, pequenos eletrónicos, malas, material escolar, escritório e plásticos com entrega expresso em Luanda e finalização direta pelo WhatsApp.
             </p>
 
@@ -173,7 +174,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 id="hero-explore-btn"
                 onClick={onOpenSearch}
                 data-magnetic="true"
-                className="px-6 py-3 rounded-xl bg-gradient-to-r from-[#E27B88] to-[#d45566] hover:from-[#d86f7c] hover:to-[#be4657] active:scale-95 text-white font-extrabold text-xs sm:text-sm shadow-lg shadow-[#E27B88]/30 flex items-center gap-2 transition duration-200"
+                className="px-6 py-3 rounded-xl bg-white hover:bg-[#FFF0F7] active:scale-95 text-[#9E0B55] font-extrabold text-xs sm:text-sm shadow-lg shadow-black/20 flex items-center gap-2 transition duration-200"
               >
                 <span>Explorar Coleções</span>
                 <ArrowRight className="w-4 h-4" />
@@ -186,7 +187,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 data-magnetic="true"
-                className="px-4 py-3 rounded-xl bg-white/15 hover:bg-white/25 active:scale-95 text-white font-bold text-xs sm:text-sm border border-white/25 flex items-center gap-2 transition duration-200 backdrop-blur-md shadow-sm"
+                className="px-4 py-3 rounded-xl bg-white/18 hover:bg-white/28 active:scale-95 text-white font-bold text-xs sm:text-sm border border-white/30 flex items-center gap-2 transition duration-200 backdrop-blur-md shadow-sm"
               >
                 <WhatsAppIcon className="w-4 h-4 shrink-0" />
                 <span>WhatsApp VIP</span>
@@ -195,22 +196,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <a
                 href={`tel:${STORE_CONFIG.phonePrimary}`}
                 data-magnetic="true"
-                className="px-4 py-3 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white font-semibold text-xs sm:text-sm border border-white/20 flex items-center gap-1.5 transition duration-200"
+                className="px-4 py-3 rounded-xl bg-black/20 hover:bg-black/30 active:scale-95 text-white font-semibold text-xs sm:text-sm border border-white/25 flex items-center gap-1.5 transition duration-200"
                 title="Ligar para a loja: 951 000 202"
               >
-                <Phone className="w-4 h-4 text-[#ECA172]" />
+                <Phone className="w-4 h-4 text-[#FFD1E6]" />
                 <span>951 000 202</span>
               </a>
             </div>
 
             {/* Quick Hero Social Channel Badges */}
-            <div className="pt-2 flex flex-wrap items-center gap-2 text-[11px] text-white/90">
-              <span className="text-[10px] text-white/60 font-bold uppercase tracking-wider">Canais Oficiais:</span>
+            <div className="pt-2 flex flex-wrap items-center gap-2 text-[11px] text-white/95">
+              <span className="text-[10px] text-white/75 font-bold uppercase tracking-wider">Canais Oficiais:</span>
               <a
                 href={STORE_CONFIG.tiktokUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg bg-black/50 hover:bg-black/80 text-white font-semibold flex items-center gap-1.5 transition border border-white/15 text-[11px] shadow-xs"
+                className="px-2.5 py-1 rounded-lg bg-black/35 hover:bg-black/55 text-white font-semibold flex items-center gap-1.5 transition border border-white/20 text-[11px] shadow-xs"
                 title={`TikTok Oficial: ${STORE_CONFIG.tiktok}`}
               >
                 <TikTokIcon className="w-3.5 h-3.5" />
@@ -220,7 +221,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 href={STORE_CONFIG.instagramUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg bg-black/50 hover:bg-black/80 text-white font-semibold flex items-center gap-1.5 transition border border-white/15 text-[11px] shadow-xs"
+                className="px-2.5 py-1 rounded-lg bg-black/35 hover:bg-black/55 text-white font-semibold flex items-center gap-1.5 transition border border-white/20 text-[11px] shadow-xs"
                 title={`Instagram Oficial: ${STORE_CONFIG.instagram}`}
               >
                 <InstagramIcon className="w-3.5 h-3.5 rounded-xs" />
@@ -230,7 +231,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 href={STORE_CONFIG.youtubeUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg bg-black/50 hover:bg-black/80 text-white font-semibold flex items-center gap-1.5 transition border border-white/15 text-[11px] shadow-xs"
+                className="px-2.5 py-1 rounded-lg bg-black/35 hover:bg-black/55 text-white font-semibold flex items-center gap-1.5 transition border border-white/20 text-[11px] shadow-xs"
                 title="YouTube Oficial: @AliKhatoun13"
               >
                 <YouTubeIcon className="w-3.5 h-3.5 rounded-xs" />
@@ -241,7 +242,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 href={STORE_CONFIG.facebookUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg bg-black/50 hover:bg-black/80 text-white font-semibold flex items-center gap-1.5 transition border border-white/15 text-[11px] shadow-xs"
+                className="px-2.5 py-1 rounded-lg bg-black/35 hover:bg-black/55 text-white font-semibold flex items-center gap-1.5 transition border border-white/20 text-[11px] shadow-xs"
                 title="Facebook Oficial: Ali - Sem Saída"
               >
                 <FacebookIcon className="w-3.5 h-3.5" />
@@ -251,13 +252,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
 
           {/* Official Brand Logo Emblem Badge with Luxury Glass Backdrop */}
-          <div className="flex flex-col items-center justify-center p-5 sm:p-6 rounded-3xl bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl text-center shrink-0 self-center">
+          <div className="flex flex-col items-center justify-center p-5 sm:p-6 rounded-3xl bg-white/12 backdrop-blur-xl border border-white/25 shadow-2xl text-center shrink-0 self-center">
             <BrandLogo size="xl" shape="rounded" withRing withShadow className="bg-white p-1.5 shadow-xl transition-transform duration-300 hover:scale-105" />
-            <span className="mt-3 text-xs sm:text-sm font-black tracking-widest uppercase text-[#ECA172]">
+            <span className="mt-3 text-xs sm:text-sm font-black tracking-widest uppercase text-[#FFE0EE]">
               Ali - Sem Saída
             </span>
-            <span className="text-[10px] sm:text-xs text-white/90 font-medium">Loja Oficial em Luanda</span>
-            <div className="mt-2.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-[10px] font-bold flex items-center gap-1">
+            <span className="text-[10px] sm:text-xs text-white/95 font-medium">Loja Oficial em Luanda</span>
+            <div className="mt-2.5 px-3 py-1 rounded-full bg-emerald-500/25 border border-emerald-300/40 text-emerald-100 text-[10px] font-bold flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
               <span>Aberto • Atendimento Imediato</span>
             </div>
@@ -300,22 +301,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </div>
 
       {/* AI Customer Service Banner */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-[#70375E] via-[#853f70] to-[#E27B88] text-white shadow-md flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+      <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] text-white shadow-[0_14px_34px_rgba(194,14,109,0.28)] border border-[#FF5FA8]/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-white/15 backdrop-blur-xs flex items-center justify-center shrink-0 border border-white/20">
-            <Headphones className="w-6 h-6 text-amber-300 animate-pulse" />
+          <div className="w-12 h-12 rounded-xl bg-white/15 backdrop-blur-xs flex items-center justify-center shrink-0 border border-white/25">
+            <Headphones className="w-6 h-6 text-[#FFE0EE] animate-pulse" />
           </div>
           <div>
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 px-2 py-0.5 rounded-full">
                 Atendimento Virtual
               </span>
-              <span className="text-[10px] text-white/80 font-medium">Compras, Lojas &amp; Entregas</span>
+              <span className="text-[10px] text-white/85 font-medium">Compras, Lojas &amp; Entregas</span>
             </div>
             <h3 className="text-sm sm:text-base font-bold text-white mt-0.5">
               Dúvidas sobre encomendas, entregas ou lojas em Luanda?
             </h3>
-            <p className="text-xs text-white/85 line-clamp-1">
+            <p className="text-xs text-white/90 line-clamp-1">
               Atendimento acolhedor da Sem Saída ou contacto direto com os nossos consultores.
             </p>
           </div>
@@ -324,9 +325,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <button
             type="button"
             onClick={onOpenAIAssistant}
-            className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-white text-[#70375E] font-bold text-xs hover:bg-gray-100 active:scale-95 transition shadow-xs flex items-center justify-center gap-1.5 shrink-0"
+            className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-white text-[#9E0B55] font-bold text-xs hover:bg-[#FFF0F7] active:scale-95 transition shadow-xs flex items-center justify-center gap-1.5 shrink-0"
           >
-            <Headphones className="w-3.5 h-3.5 text-[#70375E]" />
+            <Headphones className="w-3.5 h-3.5 text-[#9E0B55]" />
             <span>Falar com o Atendimento</span>
           </button>
         )}
@@ -338,7 +339,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-[#ECA172]" />
-              <span className="text-[10px] font-black uppercase tracking-widest text-[#70375E]/80">
+              <span className="text-[10px] font-black uppercase tracking-widest text-[#9E0B55]/85">
                 Cena 02 • Desejo &amp; Campanhas Especiais
               </span>
             </div>
@@ -346,7 +347,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="bg-[#70375E] text-white p-1.5 rounded-xl shadow-xs">
+            <span className="bg-[#9E0B55] text-white p-1.5 rounded-xl shadow-xs">
               <Megaphone className="w-4 h-4 text-[#ECA172]" />
             </span>
             <div>
@@ -358,53 +359,85 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {activeBanners.map((banner) => (
-              <div
-                key={banner.id}
-                onClick={() => {
-                  if (banner.categoryTarget) {
-                    onSelectCategory(banner.categoryTarget);
-                  } else {
-                    onOpenSearch();
-                  }
-                }}
-                className={`cursor-pointer rounded-3xl p-6 text-white bg-gradient-to-r ${
-                  banner.bgGradient || 'from-[#70375E] via-[#5A2548] to-[#401633]'
-                } shadow-xl hover:shadow-2xl transition-all duration-300 relative overflow-hidden group flex flex-col justify-between min-h-[160px] border border-white/15`}
-              >
-                {/* Specular sheen on banner hover */}
-                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-1000 pointer-events-none" />
+            {activeBanners.map((banner, idx) => {
+              const cleanImageUrl = banner.imageUrl?.trim();
+              const hasValidImage = Boolean(cleanImageUrl && !brokenBannerIds[banner.id]);
+              const isWideBanner = activeBanners.length % 2 === 1 && idx === 0;
+              const gradientClass =
+                !banner.bgGradient ||
+                /#(70375E|5D2C4E|5A2548|451B38|401633)/i.test(banner.bgGradient)
+                  ? 'from-[#8F0A4F] via-[#C20E6D] to-[#6E063C]'
+                  : banner.bgGradient;
 
-                {banner.imageUrl && (
-                  <div
-                    className="absolute inset-0 bg-cover bg-center opacity-30 mix-blend-overlay group-hover:opacity-45 group-hover:scale-105 transition-all duration-700 pointer-events-none"
-                    style={{ backgroundImage: `url(${banner.imageUrl})` }}
-                  />
-                )}
-                <div className="relative z-10 space-y-1.5">
-                  {banner.badgeText && (
-                    <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 backdrop-blur-md px-3 py-0.5 rounded-full inline-block border border-white/20">
-                      {banner.badgeText}
+              return (
+                <div
+                  key={banner.id}
+                  onClick={() => {
+                    if (banner.categoryTarget) {
+                      onSelectCategory(banner.categoryTarget);
+                    } else {
+                      onOpenSearch();
+                    }
+                  }}
+                  className={`cursor-pointer rounded-3xl p-5 sm:p-7 text-white bg-gradient-to-r ${gradientClass} shadow-xl hover:shadow-2xl transition-all duration-300 relative overflow-hidden group flex flex-col justify-between ${
+                    isWideBanner
+                      ? 'md:col-span-2 min-h-[215px] sm:min-h-[250px]'
+                      : 'min-h-[200px] sm:min-h-[225px]'
+                  } border border-white/15`}
+                >
+                  {hasValidImage && (
+                    <>
+                      <img
+                        src={cleanImageUrl}
+                        alt={banner.title}
+                        loading={idx === 0 ? 'eager' : 'lazy'}
+                        decoding="async"
+                        onError={() =>
+                          setBrokenBannerIds((prev) =>
+                            prev[banner.id] ? prev : { ...prev, [banner.id]: true }
+                          )
+                        }
+                        className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700 pointer-events-none"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/35 to-black/15 pointer-events-none" />
+                      <div className="absolute inset-0 bg-gradient-to-r from-black/55 via-black/20 to-transparent pointer-events-none" />
+                    </>
+                  )}
+
+                  {/* Specular sheen on banner hover */}
+                  <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-1000 pointer-events-none" />
+
+                  <div className="relative z-10 space-y-1.5 max-w-xl">
+                    {banner.badgeText && (
+                      <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 backdrop-blur-md px-3 py-0.5 rounded-full inline-block border border-white/25 shadow-xs">
+                        {banner.badgeText}
+                      </span>
+                    )}
+                    <h3
+                      className={`${
+                        isWideBanner ? 'text-xl sm:text-2xl' : 'text-lg sm:text-xl'
+                      } font-black leading-tight text-white drop-shadow-md`}
+                    >
+                      {banner.title}
+                    </h3>
+                    {banner.subtitle && (
+                      <p className="text-xs sm:text-sm text-white/95 line-clamp-2 drop-shadow-sm">
+                        {banner.subtitle}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="relative z-10 pt-4 flex items-center justify-between text-xs">
+                    <span className="font-extrabold bg-white text-[#9E0B55] px-4 py-1.5 rounded-xl shadow-md group-hover:scale-105 group-hover:bg-[#FAF6F8] transition-all">
+                      {banner.buttonText || 'Ver Ofertas'}
                     </span>
-                  )}
-                  <h3 className="text-lg sm:text-xl font-black leading-tight text-white drop-shadow-sm">
-                    {banner.title}
-                  </h3>
-                  {banner.subtitle && (
-                    <p className="text-xs text-white/90 line-clamp-2">{banner.subtitle}</p>
-                  )}
-                </div>
-
-                <div className="relative z-10 pt-4 flex items-center justify-between text-xs">
-                  <span className="font-extrabold bg-white text-[#70375E] px-4 py-1.5 rounded-xl shadow-md group-hover:scale-105 group-hover:bg-[#FAF6F8] transition-all">
-                    {banner.buttonText || 'Ver Ofertas'}
-                  </span>
-                  <div className="w-8 h-8 rounded-full bg-white/15 flex items-center justify-center group-hover:bg-white/25 transition">
-                    <ArrowRight className="w-4 h-4 text-white group-hover:translate-x-0.5 transition" />
+                    <div className="w-8 h-8 rounded-full bg-white/20 backdrop-blur-xs flex items-center justify-center group-hover:bg-white/30 transition">
+                      <ArrowRight className="w-4 h-4 text-white group-hover:translate-x-0.5 transition" />
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -668,7 +701,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               className="w-full max-w-2xl bg-neutral-950 rounded-3xl overflow-hidden shadow-2xl border border-white/10"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="p-3 sm:p-4 bg-[#70375E] text-white flex items-center justify-between">
+              <div className="p-3 sm:p-4 bg-gradient-to-r from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] text-white flex items-center justify-between">
                 <div className="flex items-center gap-2 min-w-0">
                   <Video className="w-4 h-4 text-emerald-300 shrink-0" />
                   <h3 className="font-bold text-xs sm:text-sm truncate">

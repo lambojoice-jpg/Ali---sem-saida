@@ -31,7 +31,7 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({ onOpenAPKMod
   return (
     <div
       id="pwa-install-banner"
-      className="bg-gradient-to-r from-[#70375E] to-[#582749] text-white p-3 sm:p-4 rounded-2xl shadow-lg border border-[#E27B88]/30 mb-5 relative overflow-hidden"
+      className="bg-gradient-to-r from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] text-white p-3 sm:p-4 rounded-2xl shadow-[0_12px_30px_rgba(194,14,109,0.28)] border border-[#FF5FA8]/30 mb-5 relative overflow-hidden"
     >
       <button
         type="button"
@@ -82,7 +82,7 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({ onOpenAPKMod
               id="pwa-install-action-btn"
               type="button"
               onClick={handleInstallClick}
-              className="bg-[#E27B88] hover:bg-[#d46a78] active:scale-95 text-white font-bold text-xs px-3.5 py-2 rounded-xl shadow-md flex items-center gap-1.5 transition"
+              className="bg-white hover:bg-[#FFF0F7] active:scale-95 text-[#9E0B55] font-bold text-xs px-3.5 py-2 rounded-xl shadow-md flex items-center gap-1.5 transition"
             >
               {isInstallable ? (
                 <>

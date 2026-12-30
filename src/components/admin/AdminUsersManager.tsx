@@ -74,6 +74,7 @@ const ACTION_LABELS: Record<string, string> = {
   DAILY_CLOSING_DUPLICATE_BLOCKED: 'Tentou fecho duplicado (bloqueado)',
   DAILY_CLOSING_PERMISSION_DENIED: 'Acesso negado ao Fecho retroativo',
   DAILY_CLOSING_TAMPER_BLOCKED: 'Tentativa de alteração retroativa bloqueada',
+  DAILY_ORDERS_DELETED: 'Eliminou pedidos e dados do dia no Fecho do Dia',
   PUSH_FULL_CATALOG: 'Sincronizou catálogo completo com o servidor',
 };
 
@@ -674,7 +675,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
               </div>
             )}
             <p className="text-emerald-800 pt-1">
-              Para entrar como Master Admin, é necessário validar as 3 senhas + código dinâmico de 6 dígitos.
+              Vinculação <strong>permanente</strong> ativa: não precisa voltar a escanear o QR Code. Mesmo noutro navegador, basta inserir as 3 senhas + o código de 6 dígitos do Google Authenticator.
             </p>
           </div>
 
@@ -690,7 +691,7 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
               ) : (
                 <QrCode className="w-4 h-4 text-[#ECA172]" />
               )}
-              <span>Gerar Novo QR Code (Trocar telemóvel)</span>
+              <span>Gerar Novo QR Code (Apenas se trocar de telemóvel)</span>
             </button>
 
             {!showDisableForm && (

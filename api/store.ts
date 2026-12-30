@@ -3821,6 +3821,56 @@ export default async function handler(req: any, res: any) {
       return;
     }
 
+    if (reqPath === '/api/admin/daily-closings/delete-orders' && method === 'POST') {
+      const body = parseJsonBody(req);
+      const businessDate = String(body?.businessDate || '').trim();
+      const confirmDelete = body?.confirmDelete === true;
+      if (!confirmDelete) {
+        res.status(400).json({ error: 'Confirme explicitamente a eliminação dos pedidos do dia.' });
+        return;
+      }
+      if (!isValidBusinessDate(businessDate)) {
+        res.status(400).json({ error: 'Data inválida. Utilize o formato AAAA-MM-DD.' });
+        return;
+      }
+      const today = getTodayLuandaDate();
+      if (businessDate > today) {
+        res.status(400).json({
+          error: `Não é possível eliminar pedidos de uma data futura (${businessDate}).`,
+        });
+        return;
+      }
+
+      const toDelete = filterOrdersByBusinessDate(state.orders, businessDate);
+      const toDeleteIds = new Set(toDelete.map((o: any) => o.id));
+      const prevLen = state.orders.length;
+      if (toDeleteIds.size > 0) {
+        state.orders = state.orders.filter((o: any) => !toDeleteIds.has(o.id));
+      }
+      const deletedCount = prevLen - state.orders.length;
+
+      addAuditLog(state, {
+        managerId: adminSession.managerId,
+        managerName: adminSession.name,
+        role: adminSession.role,
+        action: 'DAILY_ORDERS_DELETED',
+        details: `Eliminou ${deletedCount} pedido(s) e respetivos dados do dia ${businessDate} no Fecho do Dia`,
+      });
+      await persistState(state, 'DAILY_ORDERS_DELETED');
+
+      res.status(200).json({
+        success: true,
+        businessDate,
+        deletedCount,
+        remainingOrders: state.orders.length,
+        message:
+          deletedCount > 0
+            ? `${deletedCount} pedido(s) e respetivos dados de ${businessDate} foram eliminados permanentemente.`
+            : `Não havia pedidos ativos para eliminar na data ${businessDate}.`,
+      });
+      return;
+    }
+
     if (
       (reqPath === '/api/admin/daily-closings' || reqPath.startsWith('/api/admin/daily-closings/')) &&
       method !== 'GET' &&

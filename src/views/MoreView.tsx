@@ -528,13 +528,13 @@ export const MoreView: React.FC<MoreViewProps> = ({
       {activeSubSection === 'menu' && (
         <div className="space-y-4">
           {/* Official Brand Hero Profile Card */}
-          <div className="bg-gradient-to-br from-[#70375E] to-[#4F1E3F] text-white p-5 rounded-3xl shadow-lg border border-[#E27B88]/20 flex items-center gap-4">
+          <div className="bg-gradient-to-br from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] text-white p-5 rounded-3xl shadow-[0_14px_34px_rgba(194,14,109,0.28)] border border-[#FF5FA8]/30 flex items-center gap-4">
             <BrandLogo size="xl" shape="rounded" withRing withShadow className="bg-white p-1 shrink-0" />
             <div>
               <h2 className="text-lg font-black tracking-tight">Sem Saída Luanda</h2>
-              <p className="text-xs text-white/80">Azenide - Comércio e Serviços (SU), LDA</p>
+              <p className="text-xs text-white/90">Azenide - Comércio e Serviços (SU), LDA</p>
               <div className="flex items-center gap-2 mt-2">
-                <span className="bg-[#E27B88] text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full">
+                <span className="bg-white/20 border border-white/25 text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full">
                   NIF: {STORE_CONFIG.nif}
                 </span>
                 <span className="bg-emerald-500 text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full flex items-center gap-1">

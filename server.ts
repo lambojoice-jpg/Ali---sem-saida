@@ -51,6 +51,7 @@ import {
   createJuniorManager,
   deleteJuniorManager,
   deleteOrder,
+  deleteOrdersForBusinessDate,
   disableTotp,
   extendJuniorManagerAccess,
   findJuniorManagerById,
@@ -1386,6 +1387,41 @@ app.post('/api/admin/daily-closings', requireAdminAuth, (req, res) => {
     closing: result.closing,
     preview: result.preview,
     message: `Fecho do dia ${result.closing.businessDate} confirmado e selado com sucesso!`,
+  });
+});
+
+app.post('/api/admin/daily-closings/delete-orders', requireAdminAuth, (req, res) => {
+  const session = (req as Request & { adminSession?: AdminSession }).adminSession;
+  if (!session) {
+    res.status(401).json({ error: 'Sessão administrativa inválida.' });
+    return;
+  }
+  const { businessDate, confirmDelete } = req.body || {};
+  if (confirmDelete !== true) {
+    res.status(400).json({ error: 'Confirme explicitamente a eliminação dos pedidos do dia.' });
+    return;
+  }
+  const result = deleteOrdersForBusinessDate({
+    businessDate: String(businessDate || '').trim(),
+    actor: {
+      managerId: session.managerId,
+      name: session.name,
+      role: session.role,
+    },
+  });
+  if (!result.ok) {
+    res.status((result as { status: number }).status).json({ error: (result as { error: string }).error });
+    return;
+  }
+  res.json({
+    success: true,
+    businessDate: result.businessDate,
+    deletedCount: result.deletedCount,
+    remainingOrders: result.remainingOrders,
+    message:
+      result.deletedCount > 0
+        ? `${result.deletedCount} pedido(s) e respetivos dados de ${result.businessDate} foram eliminados permanentemente.`
+        : `Não havia pedidos ativos para eliminar na data ${result.businessDate}.`,
   });
 });
 

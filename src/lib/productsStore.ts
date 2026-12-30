@@ -25,7 +25,7 @@ export const INITIAL_AD_BANNERS: AdBanner[] = [
     buttonText: 'Ver Ofertas',
     imageUrl: 'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?w=1200&q=80',
     categoryTarget: 'eletrodomesticos',
-    bgGradient: 'from-[#70375E] via-[#5D2C4E] to-[#451B38]',
+    bgGradient: 'from-[#8F0A4F] via-[#C20E6D] to-[#6E063C]',
     isActive: true,
     order: 1,
     createdAt: new Date().toISOString(),

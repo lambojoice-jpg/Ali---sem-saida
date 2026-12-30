@@ -142,7 +142,7 @@ export const GeneralAIAssistantModal: React.FC<GeneralAIAssistantModalProps> = (
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="bg-gradient-to-r from-[#70375E] to-[#9A4C84] p-4 text-white flex items-center justify-between shadow-xs">
+        <div className="bg-gradient-to-r from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] p-4 text-white flex items-center justify-between shadow-xs">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-white/20 backdrop-blur-xs flex items-center justify-center text-white shadow-xs">
               <Headphones className="w-5 h-5" />

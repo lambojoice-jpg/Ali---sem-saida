@@ -481,7 +481,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         className="bg-[#FFFFFF] w-full max-w-xl rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[94vh] flex flex-col animate-in slide-in-from-bottom duration-300"
       >
         {/* Modal Top Bar */}
-        <div className="bg-[#70375E] text-white px-5 py-3.5 flex items-center justify-between shrink-0">
+        <div className="bg-gradient-to-r from-[#8F0A4F] via-[#C20E6D] to-[#6E063C] text-white px-5 py-3.5 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
             <BrandLogo size="xs" shape="rounded" className="bg-white p-0.5 shrink-0" />
             <h3 className="font-bold text-base sm:text-lg">
