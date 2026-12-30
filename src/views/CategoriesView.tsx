@@ -12,12 +12,14 @@ import {
   ArrowLeft,
   Filter,
 } from 'lucide-react';
-import { Product, ProductCategory } from '../types';
+import { CategoryInfo, Product, ProductCategory } from '../types';
 import { CATEGORIES } from '../data/catalog';
 import { ProductCard } from '../components/ProductCard';
+import { CategoryIcon } from '../components/CategoryIcon';
 
 interface CategoriesViewProps {
   products: Product[];
+  categories?: CategoryInfo[];
   isLoading?: boolean;
   loadError?: string | null;
   onRetryLoad?: () => void;
@@ -32,6 +34,7 @@ interface CategoriesViewProps {
 
 export const CategoriesView: React.FC<CategoriesViewProps> = ({
   products,
+  categories,
   isLoading = false,
   loadError = null,
   onRetryLoad,
@@ -69,7 +72,8 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
     }
   };
 
-  const activeCategoryInfo = CATEGORIES.find((c) => c.id === selectedCategory);
+  const displayedCategories = categories && categories.length > 0 ? categories : CATEGORIES;
+  const activeCategoryInfo = displayedCategories.find((c) => c.id === selectedCategory);
 
   const filteredProducts = selectedCategory
     ? products.filter((p) => {
@@ -203,8 +207,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            {CATEGORIES.map((cat) => {
-              const Icon = getCategoryIcon(cat.iconName);
+            {displayedCategories.map((cat) => {
               const count = products.filter((p) => p.category === cat.id).length;
 
               return (
@@ -213,11 +216,11 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                   onClick={() => onSelectCategory(cat.id)}
                   className="flex items-center gap-4 p-4 rounded-2xl bg-white border border-gray-100 hover:border-[#E27B88] shadow-xs hover:shadow-md transition text-left group active:scale-98"
                 >
-                  <div className="w-14 h-14 rounded-2xl bg-[#FAF6F8] group-hover:bg-[#70375E] text-[#70375E] group-hover:text-white flex items-center justify-center shrink-0 transition-colors shadow-2xs">
-                    <Icon className="w-7 h-7 stroke-[2]" />
+                  <div className="w-14 h-14 rounded-2xl bg-[#FAF6F8] group-hover:bg-[#9E0B55] text-[#9E0B55] group-hover:text-white flex items-center justify-center shrink-0 transition-colors shadow-2xs">
+                    <CategoryIcon name={cat.iconName} className="w-7 h-7 stroke-[2]" />
                   </div>
                   <div className="flex-1">
-                    <h3 className="font-black text-base text-[#222222] group-hover:text-[#70375E] transition-colors">
+                    <h3 className="font-black text-base text-[#222222] group-hover:text-[#9E0B55] transition-colors">
                       {cat.name}
                     </h3>
                     <p className="text-xs text-gray-500 line-clamp-1 mt-0.5">

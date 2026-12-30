@@ -83,8 +83,7 @@ function parseInitialRoute(): {
   }
   if (p.startsWith('/categoria/')) {
     const catId = decodeURIComponent(p.slice('/categoria/'.length)).trim();
-    const valid = CATEGORIES.find((c) => c.id === catId);
-    return { tab: 'categories', category: valid ? valid.id : null, productSlug: null, wantAdmin: false };
+    return { tab: 'categories', category: catId || null, productSlug: null, wantAdmin: false };
   }
   if (p === '/categorias') return { tab: 'categories', category: null, productSlug: null, wantAdmin: false };
   if (p === '/sobre') return { tab: 'more', category: null, productSlug: null, wantAdmin: false };
@@ -142,6 +141,7 @@ export default function App() {
     activeTab,
     selectedCategory,
     selectedProduct,
+    categories: catalog.categories,
     isCheckoutOpen,
     isAdminDashboardOpen,
     isAdminLoginOpen,
@@ -384,6 +384,7 @@ export default function App() {
           <Suspense fallback={null}>
             <AdminDashboardView
               products={catalog.products}
+              categories={catalog.categories}
               banners={catalog.banners}
               videos={catalog.videos}
               campaigns={catalog.campaigns}
@@ -396,6 +397,9 @@ export default function App() {
               onDeleteProduct={catalog.deleteProduct}
               onUpdatePrice={catalog.updatePrice}
               onResetCatalog={catalog.resetToFactory}
+              onAddCategory={catalog.addCategory}
+              onUpdateCategory={catalog.updateCategory}
+              onDeleteCategory={catalog.deleteCategory}
               onAddBanner={catalog.addBanner}
               onUpdateBanner={catalog.updateBanner}
               onDeleteBanner={catalog.deleteBanner}
@@ -434,6 +438,7 @@ export default function App() {
             {activeTab === 'home' && (
               <HomeView
                 products={publicProducts}
+                categories={catalog.categories}
                 banners={catalog.banners}
                 videos={catalog.videos}
                 isLoading={catalog.isCatalogLoading}
@@ -456,6 +461,7 @@ export default function App() {
               <Suspense fallback={null}>
                 <CategoriesView
                   products={publicProducts}
+                  categories={catalog.categories}
                   isLoading={catalog.isCatalogLoading}
                   loadError={catalog.catalogLoadError}
                   onRetryLoad={catalog.retryCatalogSync}
@@ -474,6 +480,7 @@ export default function App() {
               <Suspense fallback={null}>
                 <SearchView
                   products={publicProducts}
+                  categories={catalog.categories}
                   isLoading={catalog.isCatalogLoading}
                   loadError={catalog.catalogLoadError}
                   onRetryLoad={catalog.retryCatalogSync}
@@ -652,6 +659,7 @@ export default function App() {
               setEditingProduct(null);
             }}
             productToEdit={editingProduct}
+            categories={catalog.categories}
             onSave={(savedProduct) => {
               if (editingProduct) {
                 catalog.updateProduct(savedProduct);
@@ -671,6 +679,7 @@ export default function App() {
               setEditingBanner(null);
             }}
             bannerToEdit={editingBanner}
+            categories={catalog.categories}
             onSave={(savedBanner) => {
               if (editingBanner) {
                 catalog.updateBanner(savedBanner);

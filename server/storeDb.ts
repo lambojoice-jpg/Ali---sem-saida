@@ -7,6 +7,7 @@ import type {
   AdminRole,
   BankAccountDetails,
   Campaign,
+  CategoryInfo,
   DailyClosingPreview,
   DailyClosingRecord,
   DailyClosingReconciliation,
@@ -17,6 +18,7 @@ import type {
   Product,
   PromoVideo,
 } from '../src/types';
+import { CATEGORIES as DEFAULT_CATEGORIES } from '../src/data/catalog';
 import {
   buildDailyClosingSnapshotPayload,
   computeDailyClosingPreview,
@@ -181,6 +183,7 @@ export interface ServerStoreState {
   version: number;
   updatedAt: string;
   products: Product[];
+  categories: CategoryInfo[];
   banners: AdBanner[];
   videos: PromoVideo[];
   campaigns: Campaign[];
@@ -236,6 +239,7 @@ function createInitialState(): ServerStoreState {
     version: 1,
     updatedAt: new Date().toISOString(),
     products: [],
+    categories: JSON.parse(JSON.stringify(DEFAULT_CATEGORIES)),
     banners: JSON.parse(JSON.stringify(INITIAL_AD_BANNERS)),
     videos: JSON.parse(JSON.stringify(INITIAL_PROMO_VIDEOS)),
     campaigns: JSON.parse(JSON.stringify(INITIAL_CAMPAIGNS)),
@@ -285,6 +289,10 @@ export function getStoreState(): ServerStoreState {
         ...base,
         ...parsed,
         products: Array.isArray(parsed.products) ? parsed.products : [],
+        categories:
+          Array.isArray(parsed.categories) && parsed.categories.length > 0
+            ? parsed.categories
+            : base.categories,
         banners: Array.isArray(parsed.banners) ? parsed.banners : base.banners,
         videos: Array.isArray(parsed.videos) ? parsed.videos : base.videos,
         campaigns: Array.isArray(parsed.campaigns) ? parsed.campaigns : base.campaigns,
@@ -353,6 +361,7 @@ export function getPublicCatalogSnapshot() {
     updatedAt: s.updatedAt,
     persistent: true,
     products: s.products,
+    categories: s.categories,
     banners: s.banners,
     videos: s.videos,
     campaigns: s.campaigns,
@@ -547,8 +556,65 @@ export function updateBankDetails(bankDetails: BankAccountDetails[]): BankAccoun
   return s.bankDetails;
 }
 
+export function upsertCategory(category: CategoryInfo): CategoryInfo[] {
+  const s = getStoreState();
+  const cleanId = String(category.id || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  const clean: CategoryInfo = {
+    id: cleanId,
+    name: String(category.name || '').trim().slice(0, 60),
+    description:
+      String(category.description || '').trim().slice(0, 180) ||
+      `Artigos selecionados de ${String(category.name || '').trim()} na Ali Sem Saída`,
+    iconName: String(category.iconName || 'Package').trim().slice(0, 40) || 'Package',
+    itemCount: s.products.filter((p) => p.category === cleanId).length,
+    isCustom: !DEFAULT_CATEGORIES.some((c) => c.id === cleanId),
+  };
+  const idx = s.categories.findIndex((c) => c.id === cleanId);
+  if (idx >= 0) {
+    s.categories[idx] = { ...s.categories[idx], ...clean };
+  } else {
+    s.categories.push(clean);
+  }
+  persistState(s);
+  notifyCatalogChange();
+  return s.categories;
+}
+
+export function removeCategory(
+  categoryId: string
+): { ok: true; categories: CategoryInfo[] } | { ok: false; error: string; status: number } {
+  const s = getStoreState();
+  const isDefault = DEFAULT_CATEGORIES.some((c) => c.id === categoryId);
+  if (isDefault) {
+    return {
+      ok: false,
+      error: 'As categorias principais da loja não podem ser eliminadas.',
+      status: 400,
+    };
+  }
+  const hasProducts = s.products.some((p) => p.category === categoryId);
+  if (hasProducts) {
+    return {
+      ok: false,
+      error: 'Não é possível eliminar uma categoria que ainda tem produtos associados.',
+      status: 409,
+    };
+  }
+  s.categories = s.categories.filter((c) => c.id !== categoryId);
+  persistState(s);
+  notifyCatalogChange();
+  return { ok: true, categories: s.categories };
+}
+
 export function replaceCatalogSnapshot(payload: {
   products?: Product[];
+  categories?: CategoryInfo[];
   banners?: AdBanner[];
   videos?: PromoVideo[];
   campaigns?: Campaign[];
@@ -559,6 +625,9 @@ export function replaceCatalogSnapshot(payload: {
   const s = getStoreState();
   if (Array.isArray(payload.products) && payload.products.length > 0) {
     s.products = payload.products;
+  }
+  if (Array.isArray(payload.categories) && payload.categories.length > 0) {
+    s.categories = payload.categories;
   }
   if (Array.isArray(payload.banners)) {
     s.banners = payload.banners;

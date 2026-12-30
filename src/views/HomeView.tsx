@@ -28,9 +28,10 @@ import {
   FacebookIcon,
   WhatsAppIcon,
 } from '../components/SocialIcons';
-import { Product, ProductCategory, AdBanner, PromoVideo } from '../types';
+import { Product, ProductCategory, CategoryInfo, AdBanner, PromoVideo } from '../types';
 import { CATEGORIES } from '../data/catalog';
 import { ProductCard } from '../components/ProductCard';
+import { CategoryIcon } from '../components/CategoryIcon';
 import { PWAInstallBanner } from '../components/PWAInstallBanner';
 import { BrandLogo } from '../components/BrandLogo';
 import { STORE_CONFIG } from '../config/storeConfig';
@@ -38,6 +39,7 @@ import { resolveVideoMedia, getYouTubeThumbnail } from '../lib/productsStore';
 
 interface HomeViewProps {
   products: Product[];
+  categories?: CategoryInfo[];
   banners?: AdBanner[];
   videos?: PromoVideo[];
   isLoading?: boolean;
@@ -57,6 +59,7 @@ interface HomeViewProps {
 
 export const HomeView: React.FC<HomeViewProps> = ({
   products,
+  categories,
   banners = [],
   videos = [],
   isLoading = false,
@@ -76,6 +79,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [videoFilter, setVideoFilter] = useState<'all' | 'feedback' | 'ali' | 'loja'>('all');
   const [brokenBannerIds, setBrokenBannerIds] = useState<Record<string, boolean>>({});
 
+  const displayedCategories = categories && categories.length > 0 ? categories : CATEGORIES;
   const activeBanners = banners.filter((b) => b.isActive);
   const activeVideos = videos.filter((v) => v.isActive);
 
@@ -272,12 +276,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <h2 className="text-base font-black text-[#222222] tracking-tight">
             Categorias Principais
           </h2>
-          <span className="text-xs font-semibold text-[#70375E]">{CATEGORIES.length} Departamentos</span>
+          <span className="text-xs font-semibold text-[#9E0B55]">{displayedCategories.length} Departamentos</span>
         </div>
 
         <div className="grid grid-cols-2 xs:grid-cols-3 sm:grid-cols-4 gap-2.5">
-          {CATEGORIES.map((cat) => {
-            const Icon = getCategoryIcon(cat.iconName);
+          {displayedCategories.map((cat) => {
+            const liveCount = products.filter((p) => p.category === cat.id).length;
             return (
               <button
                 key={cat.id}
@@ -285,14 +289,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 onClick={() => onSelectCategory(cat.id)}
                 className="flex flex-col items-center justify-center p-3 rounded-2xl bg-white border border-gray-100 hover:border-[#E27B88]/50 hover:shadow-md transition-all text-center group active:scale-95"
               >
-                <div className="w-10 h-10 rounded-xl bg-[#FAF6F8] group-hover:bg-[#70375E] text-[#70375E] group-hover:text-white flex items-center justify-center transition-colors mb-2 shadow-2xs">
-                  <Icon className="w-5 h-5 stroke-[2]" />
+                <div className="w-10 h-10 rounded-xl bg-[#FAF6F8] group-hover:bg-[#9E0B55] text-[#9E0B55] group-hover:text-white flex items-center justify-center transition-colors mb-2 shadow-2xs">
+                  <CategoryIcon name={cat.iconName} className="w-5 h-5 stroke-[2]" />
                 </div>
-                <span className="text-xs font-bold text-gray-800 group-hover:text-[#70375E] line-clamp-1">
+                <span className="text-xs font-bold text-gray-800 group-hover:text-[#9E0B55] line-clamp-1">
                   {cat.name}
                 </span>
                 <span className="text-[10px] text-gray-600 mt-0.5 font-medium">
-                  {cat.itemCount} produtos
+                  {liveCount} {liveCount === 1 ? 'produto' : 'produtos'}
                 </span>
               </button>
             );

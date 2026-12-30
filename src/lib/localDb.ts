@@ -15,6 +15,7 @@ import { INITIAL_DELIVERY_ZONES } from '../config/storeConfig';
 
 export type SyncEntity =
   | 'product'
+  | 'category'
   | 'banner'
   | 'video'
   | 'campaign'
@@ -419,7 +420,7 @@ export async function saveOrderToLocalDb(order: Order): Promise<void> {
 }
 
 export async function saveCatalogEntityToLocalDb<T>(
-  tableName: 'products' | 'banners' | 'videos' | 'campaigns' | 'deliveryZones',
+  tableName: 'products' | 'categories' | 'banners' | 'videos' | 'campaigns' | 'deliveryZones',
   records: T[]
 ): Promise<void> {
   await ensureLocalDbInitialized();

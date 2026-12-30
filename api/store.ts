@@ -629,6 +629,7 @@ interface StoreState {
   version: number;
   updatedAt: string;
   products: any[];
+  categories: any[];
   banners: any[];
   videos: any[];
   campaigns: any[];
@@ -1271,11 +1272,29 @@ function createDefaultJuniorManager(): StoredJuniorManager {
   };
 }
 
+const DEFAULT_STORE_CATEGORIES = [
+  { id: 'eletrodomesticos', name: 'Eletrodomésticos', description: 'Fogões, geleiras, micro-ondas, TVs, ar-condicionado e máquinas de lavar', iconName: 'Flame', itemCount: 0 },
+  { id: 'utensilios-cozinha', name: 'Utensílios de Cozinha', description: 'Panelas de granito, facas chef, batedeiras, liquidificadores e taças', iconName: 'ChefHat', itemCount: 0 },
+  { id: 'pequenos-eletronicos', name: 'Pequenos Eletrónicos', description: 'Colunas Bluetooth, fones ANC, smartwatches, ring lights e tosquiadeiras', iconName: 'Speaker', itemCount: 0 },
+  { id: 'malas-acessorios', name: 'Malas, Pastas e Acessórios', description: 'Mochilas reforçadas, pastas de couro, malas de viagem rígidas e carteiras', iconName: 'Briefcase', itemCount: 0 },
+  { id: 'variedades-utilidades', name: 'Variedades e Utilidades', description: 'Air fryers, garrafas térmicas LED, ferros a vapor e ventiladores', iconName: 'Sparkles', itemCount: 0 },
+  { id: 'material-escolar', name: 'Material Escolar', description: 'Mochilas escolares, kits de cadernos, lápis de cor, calculadoras e estojos', iconName: 'BookOpen', itemCount: 0 },
+  { id: 'material-escritorio', name: 'Material de Escritório', description: 'Resmas de papel A4, organizadores de mesa, agrafadores, dossiers e quadros', iconName: 'FileText', itemCount: 0 },
+  { id: 'plasticos', name: 'Plásticos e Utilidades', description: 'Caixas organizadoras, potes herméticos, gaveteiros, bacias e baldes', iconName: 'Package', itemCount: 0 },
+];
+
+const ALLOWED_CATEGORY_ICON_NAMES = new Set([
+  'Package', 'Flame', 'ChefHat', 'Speaker', 'Smartphone', 'Briefcase', 'Sparkles',
+  'BookOpen', 'FileText', 'ShoppingBag', 'Shirt', 'Home', 'Heart', 'Wrench',
+  'Gift', 'Tag', 'Star', 'Layers',
+]);
+
 function createInitialState(): StoreState {
   return {
     version: 1,
     updatedAt: new Date().toISOString(),
     products: [],
+    categories: JSON.parse(JSON.stringify(DEFAULT_STORE_CATEGORIES)),
     banners: JSON.parse(JSON.stringify(INITIAL_AD_BANNERS)),
     videos: JSON.parse(JSON.stringify(INITIAL_PROMO_VIDEOS)),
     campaigns: JSON.parse(JSON.stringify(INITIAL_CAMPAIGNS)),
@@ -1306,6 +1325,10 @@ function normalizeState(parsed: Partial<StoreState> | null | undefined): StoreSt
     ...parsed,
     version: typeof parsed.version === 'number' ? parsed.version : base.version,
     products: Array.isArray(parsed.products) ? parsed.products : [],
+    categories:
+      Array.isArray(parsed.categories) && parsed.categories.length > 0
+        ? parsed.categories
+        : base.categories,
     banners: Array.isArray(parsed.banners) ? parsed.banners : base.banners,
     videos: Array.isArray(parsed.videos) ? parsed.videos : base.videos,
     campaigns: Array.isArray(parsed.campaigns) ? parsed.campaigns : base.campaigns,
@@ -2094,7 +2117,7 @@ export default async function handler(req: any, res: any) {
         res.status(304).end();
         return;
       }
-      const payloadKey = `${stateGeneration}:${state.version}:${cfg.kind}:${state.updatedAt}:${state.products.length}`;
+      const payloadKey = `${stateGeneration}:${state.version}:${cfg.kind}:${state.updatedAt}:${state.products.length}:${state.categories.length}`;
       if (cachedCatalogPayloadKey !== payloadKey || !cachedCatalogPayloadJson) {
         cachedCatalogPayloadJson = JSON.stringify({
           version: state.version,
@@ -2103,6 +2126,7 @@ export default async function handler(req: any, res: any) {
           degraded: false,
           dataSource: cfg.kind !== 'none' ? cfg.kind : 'ephemeral-fallback',
           products: state.products,
+          categories: state.categories,
           banners: state.banners,
           videos: state.videos,
           campaigns: state.campaigns,
@@ -3404,10 +3428,102 @@ export default async function handler(req: any, res: any) {
       return;
     }
 
+    if (reqPath === '/api/admin/categories' && method === 'POST') {
+      const body = parseJsonBody(req);
+      const cleanName = String(body?.name || '').trim();
+      const cleanId = String(body?.id || cleanName)
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48);
+
+      if (cleanName.length < 2 || cleanName.length > 60 || !cleanId) {
+        res.status(400).json({ error: 'Informe um nome válido para a categoria (2 a 60 caracteres).' });
+        return;
+      }
+
+      const iconName = ALLOWED_CATEGORY_ICON_NAMES.has(String(body?.iconName || ''))
+        ? String(body.iconName)
+        : 'Package';
+
+      const cleanCategory = {
+        id: cleanId,
+        name: cleanName,
+        description:
+          String(body?.description || '').trim().slice(0, 180) ||
+          `Artigos selecionados de ${cleanName} na Ali Sem Saída`,
+        iconName,
+        itemCount: state.products.filter((p) => p.category === cleanId).length,
+        isCustom: !DEFAULT_STORE_CATEGORIES.some((c) => c.id === cleanId),
+      };
+
+      const idx = state.categories.findIndex((c) => c.id === cleanId);
+      if (idx >= 0) {
+        state.categories[idx] = { ...state.categories[idx], ...cleanCategory };
+      } else {
+        state.categories.push(cleanCategory);
+      }
+
+      addAuditLog(state, {
+        managerId: adminSession.managerId,
+        managerName: adminSession.name,
+        role: adminSession.role,
+        action: 'CATEGORY_UPSERT',
+        details: `Guardou categoria "${cleanName}" (${cleanId})`,
+      });
+      await persistState(state, `CATEGORY_UPSERT:${cleanId}`);
+      res.status(200).json({
+        success: true,
+        categories: state.categories,
+        version: state.version,
+        updatedAt: state.updatedAt,
+        persistent: isPersistent,
+      });
+      return;
+    }
+
+    if (reqPath.startsWith('/api/admin/categories/') && method === 'DELETE') {
+      if (adminSession.role !== 'MASTER_ADMIN') {
+        res.status(403).json({ error: 'Apenas o Administrador Master pode eliminar categorias.' });
+        return;
+      }
+      const id = safeDecodeParam(reqPath.slice('/api/admin/categories/'.length)).trim();
+      if (DEFAULT_STORE_CATEGORIES.some((c) => c.id === id)) {
+        res.status(400).json({ error: 'As categorias principais da loja não podem ser eliminadas.' });
+        return;
+      }
+      if (state.products.some((p) => p.category === id)) {
+        res.status(409).json({ error: 'Não é possível eliminar uma categoria que ainda tem produtos associados.' });
+        return;
+      }
+      state.categories = state.categories.filter((c) => c.id !== id);
+      addAuditLog(state, {
+        managerId: adminSession.managerId,
+        managerName: adminSession.name,
+        role: adminSession.role,
+        action: 'CATEGORY_DELETE',
+        details: `Eliminou categoria personalizada "${id}"`,
+      });
+      await persistState(state, `CATEGORY_DELETE:${id}`);
+      res.status(200).json({
+        success: true,
+        categories: state.categories,
+        version: state.version,
+        updatedAt: state.updatedAt,
+        persistent: isPersistent,
+      });
+      return;
+    }
+
     if (reqPath === '/api/admin/push-catalog' && method === 'POST') {
       const payload = parseJsonBody(req);
       if (Array.isArray(payload.products) && payload.products.length > 0) {
         state.products = payload.products;
+      }
+      if (Array.isArray(payload.categories) && payload.categories.length > 0) {
+        state.categories = payload.categories;
       }
       if (Array.isArray(payload.banners)) {
         state.banners = payload.banners;
@@ -3432,7 +3548,7 @@ export default async function handler(req: any, res: any) {
         managerName: adminSession.name,
         role: adminSession.role,
         action: 'PUSH_FULL_CATALOG',
-        details: `Sincronizou catálogo completo (${state.products.length} produtos, ${state.videos.length} vídeos)`,
+        details: `Sincronizou catálogo completo (${state.products.length} produtos, ${state.categories.length} categorias, ${state.videos.length} vídeos)`,
       });
       await persistState(state, 'PUSH_FULL_CATALOG');
       res.status(200).json({
@@ -3443,6 +3559,7 @@ export default async function handler(req: any, res: any) {
         updatedAt: state.updatedAt,
         counts: {
           products: state.products.length,
+          categories: state.categories.length,
           banners: state.banners.length,
           videos: state.videos.length,
           campaigns: state.campaigns.length,

@@ -73,6 +73,7 @@ import {
   recordManagerLogin,
   removeBanner,
   removeCampaign,
+  removeCategory,
   removeDeliveryZone,
   removeProduct,
   removeVideo,
@@ -90,6 +91,7 @@ import {
   updateBankDetails,
   upsertBanner,
   upsertCampaign,
+  upsertCategory,
   upsertDeliveryZone,
   upsertProduct,
   upsertVideo,
@@ -1144,6 +1146,74 @@ app.post('/api/admin/products/reset', requireMasterAdmin, (req, res) => {
   res.json({ success: true, products, version: getStoreState().version });
 });
 
+const ALLOWED_CATEGORY_ICONS = new Set([
+  'Package', 'Flame', 'ChefHat', 'Speaker', 'Smartphone', 'Briefcase', 'Sparkles',
+  'BookOpen', 'FileText', 'ShoppingBag', 'Shirt', 'Home', 'Heart', 'Wrench',
+  'Gift', 'Tag', 'Star', 'Layers',
+]);
+
+app.post('/api/admin/categories', requireAdminAuth, (req, res) => {
+  const body = req.body || {};
+  const cleanName = String(body.name || '').trim();
+  const cleanId = String(body.id || cleanName)
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+
+  if (cleanName.length < 2 || cleanName.length > 60 || !cleanId) {
+    res.status(400).json({ error: 'Informe um nome válido para a categoria (2 a 60 caracteres).' });
+    return;
+  }
+
+  const iconName = ALLOWED_CATEGORY_ICONS.has(String(body.iconName || ''))
+    ? String(body.iconName)
+    : 'Package';
+
+  const categories = upsertCategory({
+    id: cleanId,
+    name: cleanName,
+    description: String(body.description || '').trim().slice(0, 180),
+    iconName,
+    itemCount: 0,
+  });
+
+  const session = (req as Request & { adminSession?: AdminSession }).adminSession;
+  if (session) {
+    addAuditLog({
+      managerId: session.managerId,
+      managerName: session.name,
+      role: session.role,
+      action: 'CATEGORY_UPSERT',
+      details: `Guardou categoria "${cleanName}" (${cleanId})`,
+    });
+  }
+
+  res.json({ success: true, categories, version: getStoreState().version, updatedAt: getStoreState().updatedAt });
+});
+
+app.delete('/api/admin/categories/:id', requireMasterAdmin, (req, res) => {
+  const categoryId = String(req.params.id || '').trim();
+  const result = removeCategory(categoryId);
+  if (result.ok === false) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  const session = (req as Request & { adminSession?: AdminSession }).adminSession;
+  if (session) {
+    addAuditLog({
+      managerId: session.managerId,
+      managerName: session.name,
+      role: session.role,
+      action: 'CATEGORY_DELETE',
+      details: `Eliminou categoria personalizada "${categoryId}"`,
+    });
+  }
+  res.json({ success: true, categories: result.categories, version: getStoreState().version, updatedAt: getStoreState().updatedAt });
+});
+
 app.post('/api/admin/banners', requireAdminAuth, (req, res) => {
   if (!req.body?.id || !req.body?.title) {
     res.status(400).json({ error: 'Dados do banner inválidos.' });
@@ -1195,6 +1265,7 @@ app.post('/api/admin/push-catalog', requireAdminAuth, (req, res) => {
     version: updated.version,
     counts: {
       products: updated.products.length,
+      categories: updated.categories.length,
       banners: updated.banners.length,
       videos: updated.videos.length,
       campaigns: updated.campaigns.length,

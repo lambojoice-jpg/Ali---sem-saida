@@ -9,7 +9,7 @@ export interface CategoryGuidance {
   faqSuggestions: string[];
 }
 
-export const CATEGORY_GUIDANCE: Record<ProductCategory, CategoryGuidance> = {
+export const CATEGORY_GUIDANCE: Record<string, CategoryGuidance> = {
   'material-escolar': {
     category: 'material-escolar',
     categoryName: 'Material Escolar',

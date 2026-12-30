@@ -15,7 +15,7 @@ import {
   Sparkles,
   Play,
 } from 'lucide-react';
-import { Product, ProductCategory, ProductStatus, TroubleshootingTip } from '../../types';
+import { CategoryInfo, Product, ProductCategory, ProductStatus, TroubleshootingTip } from '../../types';
 import { CATEGORIES } from '../../data/catalog';
 import { formatKwanza } from '../../config/storeConfig';
 import { resolveVideoMedia } from '../../lib/productsStore';
@@ -25,6 +25,8 @@ interface ProductFormModalProps {
   onClose: () => void;
   onSave: (product: Product) => void;
   productToEdit?: Product | null;
+  categories?: CategoryInfo[];
+  onQuickCreateCategory?: () => void;
 }
 
 export const ProductFormModal: React.FC<ProductFormModalProps> = ({
@@ -32,8 +34,11 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   onClose,
   onSave,
   productToEdit,
+  categories,
+  onQuickCreateCategory,
 }) => {
   const isEditing = Boolean(productToEdit);
+  const availableCategories = categories && categories.length > 0 ? categories : CATEGORIES;
 
   // Form State
   const [sku, setSku] = useState(productToEdit?.sku || `SS-${Math.floor(1000 + Math.random() * 9000)}`);
@@ -263,13 +268,25 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="font-bold text-gray-700">Categoria da Loja *</label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-bold text-gray-700">Categoria da Loja *</label>
+                  {onQuickCreateCategory && (
+                    <button
+                      type="button"
+                      onClick={onQuickCreateCategory}
+                      className="text-[11px] font-black text-[#9E0B55] hover:underline flex items-center gap-0.5"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Nova Categoria</span>
+                    </button>
+                  )}
+                </div>
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value as ProductCategory)}
-                  className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-[#70375E] focus:outline-none font-medium"
+                  className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-[#9E0B55] focus:outline-none font-medium"
                 >
-                  {CATEGORIES.map((c) => (
+                  {availableCategories.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
                     </option>

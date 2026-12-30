@@ -1,13 +1,23 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { AdBanner, BankAccountDetails, Campaign, DeliveryZone, Product, PromoVideo } from '../types';
+import {
+  AdBanner,
+  BankAccountDetails,
+  Campaign,
+  CategoryInfo,
+  DeliveryZone,
+  Product,
+  PromoVideo,
+} from '../types';
 import { STORE_CONFIG } from '../config/storeConfig';
 import {
   getStoredProducts,
+  getStoredCategories,
   getStoredBanners,
   getStoredVideos,
   getStoredCampaigns,
   getStoredDeliveryZones,
   saveProducts,
+  saveCategories,
   saveBanners,
   saveVideos,
   saveCampaigns,
@@ -17,6 +27,9 @@ import {
   deleteProduct as storeDeleteProduct,
   updateProductPrice as storeUpdatePrice,
   resetCatalogToDefault as storeResetCatalog,
+  addCategory as storeAddCategory,
+  updateCategory as storeUpdateCategory,
+  deleteCategory as storeDeleteCategory,
   addBanner as storeAddBanner,
   updateBanner as storeUpdateBanner,
   deleteBanner as storeDeleteBanner,
@@ -90,6 +103,7 @@ function sanitizeProductList(list: unknown): Product[] {
 
 export function useCatalogManagement() {
   const [products, setProducts] = useState<Product[]>(() => getStoredProducts());
+  const [categories, setCategories] = useState<CategoryInfo[]>(() => getStoredCategories());
   const [banners, setBanners] = useState<AdBanner[]>(() => getStoredBanners());
   const [videos, setVideos] = useState<PromoVideo[]>(() => getStoredVideos());
   const [campaigns, setCampaigns] = useState<Campaign[]>(() => getStoredCampaigns());
@@ -514,6 +528,11 @@ export function useCatalogManagement() {
           setHasLoadedCatalog(true);
           setIsCatalogLoading(false);
           setCatalogLoadError(null);
+        }
+        if (Array.isArray(data.categories) && data.categories.length > 0) {
+          setCategories(data.categories);
+          saveCategories(data.categories);
+          void saveCatalogEntityToLocalDb('categories', data.categories).catch(() => {});
         }
         if (Array.isArray(data.banners)) {
           setBanners(data.banners);
@@ -1005,6 +1024,49 @@ export function useCatalogManagement() {
     [persistAndQueue]
   );
 
+  // Ações de Categorias da Loja (acessível a Gestor Júnior e Master Admin para criar/editar)
+  const handleAddCategory = useCallback((category: CategoryInfo) => {
+    const updated = storeAddCategory(category);
+    setCategories(updated);
+    lastLocalMutationAtRef.current = Date.now();
+    void saveCatalogEntityToLocalDb('categories', updated);
+    void enqueueSyncOperation({
+      entity: 'category',
+      action: 'UPSERT',
+      entityId: category.id,
+      payload: category,
+    });
+    return updated;
+  }, []);
+
+  const handleUpdateCategory = useCallback((category: CategoryInfo) => {
+    const updated = storeUpdateCategory(category);
+    setCategories(updated);
+    lastLocalMutationAtRef.current = Date.now();
+    void saveCatalogEntityToLocalDb('categories', updated);
+    void enqueueSyncOperation({
+      entity: 'category',
+      action: 'UPSERT',
+      entityId: category.id,
+      payload: category,
+    });
+    return updated;
+  }, []);
+
+  const handleDeleteCategory = useCallback((categoryId: string) => {
+    const updated = storeDeleteCategory(categoryId);
+    setCategories(updated);
+    lastLocalMutationAtRef.current = Date.now();
+    void saveCatalogEntityToLocalDb('categories', updated);
+    void enqueueSyncOperation({
+      entity: 'category',
+      action: 'DELETE',
+      entityId: categoryId,
+      payload: { id: categoryId },
+    });
+    return updated;
+  }, []);
+
   // Ações de Campanhas, Promoções & Épocas Festivas
   const handleAddCampaign = useCallback(
     (campaign: Campaign) => {
@@ -1210,6 +1272,7 @@ export function useCatalogManagement() {
 
   return {
     products,
+    categories,
     banners,
     videos,
     campaigns,
@@ -1229,6 +1292,9 @@ export function useCatalogManagement() {
     updatePrice: handleUpdatePrice,
     resetCatalog: handleResetCatalog,
     resetToFactory: handleResetCatalog,
+    addCategory: handleAddCategory,
+    updateCategory: handleUpdateCategory,
+    deleteCategory: handleDeleteCategory,
     addBanner: handleAddBanner,
     updateBanner: handleUpdateBanner,
     deleteBanner: handleDeleteBanner,

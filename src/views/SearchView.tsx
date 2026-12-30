@@ -1,11 +1,12 @@
 import React, { useState, useMemo } from 'react';
 import { Search as SearchIcon, X, SlidersHorizontal } from 'lucide-react';
-import { Product, ProductCategory } from '../types';
+import { CategoryInfo, Product, ProductCategory } from '../types';
 import { CATEGORIES } from '../data/catalog';
 import { ProductCard } from '../components/ProductCard';
 
 interface SearchViewProps {
   products: Product[];
+  categories?: CategoryInfo[];
   isLoading?: boolean;
   loadError?: string | null;
   onRetryLoad?: () => void;
@@ -20,6 +21,7 @@ type SortOption = 'recent' | 'price-asc' | 'price-desc' | 'discount';
 
 export const SearchView: React.FC<SearchViewProps> = ({
   products,
+  categories,
   isLoading = false,
   loadError = null,
   onRetryLoad,
@@ -136,7 +138,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
             Todos os Produtos
           </button>
 
-          {CATEGORIES.map((cat) => (
+          {(categories && categories.length > 0 ? categories : CATEGORIES).map((cat) => (
             <button
               key={cat.id}
               onClick={() => setSelectedCategory(cat.id)}

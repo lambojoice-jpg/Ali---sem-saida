@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Product, ProductCategory } from '../types';
+import { CategoryInfo, Product, ProductCategory } from '../types';
 import { CATEGORIES } from '../data/catalog';
 import { STORE_CONFIG } from '../config/storeConfig';
 import type { NavTab } from '../components/BottomNav';
@@ -141,6 +141,7 @@ interface UseSeoMetadataParams {
   activeTab: NavTab;
   selectedCategory: ProductCategory | null;
   selectedProduct: Product | null;
+  categories?: CategoryInfo[];
   isCheckoutOpen: boolean;
   isAdminDashboardOpen: boolean;
   isAdminLoginOpen: boolean;
@@ -151,6 +152,7 @@ export function useSeoMetadata({
   activeTab,
   selectedCategory,
   selectedProduct,
+  categories,
   isCheckoutOpen,
   isAdminDashboardOpen,
   isAdminLoginOpen,
@@ -195,7 +197,8 @@ export function useSeoMetadata({
       ogType = 'product';
       ogImage = toAbsoluteImageUrl(selectedProduct.mainImage);
 
-      const catInfo = CATEGORIES.find((c) => c.id === selectedProduct.category);
+      const availableCategories = categories && categories.length > 0 ? categories : CATEGORIES;
+      const catInfo = availableCategories.find((c) => c.id === selectedProduct.category);
       const priceText =
         selectedProduct.currentPrice > 0
           ? `${Math.round(selectedProduct.currentPrice).toLocaleString('pt-AO')} Kz`
@@ -243,7 +246,8 @@ export function useSeoMetadata({
         },
       });
     } else if (activeTab === 'categories' && selectedCategory) {
-      const catInfo = CATEGORIES.find((c) => c.id === selectedCategory);
+      const availableCategories = categories && categories.length > 0 ? categories : CATEGORIES;
+      const catInfo = availableCategories.find((c) => c.id === selectedCategory);
       if (catInfo) {
         title = truncateText(`${catInfo.name} | Ali Sem Saída`, 60);
         description = truncateText(

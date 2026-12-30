@@ -338,6 +338,22 @@ async function dispatchSingleOperation(
       return handleHttpResponse(res);
     }
 
+    case 'category': {
+      if (item.action === 'DELETE') {
+        const res = await fetchWithTimeout(`/api/admin/categories/${encodeURIComponent(item.entityId)}`, {
+          method: 'DELETE',
+          headers: commonHeaders,
+        });
+        return handleHttpResponse(res, true);
+      }
+      const res = await fetchWithTimeout('/api/admin/categories', {
+        method: 'POST',
+        headers: commonHeaders,
+        body: JSON.stringify(item.payload),
+      });
+      return handleHttpResponse(res);
+    }
+
     case 'banner': {
       if (item.action === 'DELETE') {
         const res = await fetchWithTimeout(`/api/admin/banners/${encodeURIComponent(item.entityId)}`, {

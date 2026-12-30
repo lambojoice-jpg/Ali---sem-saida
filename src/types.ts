@@ -1,4 +1,4 @@
-export type ProductCategory =
+export type KnownProductCategory =
   | 'eletrodomesticos'
   | 'utensilios-cozinha'
   | 'pequenos-eletronicos'
@@ -7,6 +7,8 @@ export type ProductCategory =
   | 'material-escolar'
   | 'material-escritorio'
   | 'plasticos';
+
+export type ProductCategory = KnownProductCategory | (string & {});
 
 export type ProductStatus = 'ATIVO' | 'INATIVO' | 'ESGOTADO' | 'RASCUNHO';
 
@@ -21,6 +23,7 @@ export interface CategoryInfo {
   description: string;
   iconName: string;
   itemCount: number;
+  isCustom?: boolean;
 }
 
 export interface Product {

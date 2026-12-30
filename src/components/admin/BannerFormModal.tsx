@@ -10,7 +10,7 @@ import {
   Eye,
   Sparkles,
 } from 'lucide-react';
-import { AdBanner, ProductCategory } from '../../types';
+import { AdBanner, CategoryInfo, ProductCategory } from '../../types';
 import { CATEGORIES } from '../../data/catalog';
 import { optimizeBannerImage } from '../../lib/imageUtils';
 
@@ -19,6 +19,7 @@ interface BannerFormModalProps {
   onClose: () => void;
   onSave: (banner: AdBanner) => void;
   bannerToEdit?: AdBanner | null;
+  categories?: CategoryInfo[];
 }
 
 export const BannerFormModal: React.FC<BannerFormModalProps> = ({
@@ -26,8 +27,10 @@ export const BannerFormModal: React.FC<BannerFormModalProps> = ({
   onClose,
   onSave,
   bannerToEdit,
+  categories,
 }) => {
   const isEditing = Boolean(bannerToEdit);
+  const availableCategories = categories && categories.length > 0 ? categories : CATEGORIES;
 
   // Modo de imagem: 'upload' (ficheiro direto do telemóvel/computador) ou 'url' (link web)
   const [imageMode, setImageMode] = useState<'upload' | 'url'>(
@@ -387,7 +390,7 @@ export const BannerFormModal: React.FC<BannerFormModalProps> = ({
                 className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-[#70375E] focus:outline-none font-medium"
               >
                 <option value="">Nenhuma (Informativo Geral)</option>
-                {CATEGORIES.map((c) => (
+                {availableCategories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>

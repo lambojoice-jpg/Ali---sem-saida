@@ -1,10 +1,12 @@
 // Gestão Centralizada de Produtos, Preços, Banners de Publicidade e Vídeos
 // Sincronizado com o servidor seguro para atualização imediata em todo o domínio
 
-import { AdBanner, BankAccountDetails, Campaign, DeliveryZone, Product, PromoVideo } from '../types';
+import { AdBanner, BankAccountDetails, Campaign, CategoryInfo, DeliveryZone, Product, PromoVideo } from '../types';
 import { INITIAL_DELIVERY_ZONES, STORE_CONFIG } from '../config/storeConfig';
+import { CATEGORIES as DEFAULT_CATEGORIES } from '../data/catalog';
 
 const STORAGE_KEY_PRODUCTS = 'semsaida_catalog_products_v3';
+const STORAGE_KEY_CATEGORIES = 'semsaida_catalog_categories_v1';
 const STORAGE_KEY_BANNERS = 'semsaida_catalog_banners_v3';
 const STORAGE_KEY_VIDEOS = 'semsaida_catalog_videos_v4';
 const STORAGE_KEY_CAMPAIGNS = 'semsaida_catalog_campaigns_v1';
@@ -209,6 +211,62 @@ export function updateProductPrice(
 export function resetCatalogToDefault(): Product[] {
   saveProducts([]);
   return [];
+}
+
+/* ========================================================
+   CATEGORIAS DA LOJA
+   ======================================================== */
+
+export function getStoredCategories(): CategoryInfo[] {
+  if (typeof window === 'undefined') return DEFAULT_CATEGORIES;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_CATEGORIES);
+    if (!raw) return DEFAULT_CATEGORIES;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed;
+    }
+    return DEFAULT_CATEGORIES;
+  } catch {
+    return DEFAULT_CATEGORIES;
+  }
+}
+
+export function saveCategories(categories: CategoryInfo[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_KEY_CATEGORIES, JSON.stringify(categories));
+    notifyCatalogUpdated();
+  } catch (err) {
+    console.error('Erro ao guardar categorias:', err);
+  }
+}
+
+export function addCategory(category: CategoryInfo): CategoryInfo[] {
+  const current = getStoredCategories();
+  const exists = current.some((c) => c.id === category.id);
+  const updated = exists
+    ? current.map((c) => (c.id === category.id ? { ...c, ...category } : c))
+    : [...current, category];
+  saveCategories(updated);
+  return updated;
+}
+
+export function updateCategory(category: CategoryInfo): CategoryInfo[] {
+  const current = getStoredCategories();
+  const exists = current.some((c) => c.id === category.id);
+  const updated = exists
+    ? current.map((c) => (c.id === category.id ? { ...c, ...category } : c))
+    : [...current, category];
+  saveCategories(updated);
+  return updated;
+}
+
+export function deleteCategory(categoryId: string): CategoryInfo[] {
+  const current = getStoredCategories();
+  const updated = current.filter((c) => c.id !== categoryId);
+  saveCategories(updated);
+  return updated;
 }
 
 /* ========================================================

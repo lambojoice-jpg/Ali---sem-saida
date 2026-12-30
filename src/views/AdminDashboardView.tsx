@@ -46,13 +46,15 @@ import {
   Check,
   CreditCard,
   CalendarCheck,
+  FolderPlus,
+  Layers,
 } from 'lucide-react';
 import { WhatsAppIcon } from '../components/SocialIcons';
 import {
   sendOrderSystemNotification,
   requestPushNotificationPermission,
 } from '../utils/soundNotification';
-import { Product, ProductCategory, AdBanner, Campaign, PromoVideo, DeliveryZone, Order, OrderStatus, AdminUser, BankAccountDetails } from '../types';
+import { Product, ProductCategory, CategoryInfo, AdBanner, Campaign, PromoVideo, DeliveryZone, Order, OrderStatus, AdminUser, BankAccountDetails } from '../types';
 import { CATEGORIES } from '../data/catalog';
 import { formatKwanza, STORE_CONFIG } from '../config/storeConfig';
 import { buildWhatsAppUrl } from '../utils/whatsapp';
@@ -72,6 +74,8 @@ import {
 } from '../lib/supabase';
 import { ThermalReceiptModal } from '../components/admin/ThermalReceiptModal';
 import { ProductFormModal } from '../components/admin/ProductFormModal';
+import { CategoryFormModal } from '../components/admin/CategoryFormModal';
+import { CategoryIcon } from '../components/CategoryIcon';
 import { BannerFormModal } from '../components/admin/BannerFormModal';
 import { CampaignFormModal } from '../components/admin/CampaignFormModal';
 import { VideoFormModal } from '../components/admin/VideoFormModal';
@@ -85,6 +89,7 @@ import { resolveVideoMedia, getYouTubeThumbnail } from '../lib/productsStore';
 
 interface AdminDashboardViewProps {
   products: Product[];
+  categories?: CategoryInfo[];
   banners: AdBanner[];
   videos: PromoVideo[];
   campaigns: Campaign[];
@@ -98,6 +103,9 @@ interface AdminDashboardViewProps {
   onDeleteProduct: (productId: string) => void;
   onUpdatePrice: (productId: string, newCurrentPrice: number, newOriginalPrice?: number) => void;
   onResetCatalog: () => void;
+  onAddCategory?: (category: CategoryInfo) => void;
+  onUpdateCategory?: (category: CategoryInfo) => void;
+  onDeleteCategory?: (categoryId: string) => void;
   onAddBanner: (banner: AdBanner) => void;
   onUpdateBanner: (banner: AdBanner) => void;
   onDeleteBanner: (bannerId: string) => void;
@@ -122,10 +130,11 @@ interface AdminDashboardViewProps {
   onSelectProductPreview: (product: Product) => void;
 }
 
-type AdminTab = 'orders' | 'closing' | 'products' | 'delivery' | 'banners' | 'campaigns' | 'videos' | 'admins' | 'settings';
+type AdminTab = 'orders' | 'closing' | 'products' | 'categories' | 'delivery' | 'banners' | 'campaigns' | 'videos' | 'admins' | 'settings';
 
 export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   products,
+  categories,
   banners,
   videos,
   campaigns,
@@ -139,6 +148,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onDeleteProduct,
   onUpdatePrice,
   onResetCatalog,
+  onAddCategory,
+  onUpdateCategory,
+  onDeleteCategory,
   onAddBanner,
   onUpdateBanner,
   onDeleteBanner,
@@ -195,6 +207,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [isLogoModalOpen, setIsLogoModalOpen] = useState(false);
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [productEditing, setProductEditing] = useState<Product | null>(null);
+
+  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+  const [categoryEditing, setCategoryEditing] = useState<CategoryInfo | null>(null);
+  const [pendingDeleteCategoryId, setPendingDeleteCategoryId] = useState<string | null>(null);
+
+  const availableCategories = categories && categories.length > 0 ? categories : CATEGORIES;
 
   const [isBannerModalOpen, setIsBannerModalOpen] = useState(false);
   const [bannerEditing, setBannerEditing] = useState<AdBanner | null>(null);
@@ -854,6 +872,19 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
           <button
             type="button"
+            onClick={() => setActiveTab('categories')}
+            className={`flex-1 py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-2 whitespace-nowrap ${
+              activeTab === 'categories'
+                ? 'bg-[#9E0B55] text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+            }`}
+          >
+            <Layers className="w-4 h-4" />
+            <span>Categorias ({availableCategories.length})</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('delivery')}
             className={`flex-1 py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-2 whitespace-nowrap ${
               activeTab === 'delivery'
@@ -1379,7 +1410,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     className="bg-transparent text-xs sm:text-sm focus:outline-none font-medium text-gray-800"
                   >
                     <option value="all">Todas as Categorias ({products.length})</option>
-                    {CATEGORIES.map((c) => (
+                    {availableCategories.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name} ({products.filter((p) => p.category === c.id).length})
                       </option>
@@ -1431,6 +1462,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5" />
                     <span>Exportar Excel</span>
+                  </button>
+                )}
+
+                {onAddCategory && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCategoryEditing(null);
+                      setIsCategoryModalOpen(true);
+                    }}
+                    className="px-3.5 py-2 bg-[#FAF0F5] hover:bg-[#9E0B55] text-[#9E0B55] hover:text-white border border-[#9E0B55]/25 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 shadow-xs"
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                    <span>Nova Categoria</span>
                   </button>
                 )}
 
@@ -1502,8 +1547,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
                           {/* Categoria */}
                           <td className="p-3.5">
-                            <span className="text-xs font-semibold text-gray-700 bg-gray-100 px-2.5 py-1 rounded-lg capitalize">
-                              {p.category.replace('-', ' ')}
+                            <span className="text-xs font-semibold text-gray-700 bg-gray-100 px-2.5 py-1 rounded-lg">
+                              {availableCategories.find((c) => c.id === p.category)?.name ||
+                                p.category.replace(/-/g, ' ')}
                             </span>
                           </td>
 
@@ -1851,6 +1897,130 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   <span>Restaurar Tabela de Zonas Inicial</span>
                 </button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB: CATEGORIAS DA LOJA */}
+        {activeTab === 'categories' && (
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 sm:p-5 rounded-3xl border border-gray-100 shadow-xs">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="p-1.5 rounded-lg bg-[#FAF0F5] text-[#9E0B55]">
+                    <Layers className="w-4 h-4" />
+                  </span>
+                  <h3 className="text-base font-black text-gray-900">
+                    Categorias &amp; Departamentos da Loja
+                  </h3>
+                </div>
+                <p className="text-xs text-gray-600 mt-1">
+                  Tanto Gestores Juniores como o Master Admin podem criar e editar categorias. As novas categorias aparecem de imediato na loja, na pesquisa e no formulário de produtos.
+                </p>
+              </div>
+
+              {onAddCategory && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategoryEditing(null);
+                    setIsCategoryModalOpen(true);
+                  }}
+                  className="px-4 py-2.5 bg-[#9E0B55] hover:bg-[#820946] text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-xs shrink-0 active:scale-95"
+                >
+                  <FolderPlus className="w-4 h-4" />
+                  <span>Nova Categoria</span>
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {availableCategories.map((cat) => {
+                const count = products.filter((p) => p.category === cat.id).length;
+                const isDefault = CATEGORIES.some((d) => d.id === cat.id);
+                const canDelete = resolvedIsMaster && !isDefault && count === 0 && Boolean(onDeleteCategory);
+
+                return (
+                  <div
+                    key={cat.id}
+                    className="bg-white rounded-2xl border border-gray-200 p-4 shadow-xs flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="w-11 h-11 rounded-2xl bg-[#FAF0F5] text-[#9E0B55] flex items-center justify-center shrink-0">
+                        <CategoryIcon name={cat.iconName} className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h4 className="font-black text-gray-900 text-sm truncate">{cat.name}</h4>
+                          <span
+                            className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-md ${
+                              isDefault
+                                ? 'bg-gray-100 text-gray-600'
+                                : 'bg-[#FAF0F5] text-[#9E0B55]'
+                            }`}
+                          >
+                            {isDefault ? 'Principal' : 'Personalizada'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-gray-500 line-clamp-2 mt-0.5">
+                          {cat.description}
+                        </p>
+                        <p className="text-[11px] font-bold text-[#9E0B55] mt-1.5">
+                          {count} {count === 1 ? 'produto' : 'produtos'} • <span className="font-mono text-gray-500 font-normal">/{cat.id}</span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-100 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCategoryEditing(cat);
+                          setIsCategoryModalOpen(true);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold flex items-center gap-1.5 transition"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Editar</span>
+                      </button>
+
+                      {canDelete && (
+                        pendingDeleteCategoryId === cat.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteCategory?.(cat.id);
+                                setPendingDeleteCategoryId(null);
+                                showNotification(`Categoria "${cat.name}" eliminada.`);
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px]"
+                            >
+                              Confirmar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteCategoryId(null)}
+                              className="px-2 py-1.5 rounded-lg bg-gray-200 text-gray-700 font-bold text-[11px]"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteCategoryId(cat.id)}
+                            className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 transition"
+                            title="Eliminar categoria vazia"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
@@ -2571,6 +2741,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             setProductEditing(null);
           }}
           productToEdit={productEditing}
+          categories={availableCategories}
+          onQuickCreateCategory={
+            onAddCategory
+              ? () => {
+                  setCategoryEditing(null);
+                  setIsCategoryModalOpen(true);
+                }
+              : undefined
+          }
           onSave={(saved) => {
             if (productEditing) {
               onUpdateProduct(saved);
@@ -2578,6 +2757,29 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             } else {
               onAddProduct(saved);
               showNotification(`Novo produto "${saved.name}" adicionado ao catálogo!`);
+            }
+          }}
+        />
+      )}
+
+      {/* MODAL: Criar / Editar Categoria */}
+      {isCategoryModalOpen && (
+        <CategoryFormModal
+          key={categoryEditing?.id || 'new-category'}
+          isOpen={isCategoryModalOpen}
+          onClose={() => {
+            setIsCategoryModalOpen(false);
+            setCategoryEditing(null);
+          }}
+          existingCategories={availableCategories}
+          categoryToEdit={categoryEditing}
+          onSave={(saved) => {
+            if (categoryEditing) {
+              onUpdateCategory?.(saved);
+              showNotification(`Categoria "${saved.name}" atualizada com sucesso!`);
+            } else {
+              onAddCategory?.(saved);
+              showNotification(`Nova categoria "${saved.name}" criada e visível na loja!`);
             }
           }}
         />
@@ -2592,6 +2794,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             setBannerEditing(null);
           }}
           bannerToEdit={bannerEditing}
+          categories={availableCategories}
           onSave={(saved) => {
             if (bannerEditing) {
               onUpdateBanner(saved);
